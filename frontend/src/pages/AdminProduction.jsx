@@ -169,7 +169,7 @@ function addSeconds(iso, sec) {
 // How long the clip runs past the landing. Long enough to see the ball
 // settle, short enough that it does not sit on an empty green. Mirrors
 // LANDING_TAIL_SEC on the backend, which is what actually cuts.
-const LANDING_TAIL_SEC = 1.5;
+const LANDING_TAIL_SEC = 1.0;
 
 // WHAT THE CARD IS ACTUALLY DOING. "queued" used to be the catch-all
 // here -- the value returned for anything that was not producing and

@@ -44,9 +44,18 @@ def main():
     src = (ROOT / "backend/app/routers/admin.py").read_text()
 
     # ── THE CONSTANT, AND THAT IT IS STILL THE LEAD ─────────────────
-    ok("the lead is a named constant",
-       "D3_LANDING_LEAD_SEC = 0.75" in src, True)
-    LEAD = 0.75
+    #
+    # THE RULE IS THE TEST, NOT THE NUMBER. This pinned 0.75, so
+    # tuning how early the clip cuts to the green -- a judgement
+    # about how the clip reads, made by whoever is watching them --
+    # failed here as though the rule had been broken. The value is
+    # read out of the source and everything below is checked against
+    # whatever it says.
+    import re as _re
+    _m = _re.search(r"^D3_LANDING_LEAD_SEC = ([0-9.]+)", src, _re.M)
+    ok("the lead is a named constant", _m is not None, True)
+    LEAD = float(_m.group(1)) if _m else 0.75
+    print("     lead %.2fs" % LEAD)
 
     # ── THE REPORTED CLIP ───────────────────────────────────────────
     #

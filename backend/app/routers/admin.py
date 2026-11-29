@@ -38304,7 +38304,19 @@ D3_MAX_EXTRA_TEE_SEC = 8.0   # ...but never hold on the tee this much longer
 # The ball is already drawn falling on the tee side, so the green does
 # not need to show the whole arrival as well. It needs long enough to
 # read the picture before the ball gets there.
-D3_LANDING_LEAD_SEC = 0.75   # green starts this far before the touchdown
+#
+# ── 2.25s, ASKED FOR, AND IT COSTS THE END OF THE TRACER ───────────
+#
+# This went 1.5 -> 0.75 for the reason written above: at 1.5 the tee
+# was cut 1.93s before its own landing and the descent the tracer
+# exists to draw was never on screen. Going to 2.25 spends MORE of
+# that than the setting which caused the problem, so expect the tee
+# arc to stop higher and the green to carry more of the arrival.
+#
+# It is a judgement about how the clip reads, not a measurement, and
+# it was made by the person watching them: the cut to the green felt
+# late. Turning it back is one number.
+D3_LANDING_LEAD_SEC = 2.25   # green starts this far before the touchdown
 # Green-side coverage after the cutover. 6s rather than 4: at 4 the ball
 # had barely settled before the clip ended, and the landing is the payoff
 # — the tee half is the swing, the green half is the result. One constant
@@ -38343,8 +38355,19 @@ D3_MAX_FLIGHT_SEC = 11.0
 # against the whole flight, the ceiling above still catches a clock
 # that is wrong the other way.
 D3_MIN_BRIDGE_SEC = 0.35
-D3_GREEN_TAIL_SEC = 1.5
-D3_GREEN_SEC = 6.0
+# ── AND HALF A SECOND OFF EVERY WAY THE GREEN HALF CAN END ─────────
+#
+# The clip was running about fourteen seconds and is wanted at twelve.
+# Cutting to the green 1.5s earlier (above) takes 1.5 of that off the
+# tee half; the other 0.5 comes off the end.
+#
+# OFF ALL THREE, because the green half's length comes from whichever
+# of them applies to the swing -- the default run, a landing the
+# operator marked, or the span of a plotted comet -- and trimming one
+# would make the same shot twelve seconds or fourteen depending on
+# which parts of it had been marked by hand.
+D3_GREEN_TAIL_SEC = 1.0
+D3_GREEN_SEC = 5.5
 # Floor for an operator-trimmed green side. Below about a second the cut
 # reads as a glitch rather than a shot landing, and an end frame that
 # lands before the cutover would otherwise ask for a negative duration.
@@ -38366,7 +38389,8 @@ D3_MAX_GREEN_SEC = 12.0
 # How long the clip runs past the landing when the operator marked one.
 # Long enough to see the ball settle, short enough that it does not sit
 # on an empty green. The wizard mirrors this so its copy matches the cut.
-LANDING_TAIL_SEC = 1.5
+# Trimmed with the other two above; see `D3_GREEN_SEC`.
+LANDING_TAIL_SEC = 1.0
 
 
 def _d3_first_frame_instants(db, row):
