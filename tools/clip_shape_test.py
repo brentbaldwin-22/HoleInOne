@@ -42,7 +42,50 @@ def check(label, got, want=True):
 
 print(__doc__.strip().splitlines()[0])
 
-print("\n1. the cutover comes 1.5s earlier than it did")
+print("\n0. the cutover on a clip produced BY HAND")
+# ── WHICH LEVER ACTUALLY MOVES IT ──────────────────────────────────
+#
+# `D3_LANDING_LEAD_SEC` only enters when a landing has been marked on
+# the GREEN camera. A clip produced from a plotted arc has no such
+# landing -- the arc's end is a point on the TEE view -- so it goes
+# down the other branch entirely:
+#
+#     cutover = max(tracer end + D3_POST_TRACER_SEC,
+#                   impact + D3_MIN_AFTER_IMPACT_SEC)
+#
+# Moving the lead did nothing to those clips, which is what "I
+# produced a clip via the edit wizard and it didn't cut earlier" was.
+check("the tee tail after the line stops is gone",
+      A.D3_POST_TRACER_SEC, 0.0)
+# AND THE FLOOR WAS THE REAL GOVERNOR. At 6.0 it decided the cutover
+# on every clip whose tracer ran less than 6s after the strike --
+# which is most of them: a plotted arc is paced by the carry-time
+# table and 145 yards is five seconds. `max(tracer + 0.0, impact +
+# 6.0)` is impact + 6.0 whatever the tracer does.
+check("...and the floor no longer overrules the line",
+      A.D3_MIN_AFTER_IMPACT_SEC, 4.5)
+check("...while still holding a follow-through",
+      A.D3_MIN_AFTER_IMPACT_SEC >= 3.0)
+
+# THE SHOT IN THE SCREENSHOTS: hole 8, 145 yards, which the
+# carry-time table puts at five seconds in the air.
+FLIGHT = 5.0
+
+
+def total(pre, post, floor, green):
+    return pre + max(FLIGHT + post, floor) + green
+
+
+_was = total(2.0, 1.5, 6.0, 6.0)
+_now = total(A.D3_PRE_ROLL_SEC, A.D3_POST_TRACER_SEC,
+             A.D3_MIN_AFTER_IMPACT_SEC, A.D3_GREEN_SEC)
+check("a 145-yard shot used to run 14.5s", round(_was, 2), 14.5)
+check("...and now runs 12s", round(_now, 2), 12.0)
+check("...with the cut to the green 1.5s earlier",
+      round(max(FLIGHT + 1.5, 6.0) - max(
+          FLIGHT + A.D3_POST_TRACER_SEC, A.D3_MIN_AFTER_IMPACT_SEC), 2), 1.5)
+
+print("\n1. and on a clip whose landing was marked on the green")
 # It was 0.75. The green now picks up this far before the ball
 # arrives, and the tee is cut at that same instant.
 check("the green leads the touchdown by 2.25s",
@@ -59,8 +102,8 @@ _note = _src[_src.index("D3_LANDING_LEAD_SEC") - 1200:
 check("...and the file says what that costs",
       "the descent the tracer" in _note and "2.25" in _note)
 
-print("\n2. half a second off every way the green half can end")
-check("the default run", A.D3_GREEN_SEC, 5.5)
+print("\n2. the green half is trimmed whichever way it ends")
+check("the default run", A.D3_GREEN_SEC, 5.0)
 check("a landing the operator marked", A.LANDING_TAIL_SEC, 1.0)
 check("the span of a plotted comet", A.D3_GREEN_TAIL_SEC, 1.0)
 # A FLOOR AND A CEILING STAY WHERE THEY WERE. They are not part of
@@ -73,13 +116,11 @@ print("\n3. which adds up to the twelve seconds asked for")
 # The tee half runs from the pre-roll to the cutover, and the cutover
 # moved 1.5s earlier; the green half runs from there and lost 0.5.
 _before = {"lead": 0.75, "green": 6.0}
-_now = {"lead": A.D3_LANDING_LEAD_SEC, "green": A.D3_GREEN_SEC}
-_shed = (_now["lead"] - _before["lead"]) + (_before["green"] - _now["green"])
-check("two seconds come off in all", round(_shed, 2), 2.0)
-check("...one and a half of them off the tee half",
-      round(_now["lead"] - _before["lead"], 2), 1.5)
-check("...and half a second off the end",
-      round(_before["green"] - _now["green"], 2), 0.5)
+_after = {"lead": A.D3_LANDING_LEAD_SEC, "green": A.D3_GREEN_SEC}
+check("the green takes its lead 1.5s earlier",
+      round(_after["lead"] - _before["lead"], 2), 1.5)
+check("...and a second comes off the end",
+      round(_before["green"] - _after["green"], 2), 1.0)
 # THE LEAD-IN IS NOT WHERE THE TIME CAME FROM. Two seconds before the
 # strike is the swing, and cutting into it would take the address.
 check("the lead-in before the strike is untouched",

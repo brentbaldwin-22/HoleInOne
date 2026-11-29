@@ -28251,7 +28251,18 @@ def get_tee_box(upload_id: int, db: Session = Depends(get_db)):
 # did. A clip that ends at the impact is a clip of a golfer standing
 # still, and an empty or truncated chain used to be able to produce
 # exactly that.
-D3_MIN_AFTER_IMPACT_SEC = 6.0
+#
+# ── AND IT IS A FLOOR, WHICH MEANS IT WAS THE CEILING TOO ──────────
+#
+# At 6.0 this was deciding the cutover on every clip whose tracer ran
+# less than 6s after the strike -- which is most of them, because a
+# plotted arc is paced by the carry-time table and a 145-yard shot is
+# five seconds. So `max(tracer end + 0.0, impact + 6.0)` came out at
+# impact + 6.0 whatever the tracer did, and cutting the tee tail to
+# nothing moved the clip by half a second instead of the second and a
+# half asked for. 4.5s is still a long look at a golfer holding a
+# finish; what it no longer does is overrule the line.
+D3_MIN_AFTER_IMPACT_SEC = 4.5
 
 ASCENT_WIN_PRE_SEC = 1.0
 ASCENT_WIN_POST_SEC = 4.0
@@ -38291,7 +38302,20 @@ def sweep_d3_previews(current_upload_id: int | None = None) -> int:
 # rates (49.76fps on the tee here — a frame is 20.1ms, and rounding that
 # to whole frames is a fifth of a frame of drift per conversion).
 D3_PRE_ROLL_SEC = 2.0        # lead-in before the strike
-D3_POST_TRACER_SEC = 1.5     # tee tail after the tracer line stops
+# ── 0.0: CUT THE MOMENT THE LINE STOPS ─────────────────────────────
+#
+# THIS IS THE ONE THAT GOVERNS A HAND-PRODUCED CLIP. The cutover is
+# `max(tracer end + this, impact + D3_MIN_AFTER_IMPACT_SEC)`, and
+# `D3_LANDING_LEAD_SEC` below only ever enters when a landing has been
+# marked ON THE GREEN CAMERA. A clip produced from a plotted arc has
+# no such landing -- the arc's end is a point on the TEE view -- so
+# moving the lead did nothing to it, which is exactly what "I produced
+# a clip via the edit wizard and it didn't cut earlier" was.
+#
+# The last point of a plotted arc is the ball arriving, so cutting
+# there is cutting as it lands. The floor below still guarantees a
+# follow-through on a swing whose tracer is short or missing.
+D3_POST_TRACER_SEC = 0.0     # tee tail after the tracer line stops
 D3_LANDING_HOLD_SEC = 0.4    # tee tail after the ball touches down
 D3_MAX_EXTRA_TEE_SEC = 8.0   # ...but never hold on the tee this much longer
 # HOW MUCH GREEN RUNS BEFORE THE BALL LANDS. The tee half is cut at the
@@ -38367,7 +38391,7 @@ D3_MIN_BRIDGE_SEC = 0.35
 # would make the same shot twelve seconds or fourteen depending on
 # which parts of it had been marked by hand.
 D3_GREEN_TAIL_SEC = 1.0
-D3_GREEN_SEC = 5.5
+D3_GREEN_SEC = 5.0
 # Floor for an operator-trimmed green side. Below about a second the cut
 # reads as a glitch rather than a shot landing, and an end frame that
 # lands before the cutover would otherwise ask for a negative duration.
