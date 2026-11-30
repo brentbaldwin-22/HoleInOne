@@ -92,7 +92,15 @@ check("...and does not ask again once it has one",
 # GETS AN ARC. Five seconds, and the panel says it was assumed.
 check("a failure still draws an arc",
       "THE TABLE IS A COURTESY, NOT A GATE." in page)
-check("...at a stated default", "(arcSec || 5.0) * arcFps" in page)
+# A STATED NUMBER, NOT A SHRUG, and 5.5s because that is what was
+# asked for: "can we make the default 5.5 seconds". It sits above the
+# carry-time table's answer for a mid-iron on purpose -- the table
+# models a struck carry, and this is the number an operator wants to
+# start from and nudge.
+check("...at a stated default", "const FLIGHT_DEFAULT_SEC = 5.5;" in page)
+check("...which is what the arc and the cut both use",
+      "const flightUsed = arcSec != null ? arcSec : FLIGHT_DEFAULT_SEC;"
+      in page)
 
 print("\n" + ("all ok" if not FAILED
                else "%d FAILED:\n  %s" % (len(FAILED), "\n  ".join(FAILED))))

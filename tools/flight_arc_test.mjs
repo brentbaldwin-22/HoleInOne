@@ -188,8 +188,14 @@ console.log("\n5b. and it lasts as long as the shot does");
   check("...and changing it re-draws the arc",
         /buildArc\(arcEnd, arcApex\);\s*\n\s*\/\/ eslint-disable-next-line[\s\S]{0,60}\}, \[arcSec\]\);/
           .test(src));
+  // IN ITS OWN FIELD NOW, not inside the arc block: the arc's POINTS
+  // are saved with the swing and its handles are not, so reopening a
+  // plotted clip used to bring back three hundred tracer frames and
+  // no way to change how long they take.
   check("...and the panel says whose number it is",
-        /arcFlightFrom === "you" \? "— set here"/.test(src));
+        /arcFlightFrom === "you"\s*\n?\s*\? "Set here\./.test(src));
+  check("...from a field that is always there",
+        /label="Flight time"/.test(src));
 }
 
 console.log("\n6. it picks up from what is already plotted");

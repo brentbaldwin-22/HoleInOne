@@ -15660,6 +15660,20 @@ def wizard_produce(
     # the job sets when it gets to run would read "nothing is
     # happening" for however long the gate is held by somebody else,
     # which is the silence an operator reads as "my save did nothing".
+    # HOW LONG THE OPERATOR SAYS THE BALL IS IN THE AIR. The clip
+    # cuts to the green `D3_CUTOVER_LEAD_SEC` before it lands, so this
+    # decides the shape of the clip and not just the pace of the arc.
+    try:
+        _flight_sec = payload.get("flight_sec")
+        _flight_sec = (float(_flight_sec)
+                       if _flight_sec not in (None, "") else None)
+        if _flight_sec is not None and not (0.2 <= _flight_sec <= 20.0):
+            log.warning("wizard produce: upload=%s ignoring a flight time "
+                        "of %.2fs — outside anything a golf shot does",
+                        upload_id, _flight_sec)
+            _flight_sec = None
+    except (TypeError, ValueError):
+        _flight_sec = None
     _n_out = _produce_began(upload_id)
     # STARTED FROM THE FLOW PAGE? Then the clip it writes belongs in
     # that page's column, and saying so here means the stamp does not
@@ -15719,6 +15733,7 @@ def wizard_produce(
             "swing_idx": swing_idx,
             "points": points,
             "launch_frame": launch_frame,
+            "flight_sec": _flight_sec,
             # ── ALWAYS None FROM HERE, AND SAID OUT LOUD ───────────
             #
             # `no_tracer` is a caller's assertion that the ascent
@@ -28263,6 +28278,12 @@ def get_tee_box(upload_id: int, db: Session = Depends(get_db)):
 # half asked for. 4.5s is still a long look at a golfer holding a
 # finish; what it no longer does is overrule the line.
 D3_MIN_AFTER_IMPACT_SEC = 4.5
+# AND THE FLOOR WHEN A FLIGHT TIME WAS STATED. Much lower, because
+# the number above is a stand-in for knowing how long the shot was in
+# the air and this one is only there to stop a mistyped flight from
+# cutting on the strike itself. A chipped two-second shot really does
+# want a short clip.
+D3_MIN_FOLLOW_THROUGH_SEC = 2.0
 
 ASCENT_WIN_PRE_SEC = 1.0
 ASCENT_WIN_POST_SEC = 4.0
@@ -37660,6 +37681,12 @@ def run_wizard_produce_job(
     # `ball_xy` may be None with this set -- the clip is cut from the
     # impact frame, and the ball is only where a line would start.
     no_tracer: str | None = None,
+    # HOW LONG THE BALL IS IN THE AIR, as the operator set it in the
+    # wizard. The clip cuts to the green `D3_CUTOVER_LEAD_SEC` before
+    # it lands, so this decides the shape of the clip. None means
+    # nobody said, and the renderer falls back to reckoning from
+    # where the tracer stopped.
+    flight_sec: float | None = None,
 ) -> dict:
     """Stages 4-8, from the operator's ball and impact frame.
 
@@ -37902,6 +37929,9 @@ def run_wizard_produce_job(
                 "launch_frame": _ff.get("launch_frame"),
                 "flight": _ff.get("points") or [],
                 "impact_frame": _imp,
+                # See the parameter. `_d3_fast_produce` reckons the
+                # cutover from this when it is set.
+                "flight_sec": flight_sec,
                 # WHY THERE IS NO LINE ON THIS CLIP. Absent on a normal
                 # produce; a sentence when the ascent search found no
                 # ball and the clip was cut anyway. Without it a
@@ -38316,6 +38346,18 @@ D3_PRE_ROLL_SEC = 2.0        # lead-in before the strike
 # there is cutting as it lands. The floor below still guarantees a
 # follow-through on a swing whose tracer is short or missing.
 D3_POST_TRACER_SEC = 0.0     # tee tail after the tracer line stops
+# ── WHEN THE FLIGHT TIME IS KNOWN, IT DECIDES THE CUTOVER ──────────
+#
+# "Cut over to the green view at whatever the flight duration is
+# minus 1.5 seconds. So if it's 5.5 seconds, cut over at 4 seconds."
+#
+# That is a better rule than either of the two it replaces. The tee
+# tail reckons from where the LINE stops, which is wherever the
+# tracer happened to end; the floor reckons from the strike and knows
+# nothing about the shot. The flight time is the operator's statement
+# about THIS ball, and the ball arriving is the thing the cut is
+# about.
+D3_CUTOVER_LEAD_SEC = 1.5
 D3_LANDING_HOLD_SEC = 0.4    # tee tail after the ball touches down
 D3_MAX_EXTRA_TEE_SEC = 8.0   # ...but never hold on the tee this much longer
 # HOW MUCH GREEN RUNS BEFORE THE BALL LANDS. The tee half is cut at the
@@ -38391,7 +38433,15 @@ D3_MIN_BRIDGE_SEC = 0.35
 # would make the same shot twelve seconds or fourteen depending on
 # which parts of it had been marked by hand.
 D3_GREEN_TAIL_SEC = 1.0
-D3_GREEN_SEC = 5.0
+# ── BACK TO 6.0, BECAUSE THE CUTOVER RULE CHANGED UNDER IT ─────────
+#
+# This went 6.0 -> 5.5 -> 5.0 while the tee half was being reckoned
+# from where the tracer stopped, each step chasing a twelve-second
+# clip from the other end. The cutover is now the flight time minus
+# 1.5s, which on the 5.5s default is 4.0s after the strike -- so the
+# tee half is 2.0 + 4.0 and six seconds of green is exactly the
+# twelve asked for. Trimming this as well would make it eleven.
+D3_GREEN_SEC = 6.0
 # Floor for an operator-trimmed green side. Below about a second the cut
 # reads as a glitch rather than a shot landing, and an end frame that
 # lands before the cutover would otherwise ask for a negative duration.
@@ -39248,8 +39298,30 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # would otherwise do.
             t_tracer_end = (max(p["frame"] for p in pts) / fps
                             if pts else t_impact)
-            t1 = max(t_tracer_end + D3_POST_TRACER_SEC,
-                     t_impact + D3_MIN_AFTER_IMPACT_SEC)
+            # ── THE FLIGHT TIME DECIDES, WHERE THERE IS ONE ────────
+            #
+            # The operator sets it in the wizard and the clip cuts to
+            # the green `D3_CUTOVER_LEAD_SEC` before the ball lands:
+            # 5.5s in the air is a cut at 4.0s.
+            #
+            # THE OTHER TWO ARE GUESSES NEXT TO IT. The tee tail
+            # reckons from where the LINE stops, which is wherever
+            # the tracer happened to end; the floor reckons from the
+            # strike and knows nothing about the shot. A stated
+            # flight is about this ball, and the ball arriving is
+            # what the cut is about -- so when there is one it is not
+            # second-guessed, only kept clear of the strike itself.
+            _flight = sw.get("flight_sec")
+            try:
+                _flight = float(_flight) if _flight else None
+            except (TypeError, ValueError):
+                _flight = None
+            if _flight and _flight > 0:
+                t1 = max(t_impact + _flight - D3_CUTOVER_LEAD_SEC,
+                         t_impact + D3_MIN_FOLLOW_THROUGH_SEC)
+            else:
+                t1 = max(t_tracer_end + D3_POST_TRACER_SEC,
+                         t_impact + D3_MIN_AFTER_IMPACT_SEC)
 
             # HOLD THE TEE SHOT UNTIL THE BALL LANDS.
             #

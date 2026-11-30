@@ -2254,6 +2254,13 @@ function leadInVerdict(points, landingFrame, fps) {
 // drawing a picture that is thrown away. See the note at the call.
 const PRODUCE_PREVIEW_RENDER = false;
 
+// HOW LONG A SHOT HANGS WHEN NOTHING SAYS OTHERWISE. Asked for
+// directly: "can we make the default 5.5 seconds". It sits above the
+// carry-time table's answer for a mid-iron on purpose -- the table is
+// a model of a struck carry and this is the number an operator wants
+// to start from and nudge.
+const FLIGHT_DEFAULT_SEC = 5.5;
+
 
 export function ClickToPlotModal({
   row, swingPos, addNew, seed, adminPassword, onClose, onBackground,
@@ -3334,7 +3341,12 @@ export function ClickToPlotModal({
   const arcFps = Number(row.tee_fps) || 30;
   const arcSec = (arcFlight != null && arcFlight > 0) ? arcFlight
     : (flightSec != null && flightSec > 0 ? flightSec : null);
-  const arcSpan = Math.max(2, Math.round((arcSec || 5.0) * arcFps));
+  // WHAT THE CLIP IS ACTUALLY CUT TO, never null. The arc is drawn
+  // over it, the produce is told it, and the cutover to the green is
+  // reckoned from it -- so "no answer" is not one of the options and
+  // the fallback is a stated number rather than a shrug.
+  const flightUsed = arcSec != null ? arcSec : FLIGHT_DEFAULT_SEC;
+  const arcSpan = Math.max(2, Math.round(flightUsed * arcFps));
 
   // ASKED FOR ONCE, FROM THE SAME PLACE THE RENDERER GETS IT. Not
   // computed here: a second copy of the carry-time table in the
@@ -3880,6 +3892,13 @@ export function ClickToPlotModal({
       await api.wizardProduce(adminPassword, row.id, {
         // See `claimForFlow`.
         claim_for_flow: !!claimForFlow,
+        // HOW LONG THE BALL IS IN THE AIR, which is what the cut to
+        // the green is reckoned from: the clip changes to the green
+        // camera 1.5s before the ball arrives. Sent always, never
+        // null -- the default is a stated number and the panel shows
+        // it, so the clip's shape is never decided by whichever
+        // branch of the renderer happened to have an opinion.
+        flight_sec: flightUsed,
         // NO BALL AT REST IS NORMAL HERE. Click-to-plot is often used on
         // exactly the swings where the rest ball was never found -- the
         // operator plots the flight off the motion map instead. The
@@ -4935,39 +4954,6 @@ export function ClickToPlotModal({
             </button>
             {arcEnd && (
               <div className="tiny muted" style={{ marginTop: 4 }}>
-                {/* ── HOW LONG IT HANGS, AND WHOSE NUMBER THAT IS ───
-                    The arc is paced by the frames it covers, so this
-                    IS its speed: the same five-second shot over one
-                    second of frames is a ball fired up and pulled
-                    straight back down. The table's number is a
-                    stand-in for a measurement and says so; a lower
-                    shot or a longer one is the operator's to set. */}
-                <div style={{ display: "flex", gap: 4, alignItems: "center",
-                              flexWrap: "wrap", marginBottom: 2 }}>
-                  <span>flight</span>
-                  <button type="button" className="ghost small"
-                          style={{ width: "auto", padding: "0 6px",
-                                   lineHeight: "18px" }}
-                          title="A quarter of a second less in the air — a lower, flatter shot."
-                          onClick={() => {
-                            const v = Math.max(1, (arcSec || 5) - 0.25);
-                            setArcFlight(v); setArcFlightFrom("you");
-                          }}>−</button>
-                  <b>{(arcSec || 5).toFixed(2)}s</b>
-                  <button type="button" className="ghost small"
-                          style={{ width: "auto", padding: "0 6px",
-                                   lineHeight: "18px" }}
-                          title="A quarter of a second more in the air."
-                          onClick={() => {
-                            const v = Math.min(12, (arcSec || 5) + 0.25);
-                            setArcFlight(v); setArcFlightFrom("you");
-                          }}>+</button>
-                  <span className="muted">
-                    {arcFlightFrom === "you" ? "— set here"
-                      : (arcFlightFrom ? `— ${arcFlightFrom}`
-                        : (arcSec == null ? "— assumed" : ""))}
-                  </span>
-                </div>
                 arc from {arcStart?.from === "plot"
                   ? `the last plotted point (f${arcStart.frame})`
                   : "the tee"}
@@ -5020,6 +5006,52 @@ export function ClickToPlotModal({
                   ? " (you have changed it)" : ""}
               </div>
             )}
+          </PlotField>
+
+          {/* ── HOW LONG THE BALL IS IN THE AIR ──────────────────
+              IT WAS ONLY HERE WHILE AN ARC EXISTED, which meant it
+              vanished the moment the wizard was reopened: the arc's
+              points are saved with the swing and its handles are not,
+              so a clip came back with three hundred plotted frames
+              and no way to change how long they take.
+
+              IT IS NOT AN ARC SETTING. It paces the arc, it is sent
+              with the produce, and the cut to the green is reckoned
+              from it — so it belongs beside the impact frame, which
+              is the other number this screen exists to set. */}
+          <PlotField
+            label="Flight time" icon="⏱"
+            value={`${flightUsed.toFixed(2)}s`}
+            hint={arcFlightFrom === "you"
+              ? "Set here. The arc is paced by it, and the clip cuts "
+                + "to the green 1.5s before the ball lands."
+              : (arcFlightFrom
+                ? `From ${arcFlightFrom}.`
+                : (arcSec == null
+                  ? "Nothing has measured this shot, so this is the "
+                    + "default. Nudge it to match what you can see."
+                  : "Measured for this swing."))}
+          >
+            <div style={{ display: "flex", gap: 6, alignItems: "center",
+                          justifyContent: "space-between" }}>
+              <button type="button" className="ghost small"
+                      style={{ width: "auto", padding: "0 10px" }}
+                      title="A quarter of a second less in the air — a lower, flatter shot."
+                      onClick={() => {
+                        const v = Math.max(1, flightUsed - 0.25);
+                        setArcFlight(v); setArcFlightFrom("you");
+                      }}>− 0.25s</button>
+              <span className="tiny muted">
+                cut to green at {Math.max(0, flightUsed - 1.5).toFixed(2)}s
+              </span>
+              <button type="button" className="ghost small"
+                      style={{ width: "auto", padding: "0 10px" }}
+                      title="A quarter of a second more in the air."
+                      onClick={() => {
+                        const v = Math.min(12, flightUsed + 0.25);
+                        setArcFlight(v); setArcFlightFrom("you");
+                      }}>+ 0.25s</button>
+            </div>
           </PlotField>
 
           <PlotField

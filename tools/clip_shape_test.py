@@ -42,7 +42,52 @@ def check(label, got, want=True):
 
 print(__doc__.strip().splitlines()[0])
 
-print("\n0. the cutover on a clip produced BY HAND")
+print("\n0. the flight time decides the cutover")
+# ── THE RULE, AS ASKED FOR ─────────────────────────────────────────
+#
+#   "Cut over to the green view at whatever the flight duration is
+#    minus 1.5 seconds. So if it's 5.5 seconds, cut over at 4."
+#
+# It is a better rule than either of the two below it. The tee tail
+# reckons from where the LINE stops, which is wherever the tracer
+# happened to end; the floor reckons from the strike and knows
+# nothing about the shot. The flight time is the operator's statement
+# about THIS ball, and the ball arriving is what the cut is about.
+check("the lead on the landing is a second and a half",
+      A.D3_CUTOVER_LEAD_SEC, 1.5)
+
+
+def cutover(flight):
+    """`_d3_fast_produce`, in one line, seconds after the strike."""
+    if flight:
+        return max(flight - A.D3_CUTOVER_LEAD_SEC,
+                   A.D3_MIN_FOLLOW_THROUGH_SEC)
+    return max(FLIGHT_FOR_NO_STATED + A.D3_POST_TRACER_SEC,
+               A.D3_MIN_AFTER_IMPACT_SEC)
+
+
+FLIGHT_FOR_NO_STATED = 5.0
+check("5.5s in the air cuts over at 4.0s", cutover(5.5), 4.0)
+check("...and 7.0s at 5.5s", cutover(7.0), 5.5)
+# AND A FLOOR, so a mistyped flight cannot cut on the strike itself.
+# Much lower than the one below it: that number stands in for not
+# knowing how long the shot was in the air, and this one only stops
+# an absurd answer. A chipped two-second shot really does want a
+# short clip.
+check("a two-second chip is not padded out", cutover(2.0), 2.0)
+check("...and nothing cuts before the follow-through",
+      cutover(0.5), A.D3_MIN_FOLLOW_THROUGH_SEC)
+check("the floor is well clear of the strike",
+      A.D3_MIN_FOLLOW_THROUGH_SEC >= 1.5)
+
+print("\n0b. and the whole clip is twelve seconds on the default")
+check("the default flight is 5.5s",
+      "const FLIGHT_DEFAULT_SEC = 5.5;"
+      in (ROOT / "frontend/src/pages/AdminProduction.jsx").read_text())
+check("2.0 lead-in + 4.0 to the cutover + 6.0 of green",
+      round(A.D3_PRE_ROLL_SEC + cutover(5.5) + A.D3_GREEN_SEC, 2), 12.0)
+
+print("\n0c. the cutover when nobody stated a flight")
 # ── WHICH LEVER ACTUALLY MOVES IT ──────────────────────────────────
 #
 # `D3_LANDING_LEAD_SEC` only enters when a landing has been marked on
@@ -80,7 +125,7 @@ _was = total(2.0, 1.5, 6.0, 6.0)
 _now = total(A.D3_PRE_ROLL_SEC, A.D3_POST_TRACER_SEC,
              A.D3_MIN_AFTER_IMPACT_SEC, A.D3_GREEN_SEC)
 check("a 145-yard shot used to run 14.5s", round(_was, 2), 14.5)
-check("...and now runs 12s", round(_now, 2), 12.0)
+check("...and an automatic produce now runs 13s", round(_now, 2), 13.0)
 check("...with the cut to the green 1.5s earlier",
       round(max(FLIGHT + 1.5, 6.0) - max(
           FLIGHT + A.D3_POST_TRACER_SEC, A.D3_MIN_AFTER_IMPACT_SEC), 2), 1.5)
@@ -103,7 +148,7 @@ check("...and the file says what that costs",
       "the descent the tracer" in _note and "2.25" in _note)
 
 print("\n2. the green half is trimmed whichever way it ends")
-check("the default run", A.D3_GREEN_SEC, 5.0)
+check("the default run", A.D3_GREEN_SEC, 6.0)
 check("a landing the operator marked", A.LANDING_TAIL_SEC, 1.0)
 check("the span of a plotted comet", A.D3_GREEN_TAIL_SEC, 1.0)
 # A FLOOR AND A CEILING STAY WHERE THEY WERE. They are not part of
@@ -119,14 +164,39 @@ _before = {"lead": 0.75, "green": 6.0}
 _after = {"lead": A.D3_LANDING_LEAD_SEC, "green": A.D3_GREEN_SEC}
 check("the green takes its lead 1.5s earlier",
       round(_after["lead"] - _before["lead"], 2), 1.5)
-check("...and a second comes off the end",
-      round(_before["green"] - _after["green"], 2), 1.0)
+check("...and the green half is back where it was",
+      round(_before["green"] - _after["green"], 2), 0.0)
 # THE LEAD-IN IS NOT WHERE THE TIME CAME FROM. Two seconds before the
 # strike is the swing, and cutting into it would take the address.
 check("the lead-in before the strike is untouched",
       A.D3_PRE_ROLL_SEC, 2.0)
 
-print("\n4. and the editor's copy agrees with the cut")
+print("\n4. the wizard can set it, and always could not")
+# IT WAS ONLY ON SCREEN WHILE AN ARC EXISTED. The arc's POINTS are
+# saved with the swing and its HANDLES are not, so reopening a clip
+# that had been plotted brought back three hundred frames of tracer
+# and no way to change how long they take -- "I thought there was
+# somewhere here where we could adjust the duration".
+_page = (ROOT / "frontend/src/pages/AdminProduction.jsx").read_text()
+check("it has a field of its own", 'label="Flight time"' in _page)
+check("...outside the arc block, so it is always there",
+      _page.index('label="Flight time"') < _page.index("{arcEnd && ("),
+      False)
+check("...and the panel says where the cut lands",
+      "cut to green at {Math.max(0, flightUsed - 1.5).toFixed(2)}s"
+      in _page)
+# AND IT REACHES THE PRODUCE. Setting a number that only paced an arc
+# would be the same silence in a nicer box.
+check("the produce is told", "flight_sec: flightUsed," in _page)
+_admin = (ROOT / "backend/app/routers/admin.py").read_text()
+check("...the endpoint reads it", 'payload.get("flight_sec")' in _admin)
+check("...and refuses a nonsense one",
+      "0.2 <= _flight_sec <= 20.0" in _admin)
+check("...the job carries it", "flight_sec: float | None = None," in _admin)
+check("...onto the swing the renderer reads",
+      '"flight_sec": flight_sec,' in _admin)
+
+print("\n5. and the editor's copy agrees with the cut")
 _page = (ROOT / "frontend/src/pages/AdminProduction.jsx").read_text()
 _m = re.search(r"^const LANDING_TAIL_SEC = ([0-9.]+);", _page, re.M)
 check("the wizard has the number", _m is not None)
