@@ -456,7 +456,7 @@ function HowThePlatesFound({ out, st }) {
 }
 
 export default function GreenRestModal({ row, adminPassword, onClose,
-                                        onFound }) {
+                                        onFound, cut }) {
   // ── THE WIDEST PAIR OF PLATES THE CLIP CAN GIVE ─────────────────
   //
   // Empty, which is what these were, means "the finder's defaults" —
@@ -470,9 +470,21 @@ export default function GreenRestModal({ row, adminPassword, onClose,
   // and the first is the cleanest "before". Both are clamped by the
   // finder, which needs room either side of a plate's centre to
   // average one, and the result says which frames it actually used.
-  const [beforeSec, setBeforeSec] = useState("0");
+  // ── OR ONE SWING'S SECONDS, WHEN OPENED ON A CUT ────────────────
+  //
+  // A cut is four seconds before the strike and eight after: a green
+  // that has not been hit onto, and the same green a moment after
+  // the ball arrives. The whole clip cannot isolate that -- on a
+  // recording of four tee shots the last frame holds four balls and
+  // says nothing about which swing put each one there.
+  //
+  // The seconds are left to the server, because the cut's window is
+  // on the TEE clock and the plates are read off the GREEN file; the
+  // offset between the two cameras is a fact the server has and this
+  // dialog does not.
+  const [beforeSec, setBeforeSec] = useState(cut ? "" : "0");
   const [afterSec, setAfterSec] = useState(
-    () => (row?.green_duration_sec > 0
+    () => (!cut && row?.green_duration_sec > 0
       ? String(Math.floor(row.green_duration_sec)) : ""));
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState(null);
@@ -484,6 +496,9 @@ export default function GreenRestModal({ row, adminPassword, onClose,
     try {
       const got = await api.greenRestForUpload(adminPassword, row.id, {
         before_sec: beforeSec, after_sec: afterSec,
+        // Only where neither box was typed into: see the endpoint,
+        // where a typed number wins over any window it would pick.
+        ...(cut ? { cut_id: cut.id } : {}),
       });
       setOut(got);
       // AND BACK TO THE PAGE, so the label under the green preview
@@ -517,6 +532,7 @@ export default function GreenRestModal({ row, adminPassword, onClose,
         <div className="row" style={{ alignItems: "center", gap: 10 }}>
           <b style={{ flex: 1 }}>
             Ball on the green — #{row.id}
+            {cut ? ` · swing ${(cut.idx ?? 0) + 1}` : ""}
           </b>
           <button type="button" className="ghost small"
                   style={{ width: "auto" }} onClick={onClose}>

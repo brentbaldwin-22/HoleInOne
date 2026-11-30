@@ -262,7 +262,11 @@ const STEPS = [
   { key: "raw", title: "Raw clips", unit: "recordings",
     blurb: "Both angles off the camera pair. Open either in the "
            + "console's viewer, then start the flow." },
-  { key: "cuts", title: "Audio cuts", unit: "cuts",
+  // "Cuts", NOT "Audio cuts". The column holds cuts made by hand as
+  // well now -- `flow_manual_cut` writes them at or above
+  // MANUAL_IDX_BASE and they survive a re-cut -- so naming it after
+  // the detector described where half of them come from.
+  { key: "cuts", title: "Cuts", unit: "cuts",
     blurb: "What the microphone heard, both angles. No swing "
            + "judgement — only that it cleared this tee box's gates." },
   { key: "draft", title: "Draft produced", unit: "clips",
@@ -1435,6 +1439,30 @@ export default function AdminProductionFlow() {
           that no longer exists -- provenance that reads as real and
           is not. Send the draft back first; one stage at a time, in
           the order they were made. */}
+      {/* ── DID THIS SWING PUT A BALL ON THE GREEN? ──────────────
+          The same finder the raw card runs, pointed at THIS swing's
+          seconds rather than the whole recording. That distinction
+          is the reason it is worth a second button: a recording of
+          four tee shots has four balls on it by the last frame, and
+          the whole-clip pair cannot say which swing put each one
+          there. A cut is four seconds before the strike and eight
+          after -- a green that has not been hit onto, and the same
+          green a moment after the ball arrives. */}
+      <button type="button" className="btn ghost small"
+              style={{ marginTop: 5, width: "100%" }}
+              // THE RECORDING'S GREEN, NOT THIS CUT'S FILE. The
+              // finder reads the recording's green clip and uses the
+              // cut only for the seconds to look at -- so a cut
+              // whose own angle files were swept can still be asked.
+              disabled={!k.has_green}
+              title={k.has_green
+                ? "Compare the green just before this strike with the "
+                  + "green just after it, and ring whatever is newly "
+                  + "on it — this swing's seconds only."
+                : "this recording has no green half"}
+              onClick={() => setRestFor({ id: k.long_upload_id, cut: k })}>
+        ◎ find ball on green
+      </button>
       <button type="button" className="btn ghost small"
               style={{ marginTop: 5, width: "100%" }}
               disabled={making || !!k.produced || acting === `cutdel-${k.id}`}
@@ -2222,6 +2250,7 @@ export default function AdminProductionFlow() {
       {restFor && (
         <GreenRestModal
           row={restFor}
+          cut={restFor.cut || null}
           adminPassword={adminPassword}
           onClose={() => setRestFor(null)}
         />

@@ -79,7 +79,9 @@ check("the result names the frames it took",
 
 print("\n3. the dialog opens on those plates")
 modal = (ROOT / "frontend/src/components/GreenRestModal.jsx").read_text()
-check("before starts at zero", 'useState("0")' in modal)
+# ZERO ON A RECORDING; LEFT TO THE SERVER ON A CUT, which knows the
+# offset between the two cameras' clocks and this dialog does not.
+check("before starts at zero", 'useState(cut ? "" : "0")' in modal)
 check("...and after at the clip's length where it is known",
       "row?.green_duration_sec > 0" in modal)
 # EMPTY IS NOT "AUTO" ANY MORE. It is the end of the clip, which the
@@ -105,6 +107,55 @@ check("...disabled where there is no green half",
 check("...which the raw row actually reports",
       '"has_green"' in (ROOT / "backend/app/routers/production_flow.py")
       .read_text())
+
+print("\n5. and a cut asks it about ITS swing, not the whole round")
+# WHY A SECOND BUTTON IS WORTH IT. A recording of four tee shots has
+# four balls on it by the last frame, and the whole-clip pair cannot
+# say which swing put each one there. A cut is four seconds before
+# the strike and eight after: a green that has not been hit onto,
+# and the same green a moment after the ball arrives.
+check("the endpoint takes a cut", 'payload.get("cut_id")' in src)
+check("...and uses its window", "_b = max(0.0, float(_k.start_sec)" in src)
+check("...both ends of it", "_a = max(0.0, float(_k.end_sec)" in src)
+# THE CUT'S WINDOW IS ON THE TEE CLOCK and the plates are read off
+# the GREEN file. The same conversion the impact ladder below it
+# does, for the same reason.
+check("...converted to the green clock",
+      "green_recording_started_at" in src
+      and "float(_k.start_sec) - _d3" in src)
+check("...and only a cut of THIS recording",
+      "that cut does not belong to this recording" in src)
+# A TYPED NUMBER STILL WINS. The boxes are what an operator uses when
+# the window lands badly, and a scope that overrode them would make
+# them look broken.
+check("typed plates are not overridden",
+      "if _cut_id and _b is None and _a is None:" in src)
+# AND IT IS NOT FATAL. Without the window this is the ordinary
+# whole-clip run, which still answers the question.
+check("a cut that cannot be scoped still runs",
+      "could not scope to cut" in src)
+
+print("\n6. the cut card offers it, and the column is just Cuts")
+check("the cut card has the button",
+      page.count("◎ find ball on green"), 2)
+check("...passing the cut, not just the recording",
+      "setRestFor({ id: k.long_upload_id, cut: k })" in page)
+modal2 = (ROOT / "frontend/src/components/GreenRestModal.jsx").read_text()
+check("...which the dialog sends on",
+      "...(cut ? { cut_id: cut.id } : {})," in modal2)
+check("...and names in its title", "`· swing ${(cut.idx ?? 0) + 1}`"
+      in modal2 or "· swing ${(cut.idx ?? 0) + 1}" in modal2)
+# THE RECORDING'S GREEN, NOT THE CUT'S OWN FILES. The finder reads
+# the recording's green clip; a cut whose angle files were swept can
+# still be asked the question.
+check("it is gated on the recording having a green half",
+      "disabled={!k.has_green}" in page)
+check("...which the cut row now reports",
+      '"has_green": (bool(has_green) if has_green is not None'
+      in (ROOT / "backend/app/routers/production_flow.py").read_text())
+# THE COLUMN HOLDS HAND-MADE CUTS TOO, so naming it after the
+# detector described where only half of them come from.
+check("the column is called Cuts", '{ key: "cuts", title: "Cuts",' in page)
 
 print("\n" + ("all ok" if not FAILED
                else "%d FAILED:\n  %s" % (len(FAILED), "\n  ".join(FAILED))))

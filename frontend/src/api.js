@@ -872,6 +872,10 @@ export const api = {
   },
   // The same finder, aimed at ONE capture's green clip rather than at
   // whatever the camera recorded last — which is a lottery.
+  // `opts.cut_id` scopes the plates to one cut's own seconds. See the
+  // endpoint: a recording of four tee shots has four balls on it by
+  // the last frame, and the whole-clip pair cannot say which swing
+  // put each one there.
   greenRestForUpload: (key, uploadId, opts = {}) =>
     request(`/api/admin/long-uploads/${uploadId}/green-rest`, {
       method: "POST",

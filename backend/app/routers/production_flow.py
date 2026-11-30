@@ -247,6 +247,14 @@ def _cut_row(k: AudioCut, base: str, zone_label=None,
         # looked up: a cut has no camera of its own, and asking per
         # row would be a camera-event query per cut on the page.
         "trigger_zone_label": zone_label,
+        # WHETHER THE RECORDING HAS A GREEN HALF AT ALL, which is a
+        # different question from whether this CUT's green file is
+        # still on disk. The ball-on-green finder reads the
+        # RECORDING's green clip and uses the cut only for the
+        # seconds to look at, so a cut whose own files were swept can
+        # still be asked the question.
+        "has_green": (bool(has_green) if has_green is not None
+                      else bool(k.green_filename)),
         "ratio": k.ratio, "attack_ms": k.attack_ms,
         **_cut_frames(k),
         "tee_url": _u(k.tee_filename), "green_url": _u(k.green_filename),

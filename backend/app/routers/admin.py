@@ -80,6 +80,7 @@ from .cameras import link_status as _link_status
 from .cameras import _focus_remaining as _cam_focus_remaining
 from ..models import (
     AuditLog,
+    AudioCut,
     AudioPeakLabel,
     Camera,
     CameraEvent,
@@ -23185,6 +23186,48 @@ def long_upload_green_rest(upload_id: int,
     # Typed times still win outright: that is what the boxes are for,
     # and an operator who has worked out which seconds show the ball
     # is not to be overridden by a ladder.
+    # ── OR THE SECONDS OF ONE CUT, WHEN THE BUTTON WAS ON ONE ──────
+    #
+    # A cut IS a swing: four seconds before the strike and eight
+    # after, which is a green that has not been hit onto and the same
+    # green a moment after the ball arrives. That pair isolates THIS
+    # swing, which the whole clip cannot -- on a recording of four
+    # tee shots the last frame holds four balls and says nothing
+    # about which swing put each one there.
+    #
+    # The cut's window is on the TEE clock and the plates are read off
+    # the GREEN file, so it is converted the same way the impact
+    # ladder below converts its own anchor.
+    _cut_id = payload.get("cut_id")
+    if _cut_id and _b is None and _a is None:
+        try:
+            _k = db.get(AudioCut, int(_cut_id))
+            if _k is None or _k.long_upload_id != upload_id:
+                raise HTTPException(
+                    404, "that cut does not belong to this recording")
+            _ev3 = (db.get(CameraEvent, row.camera_event_id)
+                    if getattr(row, "camera_event_id", None) else None)
+            _gs3 = getattr(_ev3, "green_recording_started_at", None)
+            _ts3 = getattr(_ev3, "tee_recording_started_at", None)
+            _d3 = ((_gs3 - _ts3).total_seconds()
+                   if (_gs3 is not None and _ts3 is not None) else 0.0)
+            if _k.start_sec is not None:
+                _b = max(0.0, float(_k.start_sec) - _d3)
+            if _k.end_sec is not None:
+                _a = max(0.0, float(_k.end_sec) - _d3)
+            log.info("green rest: upload %s scoped to cut %s — %.2f/%.2fs "
+                     "on the green clock (tee %.2f/%.2f, delta %.2fs)",
+                     upload_id, _cut_id, _b or -1, _a or -1,
+                     _k.start_sec or -1, _k.end_sec or -1, _d3)
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            # NOT FATAL. Without the cut's window this is the ordinary
+            # whole-clip run, which still answers the question -- less
+            # precisely, and the dialog prints the seconds it used.
+            log.warning("green rest: could not scope to cut %s (%s)",
+                        _cut_id, exc)
+
     _imp = None
     try:
         _ri = _rig_impact_sec(db, row, upload_id)
