@@ -1217,6 +1217,46 @@ FLOW_CUT_POST_SEC = 8.0
 FLOW_CUTS_SUBDIR = "_flowcuts"
 
 
+def _green_window(db, row, a: float, b: float):
+    """The tee seconds [a, b] as GREEN-file seconds, and why.
+
+    ── THE CUT THAT WAS TEN SECONDS LATE ──────────────────────────
+    #
+    Both cutters took the tee's seconds and handed the SAME NUMBERS
+    to the green file. The two cameras do not start together: on this
+    rig the green begins about ten seconds after the tee, so green
+    second 40 is tee second 50 -- and a strike at tee 40 was cut from
+    green 36-48, which is wall-clock ten seconds past the shot. The
+    ball had already landed and was sitting on the green on the first
+    frame of the cut, every time, which is exactly what it looked
+    like.
+
+    `green_time = tee_time - delta`, where delta is (green start -
+    tee start). The produce has always done this -- it reads the same
+    helper -- which is why a PRODUCED clip was right while the cut it
+    was produced from was not, and why this went unnoticed: the thing
+    that ships was correct and the thing an operator checks was not.
+
+    Returns (start, end, source) with the source named so a cut that
+    still looks wrong says whether the offset was measured off two
+    wall clocks or assumed to be zero.
+    """
+    from .admin import _d3_green_delta_sec
+
+    try:
+        delta, src = _d3_green_delta_sec(db, row)
+    except Exception as exc:  # noqa: BLE001
+        # NOT FATAL, AND NOT SILENT. A green cut at the tee's own
+        # seconds is what this function exists to stop, but refusing
+        # to cut at all would lose the tee angle too.
+        log.warning("flow: could not read the green offset for %s (%s) "
+                    "— cutting the green at the tee's own seconds",
+                    row.id, exc)
+        return a, b, "unreadable"
+    _d = float(delta or 0.0)
+    return max(0.0, a - _d), max(0.0, b - _d), src
+
+
 def _mirror_cut(*names) -> None:
     """Push a freshly written cut into object storage now.
 
@@ -1408,13 +1448,21 @@ def flow_run(row, src_path, db, progress=None, cuts_only=False) -> dict:
         except Exception as exc:  # noqa: BLE001
             log.warning("flow: tee cut %s of %s failed: %s", idx, row.id, exc)
         if _green_src is not None:
+            # ON THE GREEN'S OWN CLOCK. See `_green_window`: the two
+            # cameras do not start together, and handing the tee's
+            # seconds to the green file cut ten seconds past the shot.
+            _ga, _gb, _gsrc = _green_window(db, row, _a, _b)
             try:
                 _green_ok = bool(cut_segment(_green_src,
                                              _sub / _green_name,
-                                             _a, _b, fast=True))
+                                             _ga, _gb, fast=True))
             except Exception as exc:  # noqa: BLE001
                 log.warning("flow: green cut %s of %s failed: %s",
                             idx, row.id, exc)
+            if _green_ok and idx == 0:
+                log.info("flow: upload %s green cut %.2f-%.2fs for tee "
+                         "%.2f-%.2fs (offset from %s)",
+                         row.id, _ga, _gb, _a, _b, _gsrc)
         _size = None
         try:
             _p = _sub / _tee_name
@@ -2185,9 +2233,14 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
         # from one that merely has not finished.
         raise HTTPException(500, "ffmpeg could not cut the tee angle")
     if _green_src is not None:
+        # THE SAME OFFSET THE LISTENER'S CUTS GET. A mark made by hand
+        # is a tee-clock instant like any other.
+        _ga, _gb, _gsrc = _green_window(db, row, start, end)
+        log.info("flow: manual green cut %.2f-%.2fs for tee %.2f-%.2fs "
+                 "(offset from %s)", _ga, _gb, start, end, _gsrc)
         try:
             _green_ok = bool(cut_segment(
-                _green_src, _sub / _green_name, start, end,
+                _green_src, _sub / _green_name, _ga, _gb,
                 seek_pad_sec=MANUAL_SEEK_PAD_SEC))
         except Exception as exc:  # noqa: BLE001
             log.warning("flow: manual green cut %s of %s failed: %s",

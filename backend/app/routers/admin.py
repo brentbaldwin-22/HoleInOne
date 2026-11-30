@@ -23205,20 +23205,25 @@ def long_upload_green_rest(upload_id: int,
             if _k is None or _k.long_upload_id != upload_id:
                 raise HTTPException(
                     404, "that cut does not belong to this recording")
-            _ev3 = (db.get(CameraEvent, row.camera_event_id)
-                    if getattr(row, "camera_event_id", None) else None)
-            _gs3 = getattr(_ev3, "green_recording_started_at", None)
-            _ts3 = getattr(_ev3, "tee_recording_started_at", None)
-            _d3 = ((_gs3 - _ts3).total_seconds()
-                   if (_gs3 is not None and _ts3 is not None) else 0.0)
+            # THE ONE PLACE THE OFFSET IS WORKED OUT. This read the
+            # camera event directly and fell back to zero in silence,
+            # which is a second copy of the sync -- and a second copy
+            # is how the cutter came to be ten seconds out while the
+            # produce was right. The helper tries the wall clocks,
+            # then stamps carried onto a mirrored upload, then an
+            # offset a previous run established, and says which it
+            # used.
+            _d3, _d3_src = _d3_green_delta_sec(db, row)
+            _d3 = float(_d3 or 0.0)
             if _k.start_sec is not None:
                 _b = max(0.0, float(_k.start_sec) - _d3)
             if _k.end_sec is not None:
                 _a = max(0.0, float(_k.end_sec) - _d3)
             log.info("green rest: upload %s scoped to cut %s — %.2f/%.2fs "
-                     "on the green clock (tee %.2f/%.2f, delta %.2fs)",
+                     "on the green clock (tee %.2f/%.2f, delta %.2fs "
+                     "from %s)",
                      upload_id, _cut_id, _b or -1, _a or -1,
-                     _k.start_sec or -1, _k.end_sec or -1, _d3)
+                     _k.start_sec or -1, _k.end_sec or -1, _d3, _d3_src)
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001
