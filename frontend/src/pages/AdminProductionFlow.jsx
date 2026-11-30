@@ -17,6 +17,7 @@ import { VideoLightbox } from "../components/VideoLightbox.jsx";
 // can drift from it.
 import { AscentProduceModal, Boundary, ClickToPlotModal }
   from "./AdminProduction.jsx";
+import GreenRestModal from "../components/GreenRestModal.jsx";
 import { producedTiles } from "./producedTiles.js";
 import { zoneName } from "../zones.js";
 
@@ -477,6 +478,9 @@ export default function AdminProductionFlow() {
   const [editing, setEditing] = useState(null);
   const [editErr, setEditErr] = useState(null);
   const [viewer, setViewer] = useState(null);
+  // WHICH RECORDING'S GREEN IS BEING LOOKED AT. The raw row, because
+  // the dialog only needs its id and the clip's length.
+  const [restFor, setRestFor] = useState(null);
 
   // ── WHICH STAGE IS ON SCREEN ─────────────────────────────────
   //
@@ -1166,6 +1170,24 @@ export default function AdminProductionFlow() {
           {acting === `work-${r.id}` ? "reading…" : "show work"}
         </button>
       )}
+      {/* ── IS THERE A BALL ON THE GREEN AT ALL? ───────────────────
+          The question the whole produce turns on, and answering it
+          meant leaving this page for the Production one and finding
+          the same recording there. It is the raw pair's own
+          question -- both clips are right here -- so the button is.
+          Same dialog, same finder, same two plates. */}
+      <button type="button" className="btn ghost small"
+              style={{ marginTop: 5, width: "100%" }}
+              disabled={!r.has_green}
+              title={r.has_green
+                ? "Compare the green before the shot with the green "
+                  + "after it and ring whatever is newly on it. Opens "
+                  + "on the whole clip: the first usable frame "
+                  + "against the last."
+                : "this recording has no green half"}
+              onClick={() => setRestFor(r)}>
+        ◎ find ball on green
+      </button>
       <button type="button" className="btn ghost small"
               style={{ marginTop: 5, width: "100%" }}
               title={"the thresholds and the audio lag the next run of "
@@ -2195,6 +2217,14 @@ export default function AdminProductionFlow() {
           }}
         />
         </Boundary>
+      )}
+
+      {restFor && (
+        <GreenRestModal
+          row={restFor}
+          adminPassword={adminPassword}
+          onClose={() => setRestFor(null)}
+        />
       )}
 
       {work && (

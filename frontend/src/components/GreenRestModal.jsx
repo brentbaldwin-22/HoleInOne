@@ -457,8 +457,23 @@ function HowThePlatesFound({ out, st }) {
 
 export default function GreenRestModal({ row, adminPassword, onClose,
                                         onFound }) {
-  const [beforeSec, setBeforeSec] = useState("");
-  const [afterSec, setAfterSec] = useState("");
+  // ── THE WIDEST PAIR OF PLATES THE CLIP CAN GIVE ─────────────────
+  //
+  // Empty, which is what these were, means "the finder's defaults" —
+  // a plate a short way in and another a few seconds later. On a
+  // recording where the ball arrives late that after plate is taken
+  // BEFORE the ball lands, and a run that then finds nothing reads as
+  // a finder that cannot see rather than a plate taken too early.
+  //
+  // The ball is on the green from the moment it lands until somebody
+  // picks it up, so the last usable frame is the surest place to look
+  // and the first is the cleanest "before". Both are clamped by the
+  // finder, which needs room either side of a plate's centre to
+  // average one, and the result says which frames it actually used.
+  const [beforeSec, setBeforeSec] = useState("0");
+  const [afterSec, setAfterSec] = useState(
+    () => (row?.green_duration_sec > 0
+      ? String(Math.floor(row.green_duration_sec)) : ""));
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState(null);
   const [err, setErr] = useState(null);
@@ -544,10 +559,18 @@ export default function GreenRestModal({ row, adminPassword, onClose,
                  style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
             after (s)
             <input type="number" min="0" step="0.5" value={afterSec}
-                   placeholder="auto"
+                   placeholder="end"
                    onChange={(e) => setAfterSec(e.target.value)}
                    style={{ width: 70, padding: "3px 6px", fontSize: 12 }} />
           </label>
+          {/* "auto" SAID NOTHING. Empty means the end of the clip now,
+              and the boxes open on the widest pair the clip can give
+              — so what they are is worth one line rather than a word
+              in a placeholder nobody can act on. */}
+          <span className="tiny muted">
+            the whole clip by default; the result says which frames it
+            could actually use
+          </span>
           <button type="button" className="small" style={{ width: "auto" }}
                   disabled={busy} onClick={run}>
             {busy ? "Looking…" : "Run again"}

@@ -23108,6 +23108,32 @@ def long_upload_green_rest(upload_id: int,
     # whole point of having the button.
     _b = _secs("before_sec")
     _a = _secs("after_sec")
+    # ── THE WHOLE CLIP, UNLESS TOLD OTHERWISE ───────────────────────
+    #
+    # The widest pair of plates the clip can give: the first moment
+    # for "before" and the last for "after". The ball is on the green
+    # from the moment it lands until somebody picks it up, so the
+    # later the after plate the more certain it is to hold it --
+    # whereas a default a few seconds in can land before the ball
+    # arrives, and a run that found nothing then looks like a finder
+    # that cannot see rather than a plate taken too early.
+    #
+    # BOTH ARE CLAMPED by the finder, which needs room either side of
+    # each plate's centre to average one. Asking for 0 and the end is
+    # asking for as much of the clip as it can use, which is exactly
+    # the request.
+    if _b is None:
+        _b = 0.0
+    if _a is None:
+        try:
+            _a = float((probe_video_info(path) or {}).get("duration") or 0.0)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("green rest: could not read the length of %s (%s) "
+                        "— falling back to the finder's own default",
+                        row.green_filename, exc)
+            _a = None
+        if not _a or _a <= 0:
+            _a = None
     # ── A HELPER FOR THE PICTURES THE DIALOG SHOWS ──────────────────
     #
     # Each stage comes back as a path on disk; the dialog needs a URL
