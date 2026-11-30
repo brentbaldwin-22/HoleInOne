@@ -3825,11 +3825,33 @@ export function ClickToPlotModal({
         // the cameras' own stamps is a thing the operator can do
         // rather than a state they can only reach by never having set
         // it (see the landing keys below for the same rule).
+        // ── AND NOT AN OFFSET THIS PAGE CALLS IMPOSSIBLE ─────────
+        //
+        // A delta derived from two marks that are not the same
+        // instant outranks the cameras' own stamps downstream, and
+        // the commonest way they are not the same instant is a green
+        // mark on the ball ARRIVING -- the obvious thing to click on
+        // the green view, and a whole flight late. On upload 1910
+        // that stored +5.83s against the cameras' +11.0s and the cut
+        // to the green landed five seconds early, before the golfer
+        // had swung.
+        //
+        // The page had already worked this out and said so in red.
+        // It saved the number anyway, which made the warning a
+        // thing to read rather than a thing that happened. The MARK
+        // is kept -- it is the operator's work and they may be
+        // mid-correction -- and the derived offset is written as an
+        // explicit null so a previously stored one goes with it.
         ...(greenImpactFrame != null && measuredDelta != null
-          ? {
-              green_impact_frame: Number(greenImpactFrame),
-              tee_green_delta_sec: Number(measuredDelta.toFixed(4)),
-            }
+          ? (measuredFlight != null && measuredFlight <= 0
+            ? {
+                green_impact_frame: Number(greenImpactFrame),
+                tee_green_delta_sec: null,
+              }
+            : {
+                green_impact_frame: Number(greenImpactFrame),
+                tee_green_delta_sec: Number(measuredDelta.toFixed(4)),
+              })
           : { green_impact_frame: null }),
         // Mirrored to the top level ONLY on a single-swing row, which is
         // where the wizard puts it and where such a row reads it back

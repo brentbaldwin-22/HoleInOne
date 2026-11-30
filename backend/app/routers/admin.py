@@ -38612,6 +38612,57 @@ def _d3_clock(db, row, role: str):
         return None
 
 
+def _impossible_delta(row, delta: float) -> str | None:
+    """Why this offset cannot be right, or None if it might be.
+
+    THE UNSEEN GAP. Between the tee losing sight of the ball and the
+    green picking it up there is a span of flight neither camera
+    watched, and it cannot be negative: the green cannot have the
+    ball before the tee lets go of it.
+
+        gap = (first descent / green fps + delta) − (last ascent / tee fps)
+
+    A gap at or below zero means the two marks the delta was measured
+    between are not the same instant. The overwhelmingly common cause
+    is a green impact mark placed on the ball ARRIVING -- the obvious
+    thing to click on the green view, and a whole flight late.
+
+    THE SAME TEST THE WIZARD ALREADY RAN. It printed "IMPOSSIBLE: the
+    unseen gap works out to -5.77s" in red while the produce went
+    ahead and used the number. A check on screen that nothing acts on
+    is a check that only tells you afterwards what went wrong.
+
+    Returns None when it cannot be judged -- no plotted ascent, no
+    descent, no frame rates -- because "unknown" and "impossible" are
+    different answers and only one of them is grounds for throwing
+    the operator's measurement away.
+    """
+    try:
+        _tf = float(getattr(row, "tee_fps", 0) or 0)
+        _gf = float(getattr(row, "green_fps", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    if _tf <= 0 or _gf <= 0:
+        return None
+    for sw in ((row.edit_metrics or {}).get("swings") or []):
+        if not isinstance(sw, dict):
+            continue
+        _asc = [int(p["frame"]) for p in (sw.get("ball_track_frames") or [])
+                if isinstance(p, dict) and p.get("frame") is not None
+                and p.get("found") is not False]
+        _desc = [int(p["frame"]) for p in (sw.get("green_track") or [])
+                 if isinstance(p, dict) and p.get("frame") is not None]
+        if not _asc or not _desc:
+            continue
+        _gap = (min(_desc) / _gf + float(delta)) - (max(_asc) / _tf)
+        if _gap <= 0:
+            return ("the unseen gap works out to %.2fs — the green picks "
+                    "the ball up before the tee loses it (swing %s, tee "
+                    "f%d to green f%d)"
+                    % (_gap, sw.get("idx"), max(_asc), min(_desc)))
+    return None
+
+
 def _d3_green_delta_sec(db, row) -> tuple[float, str]:
     """(green_start − tee_start) in seconds, and where it came from.
 
@@ -38659,9 +38710,34 @@ def _d3_green_delta_sec(db, row) -> tuple[float, str]:
     _em = row.edit_metrics or {}
     if _em.get("green_impact_frame") is not None:
         try:
-            return float(_em["tee_green_delta_sec"]), "operator"
+            _op = float(_em["tee_green_delta_sec"])
         except (KeyError, TypeError, ValueError):
-            pass
+            _op = None
+        if _op is not None:
+            _why = _impossible_delta(row, _op)
+            if _why is None:
+                return _op, "operator"
+            # ── A MARK ON THE ARRIVAL, NOT THE STRIKE ──────────────
+            #
+            # Preferring the operator is right: a human marking one
+            # instant seen twice beats two wall clocks that can be
+            # skewed. It is right only while the two marks are the
+            # SAME instant -- and the commonest way they are not is a
+            # green mark on the ball LANDING, which is the obvious
+            # thing to click on the green view and is a whole flight
+            # late.
+            #
+            # On upload 1910 that put the delta at +5.83s against the
+            # cameras' own +11.0s, and the cut to the green -- which
+            # is reckoned off the delta -- landed five seconds early,
+            # before the golfer had swung. The wizard had ALREADY
+            # worked out that the number was impossible and said so
+            # in red; nothing downstream read it, so the produce used
+            # it anyway.
+            log.warning(
+                "green delta: upload %s ignoring the operator's %.2fs — "
+                "%s. Falling back to the cameras' own stamps.",
+                row.id, _op, _why)
     t_tee, t_green, _src = _d3_first_frame_instants(db, row)
     if t_tee is not None and t_green is not None:
         _d = (t_green - t_tee).total_seconds()

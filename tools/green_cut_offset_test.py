@@ -125,6 +125,87 @@ check("...not at the tee's", "_sub / _green_name, start, end," in _man,
 check("the tee is still cut at its own seconds",
       "cut_segment(src_path, _sub / _tee_name,\n                                       _a, _b" in _run)
 
+print("\n2b. an offset that cannot have happened is not used")
+# ── UPLOAD 1910, SWING 3 ────────────────────────────────────────
+#
+# The tee cut ended before the golfer swung. The operator's green
+# impact mark was on the ball ARRIVING -- the obvious thing to click
+# on the green view, and a whole flight late -- which made the
+# measured delta +5.83s against the cameras' own +11.0s. The cut to
+# the green is reckoned off the delta, so it landed five seconds
+# early.
+#
+# THE WIZARD HAD ALREADY WORKED THIS OUT. It printed "IMPOSSIBLE: the
+# unseen gap works out to -5.77s" in red while the produce used the
+# number anyway. A check on screen that nothing acts on only tells
+# you afterwards what went wrong.
+
+
+class Row1910:
+    id = 1910
+    tee_fps = 60.0
+    green_fps = 60.0
+    edit_metrics = {"swings": [{
+        "idx": 2,
+        # the tee keeps the ball to f6956 and the green has it from
+        # f6542, which at +5.83s means the green saw it first
+        "ball_track_frames": [{"frame": 6911, "found": True},
+                              {"frame": 6956, "found": True}],
+        "green_track": [{"frame": 6542}, {"frame": 6566}],
+    }]}
+
+
+_why = A._impossible_delta(Row1910(), 5.83)
+check("the operator's +5.83s is rejected", _why is not None)
+check("...for the reason the wizard gave",
+      "the green picks the ball up before the tee loses it" in (_why or ""))
+check("...naming the swing and the two frames",
+      "f6956" in (_why or "") and "f6542" in (_why or ""))
+check("the cameras' +11.0s is not",
+      A._impossible_delta(Row1910(), 11.0), None)
+
+
+class Bare:
+    id = 1
+    tee_fps = 60.0
+    green_fps = 60.0
+    edit_metrics = {"swings": [{"idx": 0}]}
+
+
+# UNKNOWN IS NOT IMPOSSIBLE. A swing with no plotted ascent or no
+# descent cannot be judged, and throwing away the operator's
+# measurement on no evidence would be the same mistake in reverse.
+check("a swing with nothing plotted is not judged",
+      A._impossible_delta(Bare(), 5.83), None)
+
+
+class NoFps:
+    id = 1
+    tee_fps = 0
+    green_fps = 0
+    edit_metrics = Row1910.edit_metrics
+
+
+check("...and neither is one with no frame rates",
+      A._impossible_delta(NoFps(), 5.83), None)
+
+_hs = inspect.getsource(A._d3_green_delta_sec)
+check("the helper runs the test before trusting the operator",
+      "_why = _impossible_delta(row, _op)" in _hs)
+check("...falls back to the stamps when it fails",
+      "Falling back to the cameras' own stamps" in _hs)
+check("...and still prefers the operator when it holds",
+      'return _op, "operator"' in _hs)
+# AND THE PAGE STOPS WRITING ONE. The mark is kept -- it is the
+# operator's work and they may be mid-correction -- and the derived
+# offset is written as an explicit null so a stored one goes too.
+_page = (ROOT / "frontend/src/pages/AdminProduction.jsx").read_text()
+check("the wizard does not save an impossible offset",
+      "measuredFlight != null && measuredFlight <= 0" in _page
+      and "tee_green_delta_sec: null," in _page)
+check("...but keeps the mark that made it",
+      _page.count("green_impact_frame: Number(greenImpactFrame)"), 2)
+
 print("\n3. one answer to 'how far apart are these two cameras'")
 # A SECOND COPY OF THE SYNC IS HOW THIS HAPPENED. The produce read
 # the helper and the cutter did its own thing; whichever is wrong,
