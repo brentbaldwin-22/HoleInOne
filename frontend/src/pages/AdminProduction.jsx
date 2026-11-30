@@ -11971,6 +11971,7 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                       stage {r.stage || "—"} · hole {r.hole_number ?? "—"} ·
                       {" "}recording {r.long_upload_id ?? "—"} ·
                       {" "}cut {r.audio_cut_id ?? "none"}
+                      {r.cut_swing != null && ` (swing ${r.cut_swing})`}
                       {!r.has_url && " · no video url"}
                     </span>
                     {/* THE VERDICT, NOT THE EVIDENCE. Every field

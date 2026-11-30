@@ -37771,6 +37771,11 @@ def _clip_row_now(db, _id) -> dict:
             "flow_run_at": (_v.flow_run_at.isoformat()
                             if _v.flow_run_at else None),
             "audio_cut_id": _v.audio_cut_id,
+            # WHICH SWING THAT CUT IS. "cut 136" cannot be checked
+            # against a column that lists swings, and the two
+            # disagreeing -- a clip matched to a cut whose card still
+            # reads NO CLIP -- is itself the finding.
+            "cut_swing": _cut_swing_of(db, _v.audio_cut_id),
             "course_id": _v.course_id,
             "hole_number": _v.hole_number,
             "long_upload_id": _v.long_upload_id,
@@ -37796,34 +37801,70 @@ def _clip_row_now(db, _id) -> dict:
                 "error": "could not read it back: %s" % exc}
 
 
-def _why_not_in_drafts(db, clip) -> str:
-    """Which of the Draft produced column's filters rejects this clip.
-
-    THE PREDICATES, IN THE COLUMN'S OWN ORDER (`flow_clips`):
-    the flow stamp, the stage, and not-broadcast. Anything about
-    which PAGE of results it lands on is a different question and is
-    answered separately, because "it is on page two" and "it is
-    excluded" look the same from a column that shows neither.
-    """
+def _cut_swing_of(db, cut_id) -> int | None:
+    """The swing number of a cut, or None. Never raises."""
+    if cut_id is None:
+        return None
     try:
-        if clip.flow_run_at is None:
-            return ("hidden: no flow stamp — it was produced but never "
-                    "claimed into the flow")
-        if clip.stage not in (None, "draft", "final"):
-            return "hidden: stage is %r, which the column does not show" % (
-                clip.stage,)
-        # WHERE IT SITS AMONG ITS SIBLINGS. A clip can pass every
-        # filter and still be off the end of the first page.
-        _n = (db.query(func.count(VideoClip.id))
-              .filter(VideoClip.flow_run_at.isnot(None))
-              .filter((VideoClip.stage == "draft")
-                      | (VideoClip.stage.is_(None)))
-              .filter(VideoClip.captured_at > clip.captured_at)
-              .scalar() or 0) if clip.captured_at else None
-        _pos = "" if _n is None else " (%d newer drafts ahead of it)" % _n
-        return "shown: the column has no reason to hide it" + _pos
+        _k = db.get(AudioCut, int(cut_id))
+        return None if _k is None or _k.idx is None else int(_k.idx) + 1
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _why_not_in_drafts(db, clip) -> str:
+    """Does the Draft produced column's OWN QUERY return this clip.
+
+    NOT A HAND-COPY OF ITS PREDICATES. That is what this was, twice,
+    and twice it said "the column has no reason to hide it" about a
+    clip the column was not showing -- because a copy only tests the
+    filters whoever wrote the copy remembered. `flow_clips` IS the
+    column; asking it is the only check that cannot drift from it.
+
+    Asked two ways, because they fail differently:
+
+      SCOPED to this recording, which is every filter the column
+      applies except the day, the tee box and the page size. If it
+      is missing here, the row itself is wrong.
+
+      AS THE PAGE ASKS, unscoped and paged. If it is here but not
+      there, nothing about the clip is wrong -- it is behind the
+      page's own limit, or a day or tee-box filter is excluding the
+      recording.
+    """
+    from .production_flow import flow_clips
+
+    _cid = int(clip.id)
+    try:
+        _scoped = flow_clips(upload_id=int(clip.long_upload_id or 0),
+                             stage="draft", limit=200, db=db)
+        _in_scoped = any(int(r.get("id", -1)) == _cid
+                         for r in (_scoped.get("clips") or []))
     except Exception as exc:  # noqa: BLE001
-        return "could not be checked: %s" % exc
+        return "the column's own query could not be run: %s" % exc
+    if not _in_scoped:
+        # THE ROW ITSELF. Name the fields the query turns on so the
+        # answer is actionable rather than "it just is not there".
+        return ("hidden: the column's query does not return it even "
+                "scoped to this recording — stage %r, flow stamp %s, "
+                "recording %s"
+                % (clip.stage,
+                   "set" if clip.flow_run_at else "MISSING",
+                   clip.long_upload_id))
+    try:
+        _page = flow_clips(stage="draft", limit=60, db=db)
+        _rows = _page.get("clips") or []
+        if any(int(r.get("id", -1)) == _cid for r in _rows):
+            return "shown: the column's own query returns it"
+        return ("hidden: the row is fine and the column's query returns "
+                "it for this recording, but it is NOT on the page the "
+                "page asks for — %d drafts came back and it was not "
+                "among them, so a day or tee-box filter is excluding "
+                "the recording, or it is past the limit"
+                % len(_rows))
+    except Exception as exc:  # noqa: BLE001
+        return ("the row is fine; the page query could not be run: %s"
+                % exc)
 
 
 def _produce_outcome(upload_id: int, out: dict) -> dict:

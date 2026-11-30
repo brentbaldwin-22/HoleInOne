@@ -258,18 +258,37 @@ check("...and never costing the clip it describes",
 # Every field read correct on #1761 and the column still did not
 # show it. A field list asks the reader to hold the query in their
 # head and spot which predicate it fails; the machine can run them.
-check("the column's own filters are run against the row",
-      "def _why_not_in_drafts(db, clip)" in admin_src)
-check("...the flow stamp first, as the column applies it",
-      "it was produced but never" in admin_src)
-check("...then the stage", "which the column does not show" in admin_src)
-# AND WHERE IT SITS AMONG ITS SIBLINGS, because passing every filter
-# and being off the end of the first page look identical from a
-# column that shows neither.
-check("...and how many newer drafts are ahead of it",
-      "newer drafts ahead of it" in admin_src)
-check("...saying plainly when nothing hides it",
-      "shown: the column has no reason to hide it" in admin_src)
+# ── THE COLUMN'S OWN QUERY, NOT A COPY OF ITS PREDICATES ───────
+#
+# It WAS a copy, twice, and twice it said "the column has no reason
+# to hide it" about a clip the column was not showing — because a
+# copy only tests the filters whoever wrote the copy remembered.
+# `flow_clips` IS the column.
+check("the column's own query is called",
+      "from .production_flow import flow_clips" in admin_src
+      and "_scoped = flow_clips(upload_id=" in admin_src)
+check("...and not a hand-copy of its filters",
+      "VideoClip.flow_run_at.isnot(None))\n              .filter("
+      in admin_src, False)
+# TWO WAYS, because they fail differently: scoped to the recording
+# says whether the ROW is wrong; as the page asks says whether a
+# day, a tee box or the page size is excluding it.
+check("...scoped to the recording", '_scoped.get("clips")' in admin_src)
+check("...and as the page asks it",
+      "_page = flow_clips(stage=\"draft\", limit=60, db=db)" in admin_src)
+check("...naming the fields the query turns on when the row is wrong",
+      "scoped to this recording — stage %r, flow stamp %s, " in admin_src)
+check("...and saying which of the two it is otherwise",
+      "it is NOT on the page the" in admin_src)
+check("...or that nothing hides it",
+      "shown: the column's own query returns it" in admin_src)
+# AND WHICH SWING THE CUT IS. "cut 136" cannot be checked against a
+# column that lists swings, and the two disagreeing — a clip matched
+# to a cut whose card still reads NO CLIP — is itself a finding.
+check("the cut is named by its swing", "def _cut_swing_of(db, cut_id)"
+      in admin_src)
+check("...and printed beside its id",
+      "(swing ${r.cut_swing})" in prod)
 check("the panel prints it", "Where the clip went" in prod)
 check("...and the verdict in red when it is hidden",
       'r.column.startsWith("hidden")' in prod)
