@@ -176,6 +176,156 @@ def cut_segment(
     return True
 
 
+class FrameWriter:
+    """cv2.VideoWriter's interface, writing H.264 instead of mp4v.
+
+    THE FIRST GENERATION WAS THE WORST ONE. Every renderer here wrote
+    its frames with `cv2.VideoWriter(fourcc="mp4v")` -- MPEG-4 Part 2,
+    a codec a generation behind H.264, through an OpenCV wrapper that
+    exposes NO quality or bitrate setting at all. That file is
+    generation 1 of a produced clip: the composite, the distance
+    plate and the intro overlay all re-compress it afterwards, so
+    every later stage was spending its bits on MPEG-4 ASP's blocking
+    rather than on the picture. Grass and sky gradients under a
+    tracer are exactly where that codec is weakest, and exactly what
+    these clips are of.
+
+    Raw BGR frames go down a pipe to ffmpeg, which encodes H.264 at a
+    stated CRF. Same three methods the call sites already use --
+    `isOpened`, `write`, `release` -- so nothing else had to change.
+
+    IT FALLS BACK RATHER THAN FAILS. Without ffmpeg, or if the pipe
+    will not open, this is the old cv2 writer again. A worse codec is
+    a worse clip; no clip is a job the operator has to redo.
+
+    `ok` is False if any frame was refused or ffmpeg exited non-zero,
+    so a caller that cares can tell a finished file from a truncated
+    one -- which the cv2 writer could never say.
+    """
+
+    def __init__(self, path, fps: float, size, crf: int | None = None,
+                 preset: str = "veryfast"):
+        self.path = Path(path)
+        self.width, self.height = int(size[0]), int(size[1])
+        self.fps = float(fps) if fps and float(fps) > 0 else 30.0
+        self.ok = True
+        self._proc = None
+        self._cv = None
+        self._expect = self.height * self.width * 3
+        _crf = H264_CRF_INTERMEDIATE if crf is None else int(crf)
+        if self.width <= 0 or self.height <= 0:
+            self.ok = False
+            return
+        if have_ffmpeg():
+            cmd = [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-f", "rawvideo", "-pix_fmt", "bgr24",
+                "-s", "%dx%d" % (self.width, self.height),
+                "-r", "%.6f" % self.fps,
+                "-i", "-", "-an",
+            ]
+            # H.264 in yuv420p needs even dimensions, and these come
+            # from whatever the source frame is. Cropping a stray odd
+            # row is a pixel; letting ffmpeg refuse the encode is the
+            # whole render.
+            if self.width % 2 or self.height % 2:
+                cmd += ["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"]
+            cmd += [
+                "-c:v", "libx264", "-preset", preset, "-crf", str(_crf),
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                str(self.path),
+            ]
+            try:
+                self._proc = subprocess.Popen(
+                    cmd, stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("FrameWriter: could not start ffmpeg for %s "
+                            "(%s) — falling back to the cv2 writer",
+                            self.path.name, exc)
+                self._proc = None
+        if self._proc is None:
+            self._open_cv_fallback()
+
+    def _open_cv_fallback(self) -> None:
+        try:
+            import cv2  # local: keeps this module importable without it
+            self._cv = cv2.VideoWriter(
+                str(self.path), cv2.VideoWriter_fourcc(*"mp4v"),
+                self.fps, (self.width, self.height))
+            if not self._cv.isOpened():
+                self._cv = None
+        except Exception as exc:  # noqa: BLE001
+            log.warning("FrameWriter: cv2 fallback failed for %s: %s",
+                        self.path.name, exc)
+            self._cv = None
+        if self._cv is None:
+            self.ok = False
+
+    def isOpened(self) -> bool:  # noqa: N802 — matches cv2.VideoWriter
+        return self._proc is not None or self._cv is not None
+
+    def write(self, frame) -> None:
+        if self._cv is not None:
+            self._cv.write(frame)
+            return
+        if self._proc is None or self._proc.stdin is None:
+            self.ok = False
+            return
+        try:
+            _b = frame.tobytes()
+        except AttributeError:
+            _b = bytes(frame)
+        # A SHORT FRAME DESYNCS EVERY FRAME AFTER IT. The cv2 writer
+        # silently drops a mis-sized frame; a raw pipe would shift the
+        # whole stream by the difference and the render would come out
+        # as diagonal garbage, which looks like a renderer bug rather
+        # than a caller handing over the wrong array.
+        if len(_b) != self._expect:
+            log.warning("FrameWriter: %s got a %d-byte frame, expected %d "
+                        "(%dx%d) — dropped", self.path.name, len(_b),
+                        self._expect, self.width, self.height)
+            self.ok = False
+            return
+        try:
+            self._proc.stdin.write(_b)
+        except (BrokenPipeError, ValueError, OSError) as exc:
+            log.warning("FrameWriter: ffmpeg stopped reading %s: %s",
+                        self.path.name, exc)
+            self.ok = False
+            self._proc = None
+
+    def release(self) -> None:
+        if self._cv is not None:
+            self._cv.release()
+            self._cv = None
+            return
+        _p, self._proc = self._proc, None
+        if _p is None:
+            return
+        # `communicate` closes stdin itself and drains stderr at the
+        # same time. Closing stdin here first makes it raise on the
+        # flush, and draining stderr after a plain `wait` can deadlock
+        # on a full pipe when ffmpeg is noisy.
+        try:
+            _err = _p.communicate(timeout=600)[1]
+        except subprocess.TimeoutExpired:
+            _p.kill()
+            _err = b"timed out"
+        if _p.returncode:
+            self.ok = False
+            log.warning("FrameWriter: ffmpeg exited %s writing %s: %s",
+                        _p.returncode, self.path.name,
+                        (_err or b"").decode("utf-8", "replace")[-400:])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.release()
+        return False
+
+
 def have_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 
@@ -353,8 +503,10 @@ def make_vertical_pan(
         centers = np.clip(centers, cw / 2.0, w - cw / 2.0)
 
         tmp_v = out.with_suffix(".pan.mp4")
-        writer = cv2.VideoWriter(
-            str(tmp_v), cv2.VideoWriter_fourcc(*"mp4v"), fps,
+        # H.264: this is re-encoded below, so it is an intermediate
+        # like every other mp4v file this pipeline used to make.
+        writer = FrameWriter(
+            tmp_v, fps,
             (width, height),
         )
         if not writer.isOpened():

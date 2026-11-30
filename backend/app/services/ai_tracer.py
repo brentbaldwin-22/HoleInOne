@@ -5131,9 +5131,16 @@ def render_tracer_video(
           "saved_path": str | None,
         }
 
-    The written file is raw mp4v from OpenCV; caller is responsible
-    for transcoding to H.264 (e.g. via services.video.compress_for_email)
-    before serving to browsers.
+    The written file is H.264 at `H264_CRF_INTERMEDIATE`, via
+    `FrameWriter`. It USED TO BE raw mp4v from OpenCV, and this
+    docstring used to make the caller responsible for transcoding it
+    before a browser saw it -- a rule every caller had to remember
+    about a file that is re-encoded two or three more times anyway.
+    It is playable as written now, so the obligation is gone rather
+    than merely satisfied.
+
+    Without ffmpeg `FrameWriter` falls back to the old mp4v writer,
+    and `transcode_for_web` still recognises and fixes that.
     """
     info: dict = {
         "ok": False,
@@ -6161,8 +6168,23 @@ def render_tracer_video(
             info["max_turn_deg"] = round(_turn, 1)
             info["max_turn_frame"] = _turn_at
 
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    writer = cv2.VideoWriter(str(output_path), fourcc, fps, (width, height))
+    # ── H.264, NOT mp4v ────────────────────────────────────────────
+    #
+    # THIS FILE IS GENERATION 1 of a produced clip, and it was the
+    # worst link in the chain: `cv2.VideoWriter(fourcc="mp4v")` is
+    # MPEG-4 Part 2 through a wrapper with no quality setting at all.
+    # The composite, the distance plate and the intro overlay then
+    # re-compressed it in turn, so three later encodes spent their
+    # bits on this one's blocking instead of on the picture -- in sky
+    # and grass gradients under a tracer, which is where that codec
+    # is weakest and what every one of these clips is of.
+    #
+    # Same three methods, so nothing else in this function changed.
+    # See `FrameWriter`: it falls back to the old cv2 writer when
+    # ffmpeg is missing, and it is no slower -- a quarter of the bytes
+    # reach the disk, which pays for the better encode.
+    from .video import FrameWriter as _FrameWriter
+    writer = _FrameWriter(output_path, fps, (width, height))
     if not writer.isOpened():
         cap.release()
         info["error"] = "VideoWriter failed to open output path"

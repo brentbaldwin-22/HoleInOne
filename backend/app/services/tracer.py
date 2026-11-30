@@ -1342,8 +1342,9 @@ def _render(
     # the fitted-at-anchor point would create a small kink between
     # the two slightly-different positions.
     if render_video:
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(str(output_path), fourcc, fps, (width, height))
+        # H.264 rather than mp4v, for the reason in `FrameWriter`.
+        from .video import FrameWriter as _FrameWriter
+        writer = _FrameWriter(output_path, fps, (width, height))
         cap2 = cv2.VideoCapture(str(input_path))
         i = 0
         while True:

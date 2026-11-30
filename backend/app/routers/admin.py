@@ -40570,9 +40570,10 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     raise RuntimeError(
                         "could not cut the clip for a swing with no "
                         "tracer")
-            # NOT TRANSCODED HERE. `render_tracer_video` writes raw mp4v
-            # and its docstring says the caller must get it to H.264
-            # before serving it -- but nothing serves THIS file. It is
+            # NOT TRANSCODED HERE. `render_tracer_video` writes H.264
+            # itself now, so there is nothing left to convert -- and
+            # there was no reason to convert it here even when it wrote
+            # mp4v, because nothing serves THIS file. It is
             # either spliced with the green half, and `splice_impact_clip`
             # re-encodes to libx264 anyway, or renamed to `final`, which
             # the intro overlay then re-encodes to libx264 as well.

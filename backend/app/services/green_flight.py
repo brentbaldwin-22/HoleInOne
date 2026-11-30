@@ -250,8 +250,10 @@ def render_comet(src: Path, out: Path, points, first_frame: int,
         cap.release()
         return False
     tmp = out.with_suffix(".comet.mp4")
-    vw = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*"mp4v"), fps,
-                         (W, H))
+    # H.264 rather than mp4v: this is the green half's generation 1,
+    # and the composite re-encodes it. See `FrameWriter`.
+    from .video import FrameWriter as _FrameWriter
+    vw = _FrameWriter(tmp, fps, (W, H))
     if not vw.isOpened():
         cap.release()
         return False
