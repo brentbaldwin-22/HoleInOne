@@ -24,6 +24,7 @@ const room = read("frontend/src/components/CutRoom.jsx");
 const page = read("frontend/src/pages/AdminProductionFlow.jsx");
 const route = read("frontend/src/pages/AdminFlowManual.jsx");
 const apijs = read("frontend/src/api.js");
+const flow = read("backend/app/routers/production_flow.py");
 
 let failed = [];
 function check(label, got, want = true) {
@@ -112,7 +113,29 @@ check("heard and hand-made are the same list, marked apart",
         && /\{made \? "by hand" : "heard"\}/.test(room));
 
 console.log("\n5. the operator can add one the listener missed");
-check("there is a button on the video", /Start clip here/.test(room));
+// ── THE MARK IS THE STRIKE ──────────────────────────────────────
+//
+// It used to be "Start clip here": thirteen seconds forward from the
+// press, with the strike inside it ASSUMED at four seconds in
+// because that is where the cutter puts one — and the produce
+// anchors on that assumption. A mark on the ball being hit is a
+// measurement; a mark on a clip boundary was a guess about where
+// the strike was meant to fall inside it.
+check("there is a button on the video",
+      /Mark impact frame/.test(room));
+check("...and it no longer marks a clip boundary",
+      /Start clip here/.test(room), false);
+check("the server cuts the listener's own window around it",
+      /impact - FLOW_CUT_PRE_SEC/.test(flow)
+        && /impact \+ FLOW_CUT_POST_SEC/.test(flow));
+// AND THE PEAK IS THE MARK, not four seconds into the clip. That
+// number is what `impact_frame` comes from and what the produce
+// starts at.
+check("...and records the mark as the strike", /_peak = impact/.test(flow));
+check("the api sends the strike", /impact_sec: impactSec/.test(apijs));
+check("...and the endpoint prefers it over the old field",
+      /_imp_in = payload\.get\("impact_sec"\)/.test(flow)
+        && /payload\.get\("start_sec"\)/.test(flow));
 check("...and the space bar", /e\.code !== "Space"/.test(room));
 check("...which cuts from where the video sits",
       /api\.flowManualCut\(adminPassword, uploadId, at\)/.test(room));
@@ -128,6 +151,21 @@ check("...and cleared only once its cut is in the list",
         .test(room));
 check("a failed cut can be tried again", /onRetry/.test(room));
 
+console.log("\n5b. and it says so while it is working");
+// A CUT RE-ENCODES BOTH ANGLES and takes a few seconds. A card that
+// only said "marked" for that long was indistinguishable from a
+// press that had not registered — the same silence the drafts
+// column was fixed for.
+check("the pending card names the swing and counts",
+      /Swing \$\{mark\.n\} is being cut…/.test(room));
+check("...and shows the strike it was marked on",
+      /strike at \{fmtClock\(mark\.impact \?\? mark\.start\)\}/.test(room));
+check("...and the window it will become",
+      /fmtClock\(mark\.start\)\} → \{fmtClock\(mark\.end\)/.test(room));
+check("...and is working, not still", /shimmer/.test(room));
+check("...and says plainly when it failed",
+      /That cut failed/.test(room));
+
 console.log("\n6. and delete one it imagined");
 check("every cut has a delete", /delete this cut/.test(room));
 check("...which is red, like every other delete",
@@ -142,6 +180,24 @@ check("...but not under a draft", /disabled=\{busy \|\| !!cut\.produced\}/
 check("...and says which one to send back first",
       /send that\s*\n?\s*\+ "back first"/.test(room)
         || /send that/.test(room));
+
+console.log("\n6b. the columns behind the dialog keep up");
+// An operator closes this expecting to see what they just made.
+// Refreshing only on close would leave the page and the dialog
+// disagreeing about what exists for as long as it is open.
+check("the room tells its caller after every reload",
+      /if \(changed\.current\) changed\.current\(\);/.test(room));
+check("...and the flow page reloads on it",
+      /onChanged=\{load\}/.test(page));
+check("...and again when it closes",
+      /setCutRoom\(null\); load\(\);/.test(page));
+// IN A REF, because a caller passing an inline arrow would get a new
+// identity every render, a new `loadCuts`, a re-run of the effect
+// that calls it, a fetch, a render — the dialog spinning the network
+// for as long as it is open with nothing on screen to say why.
+check("the callback cannot spin the room",
+      /const changed = useRef\(onChanged\);/.test(room)
+        && /\}, \[adminPassword, uploadId\]\);/.test(room));
 
 console.log("\n7. one implementation, two ways in");
 // The page at /admin/production-flow/manual/:id is a deep link

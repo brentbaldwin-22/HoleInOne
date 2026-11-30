@@ -1794,13 +1794,21 @@ def _flow_runner_cuts(row, src_path, db, progress=None):
 
 # ══ CUTTING BY HAND ═══════════════════════════════════════════════
 #
-# THIRTEEN SECONDS FROM WHERE THE OPERATOR SAID, which is a different
-# statement from the one the cutter makes. The audio cutter finds a
-# peak and takes FLOW_CUT_PRE_SEC before it and FLOW_CUT_POST_SEC
-# after, because it has located a strike and is centring on it. An
-# operator pressing "Start clip" is not marking a strike -- they are
-# marking where the clip should BEGIN, and everything they want is
-# after that. So this is a span forward, not a window around.
+# THE SAME WINDOW THE CUTTER TAKES, around a strike somebody marked
+# instead of one the microphone heard: FLOW_CUT_PRE_SEC before and
+# FLOW_CUT_POST_SEC after.
+#
+# IT WAS A SPAN FORWARD -- thirteen seconds from the press -- because
+# the button said "Start clip" and the operator was marking where the
+# clip should BEGIN. Two things were wrong with that. The strike
+# inside it then had to be assumed (four seconds in, where the cutter
+# would have put one), and the produce anchors on that assumption; and
+# a hand-made cut was a different shape from every other cut in the
+# column, so "this one starts late" was a thing an operator had to
+# know rather than something the geometry ruled out.
+#
+# Kept only as the fallback length for a caller that still sends
+# `start_sec` rather than `impact_sec`.
 MANUAL_CUT_SEC = 13.0
 
 # ── A NUMBERING RANGE OF ITS OWN ──────────────────────────────────
@@ -2052,10 +2060,14 @@ def flow_raw_one(upload_id: int, db: Session = Depends(get_db)):
 @router.post("/raw/{upload_id}/manual-cut")
 def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
                     db: Session = Depends(get_db)):
-    """Cut MANUAL_CUT_SEC of both angles from where the operator said.
+    """Cut both angles around a strike the operator marked.
 
     No microphone, no gates, no judgement: somebody watched the
-    recording and said "here". That is the entire input.
+    recording and said "the ball is hit HERE". That is the entire
+    input, and the window around it is the cutter's own --
+    FLOW_CUT_PRE_SEC before, FLOW_CUT_POST_SEC after -- so a cut made
+    by hand and a cut made by the listener are the same shape of
+    thing and everything downstream treats them alike.
 
     IT MAKES A CUT, NOT A CLIP. A produce is minutes of sky-searching
     per swing, and queueing one behind every button press would turn
@@ -2089,12 +2101,31 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
     if not row:
         raise HTTPException(404, "long upload not found")
 
+    # ── THE STRIKE, NOT THE START OF THE CLIP ──────────────────────
+    #
+    # The operator marks WHERE THE BALL IS HIT, and the clip is cut
+    # around it with the cutter's own geometry -- four seconds before
+    # and eight after. That is the same window `flow_run` takes
+    # around a peak the microphone heard, so a cut made by hand and a
+    # cut made by the listener are the same shape of thing and
+    # everything downstream treats them alike.
+    #
+    # IT USED TO BE "THE CLIP STARTS HERE", thirteen seconds forward
+    # from the press, with the strike ASSUMED to be four seconds in
+    # because that is where the cutter puts one. A mark on the strike
+    # is a measurement; a mark on a clip boundary was a guess about
+    # where the operator meant the strike to fall inside it, and the
+    # produce anchors on that number.
+    _imp_in = payload.get("impact_sec")
+    if _imp_in is None:
+        _imp_in = payload.get("start_sec")
     try:
-        start = float(payload.get("start_sec"))
+        impact = float(_imp_in)
     except (TypeError, ValueError):
-        raise HTTPException(400, "start_sec must be a number of seconds")
-    if start < 0 or start != start:          # NaN fails both comparisons
-        raise HTTPException(400, "start_sec must not be negative")
+        raise HTTPException(400, "impact_sec must be a number of seconds")
+    if impact < 0 or impact != impact:       # NaN fails both comparisons
+        raise HTTPException(400, "impact_sec must not be negative")
+    start = max(0.0, impact - FLOW_CUT_PRE_SEC)
 
     src = _local_tee(row)
     if not src or not Path(src).exists():
@@ -2110,15 +2141,15 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
         _dur = float(_dur) if _dur else None
     except Exception:  # noqa: BLE001
         _dur = None
-    if _dur and start >= _dur:
+    if _dur and impact >= _dur:
         raise HTTPException(
-            400, "start_sec %.2f is past the end of this %.2fs recording"
-                 % (start, _dur))
+            400, "impact_sec %.2f is past the end of this %.2fs recording"
+                 % (impact, _dur))
 
-    end = start + MANUAL_CUT_SEC
+    end = impact + FLOW_CUT_POST_SEC
     if _dur:
-        # SHORT IS FINE, EMPTY IS NOT. Pressing the button nine
-        # seconds from the end should give nine seconds, not refuse.
+        # SHORT IS FINE, EMPTY IS NOT. Marking a strike six seconds
+        # from the end should give six seconds after it, not refuse.
         end = min(end, _dur)
 
     _green_src = None
@@ -2183,20 +2214,19 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
     except Exception:  # noqa: BLE001
         _lag = 0.0
 
-    # ── WHERE THE STRIKE IS ASSUMED TO BE ──────────────────────────
+    # ── WHERE THE STRIKE IS, BECAUSE SOMEBODY SAID SO ──────────────
     #
-    # A manual cut has no measured peak -- nobody listened. But the
-    # produce anchors on `impact_frame`, which is derived from one, so
-    # leaving it empty would hand the produce a cut it cannot start
-    # from, and `_cut_frames` would report no frames at all.
+    # The produce anchors on `impact_frame`, which comes from this.
+    # It used to be an ASSUMPTION -- four seconds into a clip the
+    # operator had marked the START of, because that is where the
+    # cutter puts a peak -- and the comment here said so and told the
+    # operator to expect to move it.
     #
-    # FLOW_CUT_PRE_SEC IN gives the produce the same geometry it gets
-    # from the cutter -- a cut whose strike sits four seconds from the
-    # start -- so a manual cut and an automatic one behave alike
-    # downstream. It is an ASSUMPTION, not a measurement, and
-    # `detector="manual"` is what says so on the row: an operator
-    # producing from this cut should expect to move the impact frame.
-    _peak = start + FLOW_CUT_PRE_SEC
+    # It is a measurement now. The mark IS the strike: somebody
+    # watched the recording and said "there", which is better
+    # evidence than the microphone on a swing the microphone missed.
+    # `detector="manual"` still says who measured it.
+    _peak = impact
     if _dur:
         _peak = min(_peak, max(start, _dur - 0.01))
 

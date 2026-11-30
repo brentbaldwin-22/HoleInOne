@@ -2260,6 +2260,14 @@ export default function AdminProductionFlow() {
                 uploadId={cutRoom.id}
                 adminPassword={adminPassword}
                 onOpenVideo={(url, title) => setViewer({ url, title })}
+                // EVERY CUT, AS IT LANDS. The columns are behind this
+                // dialog and an operator closes it expecting to see
+                // what they just made; refreshing only on close would
+                // leave the page and the dialog disagreeing about
+                // what exists for as long as it is open. `load` is
+                // memoised on the filters, so this is stable and the
+                // room's own effects do not churn on it.
+                onChanged={load}
               />
             </Boundary>
           </div>

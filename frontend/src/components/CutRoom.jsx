@@ -25,17 +25,26 @@ import { zoneName } from "../zones.js";
  * do not politely wait that long. So a press records the mark
  * immediately, the video never stops, and the cut lands behind it.
  *
- * WHERE THE CLIP BEGINS, NOT WHERE THE STRIKE IS. "Start clip" is
- * literal: thirteen seconds forward from the press. That is a
- * different statement from the cutter's peak, and this says so rather
- * than quietly centring the mark the way the cutter would.
+ * THE MARK IS THE STRIKE. "Mark impact frame" is literal: the
+ * operator says where the ball is hit, and the server cuts the
+ * cutter's own window around it -- four seconds before, eight after.
+ * The button used to mean "the clip starts here", which left the
+ * strike inside it to be ASSUMED at four seconds in, and the produce
+ * anchors on that number. A mark on the ball being hit is a
+ * measurement; a mark on a clip boundary was a guess about where the
+ * strike was meant to fall inside it.
  */
 
-const CLIP_SEC = 13;
+/* THE CUTTER'S OWN WINDOW, which is what the server takes around a
+ * marked strike. Mirrored here only to say what the clip will be
+ * before the button is pressed; the server does the cutting and
+ * these two numbers live there. */
+const PRE_SEC = 4;
+const POST_SEC = 8;
 
 /* How far back a press lands, because a human reacts after they see
  * it. Tuned to nothing -- it is zero -- and kept as a named constant
- * so that "my clips all start half a second late" has somewhere
+ * so that "my marks all land half a second late" has somewhere
  * obvious to be fixed rather than being hunted through the handler. */
 const REACTION_LEAD_SEC = 0;
 
@@ -126,22 +135,35 @@ function CutRow({ cut, onDelete, busy, onOpen }) {
    those two should be able to be lost. */
 function PendingRow({ mark, onRetry }) {
   return (
-    <div className="card tight" style={{ margin: 0 }}>
-      <div className="small"><b>marked</b>{" "}
-        <span className="muted">
-          {fmtClock(mark.start)} → {fmtClock(mark.end)}
-        </span>
+    <div className="card tight" style={{ margin: 0,
+                                         background: "var(--warn-bg, #fdf3d7)" }}>
+      {/* ── NAMED AND COUNTING, LIKE A PRODUCE ───────────────────
+          A cut re-encodes both angles and takes a few seconds, and
+          a card that only said "marked" while that happened was
+          indistinguishable from a press that had not registered —
+          which is the same silence the drafts column was fixed for.
+          The swing number is the one it will land as: cuts made by
+          hand number from MANUAL_IDX_BASE, so it cannot be known
+          until the server answers, and what IS known is which
+          strike this is of the ones marked in this sitting. */}
+      <div className="small">
+        <b>{mark.state === "cutting"
+          ? `Swing ${mark.n} is being cut…` : "That cut failed"}</b>
+      </div>
+      <div className="tiny muted" style={{ marginTop: 2 }}>
+        strike at {fmtClock(mark.impact ?? mark.start)}
+        {" · "}{fmtClock(mark.start)} → {fmtClock(mark.end)}
       </div>
       {mark.state === "cutting" ? (
         <>
           <div className="tiny muted" style={{ marginTop: 2 }}>
-            cutting both angles, frame-accurate…
+            both angles, frame-accurate — the video keeps playing
           </div>
           <div className="shimmer" style={{ height: 3, marginTop: 6 }} />
         </>
       ) : (
         <div className="tiny err-text" style={{ marginTop: 2 }}>
-          {mark.error || "the cut failed"}{" "}
+          {mark.error || "no reason was given"}{" "}
           <button type="button" className="btn ghost small"
                   style={{ width: "auto" }}
                   onClick={() => onRetry(mark)}>try again</button>
@@ -171,6 +193,16 @@ export default function CutRoom({ uploadId, adminPassword, onOpenVideo,
   const started = useRef(false);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
+  /* ── THE CALLER'S CALLBACK, IN A REF ─────────────────────────────
+     `loadCuts` is memoised and the effect that first runs it depends
+     on that memo. Holding `onChanged` in the dependency list means a
+     caller who passes an inline arrow -- the obvious way to write
+     `onChanged={() => load()}` -- gets a new identity on every
+     render, a new `loadCuts`, a re-run of the effect, a fetch, a
+     render: the dialog spinning the network for as long as it is
+     open, with nothing on screen to say why. */
+  const changed = useRef(onChanged);
+  useEffect(() => { changed.current = onChanged; }, [onChanged]);
 
   const loadCuts = useCallback(async () => {
     try {
@@ -182,11 +214,15 @@ export default function CutRoom({ uploadId, adminPassword, onOpenVideo,
       // recordings and wants the latest work at the top.
       setCuts([...(got?.cuts || [])].sort(
         (a, b) => (a.start_sec ?? 0) - (b.start_sec ?? 0)));
-      if (onChanged) onChanged();
+      // AND THE COLUMNS BEHIND THIS. A cut made here is a card in
+      // the Cuts column the moment it lands; waiting for the dialog
+      // to close to show it would mean the page and the dialog
+      // disagreeing about what exists for as long as it is open.
+      if (changed.current) changed.current();
     } catch (e) {
       if (alive.current) setErr(e.message);
     }
-  }, [adminPassword, uploadId, onChanged]);
+  }, [adminPassword, uploadId]);
 
   useEffect(() => {
     let dead = false;
@@ -271,8 +307,9 @@ export default function CutRoom({ uploadId, adminPassword, onOpenVideo,
     seq.current += 1;
     const n = seq.current;
     setMarks((m) => [...m, {
-      n, start: at,
-      end: total ? Math.min(at + CLIP_SEC, total) : at + CLIP_SEC,
+      n, impact: at,
+      start: Math.max(0, at - PRE_SEC),
+      end: total ? Math.min(at + POST_SEC, total) : at + POST_SEC,
       state: "cutting", error: null,
     }]);
     api.flowManualCut(adminPassword, uploadId, at)
@@ -375,13 +412,16 @@ export default function CutRoom({ uploadId, adminPassword, onOpenVideo,
                     style={{ width: "100%", marginTop: 8,
                              padding: "12px 0", fontSize: "1.05rem" }}
                     onClick={cutHere}>
-              Start clip here
+              ⌖ Mark impact frame
             </button>
             <div className="tiny muted" style={{ marginTop: 6 }}>
-              Cuts {CLIP_SEC} seconds forward from wherever the video is
-              {" "}sitting — at {fmtClock(now)} that is {fmtClock(now)} →
-              {" "}{fmtClock(dur ? Math.min(now + CLIP_SEC, dur)
-                : now + CLIP_SEC)}. The space bar does the same thing,
+              Stop on the frame the ball is struck and press this — the
+              {" "}clip is cut around it the way the listener cuts one,
+              {" "}{PRE_SEC}s before and {POST_SEC}s after. At
+              {" "}{fmtClock(now)} that is
+              {" "}{fmtClock(Math.max(0, now - PRE_SEC))} →
+              {" "}{fmtClock(dur ? Math.min(now + POST_SEC, dur)
+                : now + POST_SEC)}. The space bar does the same thing,
               {" "}and the video keeps playing while each cut is made.
               {left !== null && (
                 <> · {fmtClock(left)} left to watch</>

@@ -532,14 +532,16 @@ export const api = {
     request(`/api/admin/flow/cuts/${cutId}`,
             { method: "DELETE", adminPassword: key }),
 
-  flowManualCut: (key, uploadId, startSec) =>
-    // THIRTEEN SECONDS FROM HERE. No microphone and no gates -- the
-    // operator watched the recording and said where. Frame-accurate
-    // on the server, so it takes a few seconds; the page is built not
-    // to wait on it.
+  flowManualCut: (key, uploadId, impactSec) =>
+    // THE STRIKE, AND THE CUTTER'S OWN WINDOW AROUND IT. No
+    // microphone and no gates -- the operator watched the recording
+    // and said where the ball is hit, and the server takes four
+    // seconds before it and eight after, exactly as it does around a
+    // peak the microphone heard. Frame-accurate, so it takes a few
+    // seconds; the page is built not to wait on it.
     request(`/api/admin/flow/raw/${uploadId}/manual-cut`, {
       method: "POST",
-      body: { start_sec: startSec },
+      body: { impact_sec: impactSec },
       adminPassword: key,
       // BOUNDED, because without a timeout a cut that never comes
       // back leaves its mark shimmering "cutting…" for the rest of
