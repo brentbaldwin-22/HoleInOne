@@ -254,7 +254,27 @@ check("...overwriting the rows, not appending a second set",
       'rep["clip_rows"] = [' in admin_src)
 check("...and never costing the clip it describes",
       "could not re-read the clips for" in admin_src)
+# ── THE VERDICT, NOT THE EVIDENCE ──────────────────────────────
+# Every field read correct on #1761 and the column still did not
+# show it. A field list asks the reader to hold the query in their
+# head and spot which predicate it fails; the machine can run them.
+check("the column's own filters are run against the row",
+      "def _why_not_in_drafts(db, clip)" in admin_src)
+check("...the flow stamp first, as the column applies it",
+      "it was produced but never" in admin_src)
+check("...then the stage", "which the column does not show" in admin_src)
+# AND WHERE IT SITS AMONG ITS SIBLINGS, because passing every filter
+# and being off the end of the first page look identical from a
+# column that shows neither.
+check("...and how many newer drafts are ahead of it",
+      "newer drafts ahead of it" in admin_src)
+check("...saying plainly when nothing hides it",
+      "shown: the column has no reason to hide it" in admin_src)
 check("the panel prints it", "Where the clip went" in prod)
+check("...and the verdict in red when it is hidden",
+      'r.column.startsWith("hidden")' in prod)
+check("...and which recording the row says it belongs to",
+      "recording {r.long_upload_id ?? \"—\"}" in prod)
 check("...and names the two it tells apart",
       "was made and not claimed" in prod and "removed after it was written"
       in prod)

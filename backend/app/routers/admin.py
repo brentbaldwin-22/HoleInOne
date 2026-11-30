@@ -37777,10 +37777,53 @@ def _clip_row_now(db, _id) -> dict:
             "captured_at": (_v.captured_at.isoformat()
                             if _v.captured_at else None),
             "has_url": bool(_v.source_url),
+            # ── AND WHETHER THE COLUMN'S OWN QUERY TAKES IT ────────
+            #
+            # Listing the fields was not enough: every one of them
+            # read correct on #1761 and the column still did not show
+            # it. A field list asks the reader to hold the query in
+            # their head and spot which predicate it fails, which is
+            # the work the machine should be doing.
+            #
+            # So the predicates are run here, one at a time, in the
+            # order the Draft produced column applies them, and the
+            # first that rejects the clip is named. "Shown" means the
+            # column has no reason left to hide it.
+            "column": _why_not_in_drafts(db, _v),
         }
     except Exception as exc:  # noqa: BLE001
         return {"clip_id": _id,
                 "error": "could not read it back: %s" % exc}
+
+
+def _why_not_in_drafts(db, clip) -> str:
+    """Which of the Draft produced column's filters rejects this clip.
+
+    THE PREDICATES, IN THE COLUMN'S OWN ORDER (`flow_clips`):
+    the flow stamp, the stage, and not-broadcast. Anything about
+    which PAGE of results it lands on is a different question and is
+    answered separately, because "it is on page two" and "it is
+    excluded" look the same from a column that shows neither.
+    """
+    try:
+        if clip.flow_run_at is None:
+            return ("hidden: no flow stamp — it was produced but never "
+                    "claimed into the flow")
+        if clip.stage not in (None, "draft", "final"):
+            return "hidden: stage is %r, which the column does not show" % (
+                clip.stage,)
+        # WHERE IT SITS AMONG ITS SIBLINGS. A clip can pass every
+        # filter and still be off the end of the first page.
+        _n = (db.query(func.count(VideoClip.id))
+              .filter(VideoClip.flow_run_at.isnot(None))
+              .filter((VideoClip.stage == "draft")
+                      | (VideoClip.stage.is_(None)))
+              .filter(VideoClip.captured_at > clip.captured_at)
+              .scalar() or 0) if clip.captured_at else None
+        _pos = "" if _n is None else " (%d newer drafts ahead of it)" % _n
+        return "shown: the column has no reason to hide it" + _pos
+    except Exception as exc:  # noqa: BLE001
+        return "could not be checked: %s" % exc
 
 
 def _produce_outcome(upload_id: int, out: dict) -> dict:

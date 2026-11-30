@@ -11969,11 +11969,22 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                     <code>#{r.clip_id}</code>{" "}
                     <span className="muted">
                       stage {r.stage || "—"} · hole {r.hole_number ?? "—"} ·
-                      {" "}cut {r.audio_cut_id ?? "none"} ·
-                      {" "}{r.flow_run_at
-                        ? "in the flow" : "NOT claimed into the flow"}
+                      {" "}recording {r.long_upload_id ?? "—"} ·
+                      {" "}cut {r.audio_cut_id ?? "none"}
                       {!r.has_url && " · no video url"}
                     </span>
+                    {/* THE VERDICT, NOT THE EVIDENCE. Every field
+                        above read correct on #1761 while the column
+                        still did not show it — a field list asks the
+                        reader to hold the query in their head and
+                        spot which predicate it fails, which is the
+                        machine's job. */}
+                    {r.column && (
+                      <div className={r.column.startsWith("hidden")
+                        ? "err-text" : "muted"}>
+                        {r.column}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
