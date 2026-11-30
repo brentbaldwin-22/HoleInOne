@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState }
   from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import AudioGatesPanel from "../components/AudioGatesPanel.jsx";
 import PlayerIdLink from "../components/PlayerIdLink.jsx";
@@ -18,6 +18,7 @@ import { VideoLightbox } from "../components/VideoLightbox.jsx";
 import { AscentProduceModal, Boundary, ClickToPlotModal }
   from "./AdminProduction.jsx";
 import GreenRestModal from "../components/GreenRestModal.jsx";
+import CutRoom from "../components/CutRoom.jsx";
 import { producedTiles } from "./producedTiles.js";
 import { zoneName } from "../zones.js";
 
@@ -485,12 +486,14 @@ export default function AdminProductionFlow() {
   // WHICH RECORDING'S GREEN IS BEING LOOKED AT. The raw row, because
   // the dialog only needs its id and the clip's length.
   const [restFor, setRestFor] = useState(null);
+  // WHICH RECORDING IS BEING CUT. The raw row; the room needs its id
+  // and re-reads the rest for itself.
+  const [cutRoom, setCutRoom] = useState(null);
 
   // ── WHICH STAGE IS ON SCREEN ─────────────────────────────────
   //
   // Starts on the raw clips, because that is where the work starts
   // and it is the only stage that is never empty.
-  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   // ?stage=cuts OPENS THERE. The hand cutter sends the operator back
   // when a recording has been gone through, and "back to the flow"
@@ -800,25 +803,11 @@ export default function AdminProductionFlow() {
     setTimeout(tick, 600);
   }, [adminPassword, load, loadLive]);
 
-  // ONE STARTER, TWO DEPTHS. The whole flow, or the cuts and stop.
-  // The same status key either way, because it is the same recording
-  // -- two keys would let one recording look like it was running
-  // twice, and the second to finish would be the one the columns
-  // believed.
-  async function start(uploadId, cutsOnly = false) {
-    // NOT `cut-${id}`: that key already belongs to Produce Clip on a
-    // CUT card, which is keyed by the cut's id — and an upload and a
-    // cut can share a number, which would grey out an unrelated
-    // button in another column.
-    const _k = `${cutsOnly ? "cutsonly" : "raw"}-${uploadId}`;
-    setActing(_k); setErr(null);
-    try {
-      const got = await (cutsOnly ? api.flowStartCuts : api.flowStart)(
-        adminPassword, uploadId);
-      setRuns((s) => ({ ...s, [uploadId]: { ...got, running: true } }));
-      poll(uploadId);
-    } catch (e) { setErr(e.message); } finally { setActing(null); }
-  }
+  // NO `start()` HERE ANY MORE. Both buttons that called it are
+  // gone: the cutting room runs the listener itself, from inside the
+  // dialog where its result is what the operator is looking at. A
+  // starter left behind for nothing would be the next person's
+  // twenty minutes working out which button used it.
 
   // OPEN THE WIZARD HERE. It needs the upload row the Production page
   // hands it -- the same shape, from the same builder -- so it is
@@ -1068,45 +1057,35 @@ export default function AdminProductionFlow() {
           green angle
         </button>
       </div>
-      {/* ── TO THE HAND CUTTER, NOT TO THE CUTTER ──────────────────
-          This used to run the whole automatic flow -- listen for
-          strikes, cut around each, produce a draft from every one.
-          It now opens the recording in the manual cutter, where
-          somebody watches it and says where each clip starts.
+      {/* ── ONE BUTTON, AND IT OPENS A ROOM ────────────────────────
+          There were two: one that ran the whole automatic flow --
+          listen, cut, produce a draft from every swing -- and one
+          that ran the listener and stopped. The first was the long
+          way round on any recording the ascent search was going to
+          fail on, which is most of the ones an operator opens this
+          page for: four produces failing in turn before the swings
+          could be plotted by hand.
 
-          THE AUTOMATIC PATH IS STILL HERE, under "Audio cuts only"
-          directly below. Removing it would have thrown away the
-          thing that is right most of the time to fix the times it is
-          wrong; they are two ways to fill the same stage and the
-          operator picks per recording. */}
+          AND THEY WERE TWO HALVES OF ONE JOB. The listener is right
+          most of the time and wrong in two ways that each cost a
+          clip -- a swing it never heard, a noise it mistook for one
+          -- and both are answered by somebody watching the
+          recording. Pressing one button and then finding the other
+          screen to fix what it did is a workflow; doing both in one
+          place is the job.
+
+          The produce has not gone anywhere: every cut carries its
+          own Produce Clip in the next column. */}
       <button type="button" className="btn small"
               style={{ marginTop: 6, width: "100%" }}
               disabled={anyWork}
               title={anyWork && !busy
                 ? "a draft is being produced from this recording"
-                : "watch this recording and mark where each clip "
-                  + "starts, 13 seconds at a time"}
-              onClick={() => navigate(
-                `/admin/production-flow/manual/${r.id}`)}>
-        {busy ? "running…" : "Start production flow"}
-      </button>
-      {/* ── THE CUTS, AND STOP THERE ───────────────────────────────
-          The produce is the expensive half by a wide margin —
-          minutes of sky searching per swing against seconds of
-          ffmpeg — and it is the half most often done by hand. On a
-          recording where the ascent search is going to find nothing
-          anyway, waiting for it to fail four times before being
-          allowed to plot the swings is the long way round to the
-          same place. This fills the cuts column and leaves every cut
-          waiting for its own Produce Clip. */}
-      <button type="button" className="btn ghost small"
-              style={{ marginTop: 5, width: "100%" }}
-              disabled={anyWork || acting === `cutsonly-${r.id}`}
-              title={"cut on audio and stop — the same cuts the full "
-                     + "flow makes, with no produce after them, so each "
-                     + "one can be plotted by hand"}
-              onClick={() => start(r.id, true)}>
-        {acting === `cutsonly-${r.id}` ? "starting…" : "Audio cuts only"}
+                : "listen for strikes and watch the recording: the cuts "
+                  + "it finds, the ones it missed, and the ones it "
+                  + "imagined, on one screen"}
+              onClick={() => setCutRoom(r)}>
+        {busy ? "running…" : "Start cutting"}
       </button>
       {/* Only the runner's OWN lines -- "starting", "queued behind 2
           uploads". Everything tagged with a phase belongs in the cell
@@ -2245,6 +2224,46 @@ export default function AdminProductionFlow() {
           }}
         />
         </Boundary>
+      )}
+
+      {/* ── THE CUTTING ROOM ───────────────────────────────────────
+          Full-screen, like the plot map: it holds a video being
+          watched end to end and a list that grows while it plays,
+          and neither of those fits beside four columns. */}
+      {cutRoom && (
+        <div onClick={() => { setCutRoom(null); load(); }}
+             style={{ position: "fixed", inset: 0, zIndex: 80,
+                      background: "rgba(0,0,0,0.65)", display: "flex",
+                      alignItems: "center", justifyContent: "center",
+                      padding: 16 }}>
+          <div onClick={(e) => e.stopPropagation()} className="card"
+               style={{ width: "100%", maxWidth: 1280, maxHeight: "92vh",
+                        overflow: "auto", margin: 0 }}>
+            <div className="row" style={{ justifyContent: "space-between",
+                                          gap: 12, marginBottom: 8 }}>
+              <div className="small">
+                <b>Cutting #{cutRoom.id}</b>{" "}
+                <span className="muted tiny">
+                  {cutRoom.hole_number ? `Hole ${cutRoom.hole_number} · ` : ""}
+                  {cutRoom.course_name || ""}
+                </span>
+              </div>
+              <button type="button" className="btn ghost"
+                      style={{ width: "auto" }}
+                      onClick={() => { setCutRoom(null); load(); }}>
+                Close ✕
+              </button>
+            </div>
+            <Boundary name="Cutting room"
+                      onClose={() => { setCutRoom(null); load(); }}>
+              <CutRoom
+                uploadId={cutRoom.id}
+                adminPassword={adminPassword}
+                onOpenVideo={(url, title) => setViewer({ url, title })}
+              />
+            </Boundary>
+          </div>
+        </div>
       )}
 
       {restFor && (

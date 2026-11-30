@@ -37,6 +37,8 @@ const flow = readFileSync(
   join(ROOT, "backend/app/routers/production_flow.py"), "utf8");
 const prod = readFileSync(
   join(ROOT, "frontend/src/pages/AdminProduction.jsx"), "utf8");
+const cutroom = readFileSync(
+  join(ROOT, "frontend/src/components/CutRoom.jsx"), "utf8");
 
 console.log("\n1. the editor closing starts a watch, not just a reload");
 // `load()` alone is the bug: it reads the draft mid-render.
@@ -349,19 +351,24 @@ check("...through the same run, with a stop in it",
 check("...and the same status key, so one recording is one run",
       /_debugx_start\("flow", upload_id, _flow_runner_cuts\)/.test(flow));
 check("the api can ask for it", /flowStartCuts:/.test(apijs));
-check("the button is under Start production flow",
-      /Audio cuts only/.test(page));
-// BY `anyWork`, NOT `busy`: starting a flow on top of a hand-made
-// produce is wrong too — the flow clears the cuts while the produce
-// writes clips that name them.
+// ── AND IT IS WHAT THE ONE BUTTON RUNS NOW ─────────────────────
+//
+// There were two buttons on the raw card: the whole automatic flow,
+// and the listener on its own. The first was the long way round on
+// any recording the ascent search would fail on -- four produces
+// failing in turn before the swings could be plotted by hand -- and
+// the second left the operator to find another screen to fix what it
+// did. One button opens the cutting room, which runs the listener
+// itself and shows what it found next to the video.
+check("the raw card opens the cutting room",
+      /Start cutting/.test(page) && /setCutRoom\(r\)/.test(page));
+check("...and neither old button is left behind",
+      /Audio cuts only/.test(page) || /Start production flow/.test(page),
+      false);
+check("the room starts the listener itself",
+      /api\.flowStartCuts\(adminPassword, uploadId\)/.test(cutroom));
 check("...and is disabled while any work is going",
-      /disabled=\{anyWork \|\| acting === `cutsonly-\$\{r\.id\}`\}/
-        .test(page));
-// NOT `cut-${id}`: that key belongs to Produce Clip on a CUT card,
-// and an upload and a cut can share a number — which would grey out
-// an unrelated button in another column.
-check("...keyed apart from a cut's own Produce Clip",
-      /cutsonly-\$\{uploadId\}/.test(page) || /"cutsonly"/.test(page));
+      /disabled=\{anyWork\}[\s\S]{0,400}?Start cutting/.test(page));
 check("the produce phase says it did not run, rather than showing 0",
       /not run — audio cuts only/.test(flow));
 
@@ -469,7 +476,7 @@ check("...and `running` is the flow's alone",
 check("but the poller waits for either", /out\["busy"\]/.test(flow)
   && /st\?\.busy \?\? st\?\.running/.test(page));
 check("the raw card's label follows the flow only",
-      /\{busy \? "running…" : "Start production flow"\}/.test(page));
+      /\{busy \? "running…" : "Start cutting"\}/.test(page));
 // STARTING A FLOW ON TOP OF EITHER IS STILL WRONG: the flow clears
 // the cuts while the produce writes clips naming them.
 check("...while its buttons lock for either",
