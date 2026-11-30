@@ -206,6 +206,39 @@ check("the wizard does not save an impossible offset",
 check("...but keeps the mark that made it",
       _page.count("green_impact_frame: Number(greenImpactFrame)"), 2)
 
+print("\n2c. and the control says which instant it wants")
+# THE TRAP THAT CAUSED ALL OF THIS. "green impact" reads as "the ball
+# impacts the green" -- which is the obvious thing to click on the
+# green view, is a whole flight late, and is what broke 1910. The
+# field is a SYNC mark: the same instant as the tee impact, seen from
+# the other camera. The landing has its own control.
+check("the button names the strike, not an impact",
+      "the strike, on the green" in _page)
+check("...and not the word that invited the mistake",
+      "green impact = current" in _page, False)
+check("...with the warning on the face of it, not only in a tooltip",
+      "NOT where the ball lands" in _page)
+check("...saying what a mark on the arrival costs",
+      "a whole flight late" in _page)
+
+print("\n2d. and a run that wrote nothing says so where it is looked at")
+# A WIZARD PRODUCE RECORDS ITS OUTCOME AND ITS REASON, and the "show
+# work" panel printed neither: a run that wrote no clip and said why
+# on the row looked, from there, exactly like a run nobody had opened
+# yet. "It showed like it was working, then nothing shows up" is
+# answered by one line that was being stored and never printed.
+check("the panel prints the failure", "This run produced no clip."
+      in _page)
+check("...with the reason the run gave", "{rep.error ||" in _page)
+# AND THE OTHER CASE, which is a different problem wearing the same
+# face: a clip that exists and is not in the column was made and not
+# claimed, and from the Production Flow page the two are identical.
+check("...and says when a clip WAS written",
+      "written\n            {\" \"}by this run" in _page
+      or "by this run" in _page)
+check("...so the two can be told apart",
+      "was made and not claimed into the flow" in _page)
+
 print("\n3. one answer to 'how far apart are these two cameras'")
 # A SECOND COPY OF THE SYNC IS HOW THIS HAPPENED. The produce read
 # the helper and the cutter did its own thing; whichever is wrong,

@@ -5108,7 +5108,8 @@ export function ClickToPlotModal({
                     lastAscentFrame} to green f${firstDescentFrame}`)
                 : "measured here from the two impact marks")
               : (greenImpactFrame != null
-                ? `green impact f${greenImpactFrame} — set the tee impact too`
+                ? `the strike is marked at green f${greenImpactFrame} — `
+                  + "set the tee impact too and these two measure the offset"
                 : `from the cameras' clocks (${rawDelta?.source || "?"})`
                   + (rawDelta?.err != null
                     ? `, good to ±${rawDelta.err.toFixed(2)}s. `
@@ -5126,15 +5127,17 @@ export function ClickToPlotModal({
                       setGreenImpactFrame(greenCurrent);
                       if (cam === "raw") setGreenViewFrame(greenCurrent);
                     }}
-                    title="Use the green frame showing the strike. Step the GREEN view to the moment the club meets the ball — it is visible from there too — then press this. With the tee impact already set, the two marks measure the offset between the clips directly, and the clocks stop mattering.">
-              green impact = current{greenCurrent != null
+                    title="Step the GREEN view to the moment the club meets the ball — the swing is visible from there too — then press this. NOT where the ball lands: this is the same instant as the tee impact, seen from the other camera, and the two marks measure the offset between the clips. A mark on the arrival is a whole flight late and makes every number derived from the offset wrong.">
+              the strike, on the green{greenCurrent != null
                 ? ` (f${greenCurrent})` : ""}
               {cam === "raw" && greenCurrent == null ? " — pause first" : ""}
             </button>
             {greenImpactFrame != null && (
-              <button type="button" className="ghost small"
-                      style={{ width: "100%", marginTop: 3,
-                               color: "var(--danger)" }}
+              <button type="button" className="btn ghost danger small"
+                      style={{ width: "100%", marginTop: 3 }}
+                      title={"Forget this mark and go back to the offset "
+                             + "measured from the cameras' own start "
+                             + "stamps."}
                       onClick={() => setGreenImpactFrame(null)}
                       title="Go back to the offset from the cameras' own clocks.">
                 ✕ clear ({`f${greenImpactFrame}`})
@@ -11913,6 +11916,34 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
           {findOnly && " Nothing is produced and the upload's existing "
             + "clips are left alone."}
         </div>
+
+        {/* ── HOW IT ENDED, BEFORE ANYTHING ELSE ───────────────────
+            A wizard produce records its outcome and its reason, and
+            the panel showed neither: a run that wrote no clip and
+            said why on the row looked, from here, exactly like a run
+            that had not been looked at yet. "It showed like it was
+            working, then nothing shows up" is answered by one line,
+            and the line was being stored and never printed. */}
+        {rep?.ok === false && (
+          <div className="card err-text small" style={{ marginTop: 8 }}>
+            <b>This run produced no clip.</b>{" "}
+            {rep.error || "No reason was recorded."}
+          </div>
+        )}
+        {rep?.ok === true && rep?.n_clips != null && (
+          <div className="tiny" style={{ marginTop: 8 }}>
+            <b>{rep.n_clips} clip{rep.n_clips === 1 ? "" : "s"}</b> written
+            {" "}by this run
+            {rep.swing != null && ` · swing ${rep.swing}`}.
+            {/* A CLIP THAT EXISTS AND IS NOT IN THE COLUMN is a
+                different problem from one that was never made, and
+                the two look identical from the Production Flow page.
+                Saying which happened is the whole job of this line. */}
+            {" "}If the Draft produced column is still empty, the clip
+            {" "}was made and not claimed into the flow — say so and it
+            {" "}can be chased from the right end.
+          </div>
+        )}
 
         {/* ── WHERE THE TIME WENT ──────────────────────────────────
             "What takes so long?" is a fair question that nothing here
