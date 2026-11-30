@@ -1914,6 +1914,10 @@ MANUAL_IDX_BASE = 1000
 # copies of it would drift apart in opposite directions.
 from ..services.video import SEEK_PAD_SEC  # noqa: E402
 
+# WAS THE PAD FOR THE HAND CUTTER'S RE-ENCODE, which it no longer
+# does -- see `flow_manual_cut`. Kept as a name because the produce's
+# own accurate cuts still use SEEK_PAD_SEC and the two were easy to
+# confuse; nothing reads this one.
 MANUAL_SEEK_PAD_SEC = SEEK_PAD_SEC
 
 
@@ -2151,17 +2155,40 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
     swing-sized piece of the recording", and how the piece was chosen
     is what `detector` is for.
 
-    FRAME-ACCURATE, NOT FAST-SEEK. `cut_segment(fast=True)` is what
-    the audio cutter uses and it snaps to the nearest keyframe --
-    0-2s off the requested start, which its own docstring says not to
-    use for deliverables. The cutter can afford that because it pads
-    four seconds either side of a peak it measured; an operator who
-    pressed the button ON the moment they wanted cannot, and a swing
-    that starts 1.5s before the clip does is the whole clip wasted.
-    So this re-encodes -- with MANUAL_SEEK_PAD_SEC, which keeps the
-    accurate cut from costing more the further into the recording the
-    swing is. The page is built not to wait on it either: the
-    operator keeps watching while the cut finishes behind them.
+    FAST-SEEK, LIKE THE LISTENER'S. This re-encoded, and took thirty
+    seconds to a minute per mark while the listener's cuts appear the
+    instant it finishes -- for a worse reason than it looks. The
+    listener COPIES BYTES: `-ss` before `-i`, `-c copy`, no decode at
+    all. This decoded the pad and re-encoded twelve seconds of H.264
+    twice, once per angle. The hand cut was never doing less work
+    than the audio cut; it was doing all the work the audio cut
+    skips.
+
+    IT WAS RIGHT WHEN IT WAS WRITTEN. The button used to be "Start
+    clip": the mark WAS the clip's first frame, thirteen seconds ran
+    forward from it, and a keyframe snap up to two seconds early
+    meant a swing starting before the clip did -- the whole clip
+    wasted. Fast seek was genuinely unaffordable there.
+
+    THE GEOMETRY CHANGED UNDER IT. The button is "Mark impact frame"
+    now and the window is FLOW_CUT_PRE_SEC before the strike and
+    FLOW_CUT_POST_SEC after -- the same four seconds of padding the
+    commit cites as the reason the listener "can afford" fast seek.
+    The argument for re-encoding was answered by the change that
+    replaced the geometry it was about, and the cost outlived it.
+
+    AND NOTHING DOWNSTREAM READS THIS FILE'S CLOCK. The mark is kept
+    as `peak_time_sec` in the RECORDING's seconds, `_cut_frames`
+    converts from those, and the produce cuts its deliverable from
+    the raw recording with its own accurate seek. These two files are
+    what the operator watches in the cuts column to check they marked
+    the right swing -- "preview cuts where the operator is just
+    eyeballing segmentation", which is `fast=True`'s own description
+    of itself.
+
+    What the operator sees: the preview can begin up to a GOP early,
+    so the strike sits four to six seconds in rather than exactly
+    four. The listener's cuts have always behaved that way.
     """
     from pathlib import Path
 
@@ -2248,7 +2275,7 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
     _tee_ok = _green_ok = False
     try:
         _tee_ok = bool(cut_segment(src, _sub / _tee_name, start, end,
-                                   seek_pad_sec=MANUAL_SEEK_PAD_SEC))
+                                   fast=True))
     except Exception as exc:  # noqa: BLE001
         log.warning("flow: manual tee cut %s of %s failed: %s",
                     idx, row.id, exc)
@@ -2266,8 +2293,7 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
                  "(offset from %s)", _ga, _gb, start, end, _gsrc)
         try:
             _green_ok = bool(cut_segment(
-                _green_src, _sub / _green_name, _ga, _gb,
-                seek_pad_sec=MANUAL_SEEK_PAD_SEC))
+                _green_src, _sub / _green_name, _ga, _gb, fast=True))
         except Exception as exc:  # noqa: BLE001
             log.warning("flow: manual green cut %s of %s failed: %s",
                         idx, row.id, exc)
