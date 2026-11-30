@@ -279,6 +279,70 @@ check("...and names the two it tells apart",
       "was made and not claimed" in prod and "removed after it was written"
       in prod)
 
+print("\n11. a producing tile cannot hide a clip for ever")
+# ── WHAT STRANDED #1763 ─────────────────────────────────────────
+#
+# While `producingCut` is set, the drafts column HIDES that swing's
+# tile — deliberately, so a stale draft does not sit beside the bar
+# replacing it. Clearing it was the dedicated watch's job, and the
+# watch only runs if `poll()` was called: a Save & close whose
+# `onDone` never fired, a reload mid-produce, a sleeping tab. The
+# flag stayed and the column went on hiding the one swing the
+# operator was waiting for, which reads exactly like a clip that was
+# never produced — and survived a refresh, because the next produce
+# re-armed it.
+#
+# #1763 passed every filter the column applies ("shown: the column
+# has no reason to hide it") and was still not on screen. The server
+# was right and the page was hiding it.
+check("the producing state is stamped when it is set",
+      "const _v = v ? { at: Date.now(), ...v } : v;" in page)
+# THE TICK THAT RUNS WHATEVER STARTED THE WORK. `/flow/active` polls
+# every recording the site is working on; it knows this one stopped
+# even when nothing on this page started it.
+check("the active tick clears it when the recording stops",
+      "if (_p && !now.has(_p.uploadId)) {" in page)
+check("...and claims what the watch would have",
+      "api.flowClaimClips(adminPassword, _p.uploadId)" in page)
+# AND A FLOOR UNDER BOTH. Past the longest a produce plausibly runs,
+# a hidden tile is a lost tile.
+check("...and it expires on its own either way",
+      "Date.now() - (producingCut.at || 0)) < PRODUCING_MAX_MS" in page)
+check("...at a stated limit", "const PRODUCING_MAX_MS = 6 * 60_000;"
+      in page)
+
+print("\n12. and the resting glow lets the ball show")
+# IT USED TO STAY FOR EVER: the glow came up on the last plotted
+# point and sat there for the rest of the clip, covering the thing
+# worth seeing — the actual white ball on the actual green — with a
+# blue dot a few pixels wide.
+gf = (ROOT / "backend/app/services/green_flight.py").read_text()
+check("there is a life, not just a fade-in",
+      "_REST_LIFE_FRAMES = 10" in gf and "_REST_HOLD_FRAMES = 4" in gf)
+check("...it holds before it goes",
+      "_out = 1.0 if _age <= _REST_HOLD_FRAMES else max(" in gf)
+check("...and the frames after it are left alone",
+      "if _in <= 0.0:" in gf and "vw.write(frame)\n                    continue"
+      in gf)
+# THE ARITHMETIC, not the constants: up by the fade, full at the
+# hold, nothing by the life.
+import importlib  # noqa: E402
+_gfm = importlib.import_module("app.services.green_flight")
+
+
+def _alpha(age):
+    _in = min(1.0, age / max(1.0, _gfm._REST_FADE_FRAMES))
+    _out = (1.0 if age <= _gfm._REST_HOLD_FRAMES else max(
+        0.0, 1.0 - (age - _gfm._REST_HOLD_FRAMES)
+        / max(1.0, _gfm._REST_LIFE_FRAMES - _gfm._REST_HOLD_FRAMES)))
+    return round(_in * _out, 3)
+
+
+check("it starts from nothing", _alpha(0), 0.0)
+check("...is full at the hold", _alpha(_gfm._REST_HOLD_FRAMES), 1.0)
+check("...and is gone by ten frames", _alpha(10), 0.0)
+check("...and stays gone", _alpha(40), 0.0)
+
 print("\n" + ("all ok" if not FAILED
                else "%d FAILED:\n  %s" % (len(FAILED), "\n  ".join(FAILED))))
 sys.exit(1 if FAILED else 0)

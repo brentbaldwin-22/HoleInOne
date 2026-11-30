@@ -77,6 +77,10 @@ const START_GRACE_MS = 30000;
 // watch on this page's own run -- it is one call for the whole site
 // and nobody is staring at it waiting for a number to move.
 const ACTIVE_MS = 5000;
+// HOW LONG A SWING'S DRAFT MAY BE HIDDEN FOR A PRODUCE THAT CLAIMS
+// TO BE MAKING IT. Past this the hiding is doing more harm than the
+// stale tile it exists to prevent. See `making`.
+const PRODUCING_MAX_MS = 6 * 60_000;
 
 /*
  * WHICH COLUMN A STATUS LINE BELONGS TO.
@@ -445,8 +449,12 @@ export default function AdminProductionFlow() {
   // Set by `onBackground`, read and cleared by `onClose`.
   const backgrounded = useRef(false);
   const setProducingCut = useCallback((v) => {
-    producingRef.current = v;
-    _setProducingCut(v);
+    // WHEN IT STARTED, so it can stop. See `making` below: while
+    // this is set, the column HIDES that swing's draft -- and a
+    // state that is never cleared hides the clip for ever.
+    const _v = v ? { at: Date.now(), ...v } : v;
+    producingRef.current = _v;
+    _setProducingCut(_v);
   }, []);
   // ── THE TWO FILTERS ───────────────────────────────────────────
   //
@@ -621,6 +629,34 @@ export default function AdminProductionFlow() {
         const stopped = [...activeIds.current].filter(
           (id) => !now.has(id) && !polling.current.has(id));
         activeIds.current = now;
+        // ── AND THE PRODUCING TILE GOES WITH IT ──────────────────
+        //
+        // THIS IS WHAT STRANDED #1763. While `producingCut` is set,
+        // the drafts column hides that swing's tile — deliberately,
+        // so a stale draft does not sit beside the bar replacing it.
+        // Clearing it was the job of the dedicated watch, and the
+        // watch only runs if `poll()` was called: a Save & close
+        // whose `onDone` never fired, a reload mid-produce, a tab
+        // that slept. The flag stayed, and the column went on hiding
+        // the one swing the operator was waiting for — which reads
+        // exactly like a clip that was never produced, and survived
+        // a refresh because the page re-armed it on the next
+        // produce.
+        //
+        // This tick knows the recording stopped whoever started it.
+        const _p = producingRef.current;
+        if (_p && !now.has(_p.uploadId)) {
+          setProducingCut(null);
+          if (adopting.current.has(_p.uploadId)) {
+            adopting.current.delete(_p.uploadId);
+            try {
+              await api.flowClaimClips(adminPassword, _p.uploadId);
+            } catch {
+              // The clip exists either way; the page's own watch
+              // says so when it is the one that finished.
+            }
+          }
+        }
         if (stopped.length) await load();
       } catch {
         // SILENT. This is a background question about other people's
@@ -1946,7 +1982,17 @@ export default function AdminProductionFlow() {
           const mine = (rows) => (rows || [])
             .filter((x) => x.long_upload_id === uid);
           const myFinals = mine(shownFinals);
-          const making = producingCut?.uploadId === uid
+          // ── AND NOT FOR EVER ─────────────────────────────────
+          //
+          // Hiding a swing's draft is right for the seconds a
+          // produce takes and wrong after that: past the longest a
+          // produce plausibly runs, a tile still hidden is a tile
+          // lost. The flag is cleared by two other paths; this is
+          // the floor under both of them, so the worst case is a
+          // stale tile for a few minutes rather than a clip that
+          // cannot be seen until the page is reloaded.
+          const making = (producingCut?.uploadId === uid
+            && (Date.now() - (producingCut.at || 0)) < PRODUCING_MAX_MS)
             ? producingCut : null;
           return (
             <Fragment key={uid}>

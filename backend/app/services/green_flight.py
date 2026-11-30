@@ -186,7 +186,21 @@ def find_path(video: Path, landing_frame: int, landing_xy, fps: float,
 # How long the resting ball takes to reach full brightness, in frames.
 # Short enough to be there when the viewer looks, long enough that it
 # settles rather than pops.
-_REST_FADE_FRAMES = 6
+_REST_FADE_FRAMES = 3
+# ── AND HOW LONG IT STAYS ──────────────────────────────────────────
+#
+# It used to stay for ever: the glow came up on the last plotted
+# point and sat there for the rest of the clip. What that covers is
+# the thing worth seeing — the actual white ball on the actual green
+# — replaced by a blue dot a few pixels wide, for the whole tail of
+# the clip.
+#
+# So it fades out and leaves the ball. The glow's job is to carry the
+# eye from the comet to where the ball finished; once the eye is
+# there the graphic has nothing left to say, and the camera's own
+# picture is better than any marker drawn over it.
+_REST_HOLD_FRAMES = 4
+_REST_LIFE_FRAMES = 10
 
 
 def render_comet(src: Path, out: Path, points, first_frame: int,
@@ -349,7 +363,17 @@ def render_comet(src: Path, out: Path, points, first_frame: int,
                 # for the same reason -- a hard cut-in looks like a
                 # different object.
                 _age = f - _last_f
+                # Up, hold, and away -- gone by `_REST_LIFE_FRAMES`.
                 _in = min(1.0, _age / max(1.0, _REST_FADE_FRAMES))
+                _out = 1.0 if _age <= _REST_HOLD_FRAMES else max(
+                    0.0, 1.0 - (_age - _REST_HOLD_FRAMES)
+                    / max(1.0, _REST_LIFE_FRAMES - _REST_HOLD_FRAMES))
+                _in *= _out
+                if _in <= 0.0:
+                    # NOTHING LEFT TO DRAW, and the frames after this
+                    # are the ones the ball is actually visible on.
+                    vw.write(frame)
+                    continue
                 _rx, _ry = _rest_xy
                 _pad2 = 4 * _r
                 x0 = max(0, int(_rx) - _pad2)
