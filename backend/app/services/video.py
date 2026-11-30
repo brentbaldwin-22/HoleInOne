@@ -26,6 +26,25 @@ log = logging.getLogger("golfreelz.video")
 
 DEFAULT_TARGET_MB = 5
 AUDIO_KBPS = 96
+
+# ── HOW HARD EACH GENERATION SQUEEZES ──────────────────────────────
+#
+# NONE OF THESE ENCODES SET A QUALITY AT ALL, so every one of them ran
+# at x264's default CRF 23 -- and a produced clip is FOUR generations:
+# the tracer render, the green cut, the composite, then the distance
+# plate and the intro overlay in place. 23 is a reasonable number for
+# one encode and a poor one for a stack of them, because each pass
+# re-compresses the previous pass's artifacts rather than the picture.
+#
+# TWO NUMBERS, BECAUSE THE GENERATIONS ARE NOT ALIKE. An intermediate
+# is never looked at; its only job is to hand the next stage something
+# clean, so it is encoded near-transparently and the compounding
+# stops. Only the LAST encode decides what the clip looks like, and
+# that is where a delivery-sized number belongs. Squeezing the
+# intermediates buys bytes nobody keeps and costs quality everybody
+# sees.
+H264_CRF_INTERMEDIATE = 18
+H264_CRF_FINAL = 20
 MAX_VIDEO_KBPS = 4000  # cap so short clips don't waste bytes
 MIN_VIDEO_KBPS = 220   # floor so we don't produce unwatchable garbage
 
@@ -119,6 +138,9 @@ def cut_segment(
         _enc = [
             "-t", str(duration),
             "-c:v", "libx264", "-preset", "veryfast",
+            # The produce cuts its green half with this and then
+            # composites, plates and overlays on top of it.
+            "-crf", str(H264_CRF_INTERMEDIATE),
             "-c:a", "aac", "-b:a", "96k", "-ac", "2",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
@@ -526,7 +548,13 @@ def transcode_for_web(path: Path) -> bool:
                 "-i", str(path),
                 "-c:v", "libx264",
                 "-preset", "veryfast",
-                "-crf", "23",
+                # ONLY FILES THAT ARE NOT WEB-READY REACH THIS, so
+                # this never touches a camera's own H.264 -- it
+                # re-encodes mp4v, where the source is already the
+                # weaker codec and a tighter CRF is worth its bytes.
+                # It is also the produce's last encode when a clip
+                # ships without an intro overlay.
+                "-crf", str(H264_CRF_FINAL),
                 "-pix_fmt", "yuv420p",
                 "-movflags", "+faststart",
                 "-c:a", "aac", "-b:a", "128k",
@@ -620,10 +648,20 @@ def concat_two_clips(
     second_start_sec: float,
     second_end_sec: float,
     output_path: Path,
-    target_height: int = 720,
-    target_fps: int = 30,
+    target_height: "int | None" = None,
+    target_fps: "float | None" = None,
 ) -> bool:
     """Stitch a window of one MP4 onto a window of another.
+
+    THE SAME 720/30 DEFAULTS `splice_impact_clip` CARRIED, and wrong
+    for the same reason: normalising the two inputs is what `concat`
+    requires, but the numbers to normalise TO are the first input's,
+    not two constants. This is the EDIT WIZARD's composite -- the clip
+    an operator gets from "save and close" -- so a rig shooting
+    1920x1080 at 60 shipped 1280x720 at 30 from here too.
+
+    Defaults to the first input's own height and rate now. Pass
+    explicit values only to deliberately downscale.
 
     Used by the dual-camera upload flow to compose tee-cam → green-cam
     into a single deliverable clip. Both segments are normalized to the
@@ -646,6 +684,26 @@ def concat_two_clips(
     if first_end_sec <= first_start_sec or second_end_sec <= second_start_sec:
         log.warning("concat: window has non-positive duration")
         return False
+
+    # CONFORM TO THE FIRST INPUT. `splice_impact_clip` has the long
+    # version of why. Probed rather than passed: every call site used
+    # the defaults.
+    if target_height is None or target_fps is None:
+        _fi = probe_video_info(Path(first_path)) or {}
+        if target_height is None:
+            try:
+                target_height = int(_fi.get("height") or 0) or 720
+            except (TypeError, ValueError):
+                target_height = 720
+        if target_fps is None:
+            try:
+                target_fps = float(_fi.get("fps") or 0.0) or 30.0
+            except (TypeError, ValueError):
+                target_fps = 30.0
+        log.info("concat_two_clips: conforming to the first input — %sp%g",
+                 target_height, target_fps)
+    # H.264 needs an even height; `scale=-2:H` only guarantees the width.
+    target_height = int(target_height) - (int(target_height) % 2)
 
     def _attempt(with_audio: bool) -> bool:
         if with_audio:
@@ -683,6 +741,9 @@ def concat_two_clips(
                     "-filter_complex", filter_complex,
                     *map_args,
                     "-c:v", "libx264", "-preset", "veryfast",
+                    # The wizard plates and overlays on top of this,
+                    # so it is an intermediate too.
+                    "-crf", str(H264_CRF_INTERMEDIATE),
                     "-pix_fmt", "yuv420p",
                     "-movflags", "+faststart",
                     str(output_path),
@@ -730,11 +791,32 @@ def splice_impact_clip(
     green_seg_path: "Path | None",
     green_video_dur_sec: float,
     output_path: Path,
-    target_height: int = 720,
-    target_fps: int = 30,
+    target_height: "int | None" = None,
+    target_fps: "float | None" = None,
 ) -> bool:
     """Build the 12-second impact composite: TEE video then GREEN video
     with the TEE audio track playing uninterrupted for the full duration.
+
+    THESE USED TO DEFAULT TO 720 AND 30, AND NOTHING EVER PASSED
+    OTHERWISE. The rigs shoot 1920x1080 at 60, the tracer render
+    carries all of it -- full resolution, every frame, in the most
+    expensive stage of the whole produce -- and then this threw away
+    44% of the pixels and every other frame on the way out. 124M
+    pixels per second became 28M: the clip that shipped held 22% of
+    what the camera recorded.
+
+    It was not a delivery decision. `concat` requires its inputs to
+    agree on size and frame rate, these two normalise them to make
+    that true, and 720/30 were safe-looking constants rather than a
+    spec anybody chose -- which is visible in the TEE-ONLY branch
+    below, which has no scale and no fps filter at all and therefore
+    shipped 1080p60. Whether a clip kept its quality depended on
+    whether the green camera was in the shot.
+
+    So they default to the TEE SOURCE's own height and rate now. The
+    green half is conformed to the tee, concat still gets matching
+    inputs, and nothing is discarded. Pass explicit values only to
+    deliberately downscale.
 
     tee_long_path
         The tee source (tracer-overlaid or raw cut) starting at
@@ -812,6 +894,37 @@ def splice_impact_clip(
     tee_v = max(0.1, float(tee_video_dur_sec))
     green_v = max(0.1, float(green_video_dur_sec))
 
+    # ── CONFORM TO THE TEE, NOT TO A CONSTANT ──────────────────────
+    #
+    # The tee half is the one the clip opens on and the one the tracer
+    # is drawn over, so it sets the format and the green half is
+    # conformed to it. Probed rather than passed: both call sites used
+    # the defaults, and a number that has to be threaded through two
+    # callers to stay correct is a number that will stop being
+    # correct.
+    #
+    # A probe that comes back empty falls back to the old constants
+    # rather than to nothing -- a composite at 720p30 is a clip, and
+    # failing the splice over an unreadable header is not.
+    if target_height is None or target_fps is None:
+        _ti = probe_video_info(Path(tee_long_path)) or {}
+        if target_height is None:
+            try:
+                target_height = int(_ti.get("height") or 0) or 720
+            except (TypeError, ValueError):
+                target_height = 720
+        if target_fps is None:
+            try:
+                target_fps = float(_ti.get("fps") or 0.0) or 30.0
+            except (TypeError, ValueError):
+                target_fps = 30.0
+        log.info("splice_impact_clip: conforming to the tee source — "
+                 "%sp%g", target_height, target_fps)
+    # H.264 needs even dimensions; `scale=-2:H` keeps the width even
+    # but H itself must be too, and an odd probed height would make
+    # ffmpeg refuse the whole encode.
+    target_height = int(target_height) - (int(target_height) % 2)
+
     green_available = (
         green_seg_path is not None
         and Path(green_seg_path).exists()
@@ -833,6 +946,9 @@ def splice_impact_clip(
             "-i", str(tee_long_path),
             "-t", str(total_dur),
             "-c:v", "libx264", "-preset", "veryfast",
+            # An intermediate: the distance plate and the intro overlay
+            # both re-encode this file in place afterwards.
+            "-crf", str(H264_CRF_INTERMEDIATE),
             "-c:a", "aac", "-b:a", "96k", "-ac", "2",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
@@ -881,6 +997,9 @@ def splice_impact_clip(
         "-map", "[out_v]",
         "-map", "0:a?",   # tee audio; '?' = keep going if tee has no audio stream
         "-c:v", "libx264", "-preset", "veryfast",
+        # An intermediate: the distance plate and the intro overlay
+        # both re-encode this file in place afterwards.
+        "-crf", str(H264_CRF_INTERMEDIATE),
         "-c:a", "aac", "-b:a", "96k", "-ac", "2",
         "-pix_fmt", "yuv420p",
         "-movflags", "+faststart",

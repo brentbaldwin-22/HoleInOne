@@ -26,6 +26,8 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
+from .video import H264_CRF_FINAL, H264_CRF_INTERMEDIATE
 from typing import Optional
 
 log = logging.getLogger("golfreelz.intro_overlay")
@@ -592,6 +594,12 @@ def apply_intro_overlay(
             *inputs,
             "-filter_complex", filter_complex,
             "-c:v", "libx264", "-preset", "veryfast",
+            # ── THE LAST ENCODE, so this one decides what the
+            # clip looks like. None of the produce's encodes
+            # named a quality, so every one ran at x264's
+            # default CRF 23 and four generations compounded
+            # it. See H264_CRF_FINAL.
+            "-crf", str(H264_CRF_FINAL),
             "-c:a", "copy",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
@@ -815,6 +823,9 @@ def apply_distance_plate(
              if _tail > 0 else
              (f"[0:v][1:v]overlay=x=(W-w)/2:y='{y_expr}':eval=frame")),
             "-c:v", "libx264", "-preset", "veryfast",
+            # An intermediate: the intro overlay re-encodes
+            # this file in place after the plate is burned in.
+            "-crf", str(H264_CRF_INTERMEDIATE),
             "-c:a", "copy", "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             str(output_video),
