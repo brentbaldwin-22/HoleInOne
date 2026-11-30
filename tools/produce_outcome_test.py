@@ -226,6 +226,39 @@ check("...and closes it", "</Boundary>" in page)
 check("...with a way out that clears the edit",
       "onClose={() => { setEditing(null); setProducingCut(null); }}" in page)
 
+print("\n10. and where the clip went, read back from the database")
+# "1 CLIP WRITTEN BY THIS RUN" AND NO CLIP ON EITHER PAGE. That
+# sentence is read off a list the run builds as it goes: it says a
+# row was created, not that the row survived, not what stage it
+# carries, not whether anything stamped it into the flow. Three
+# different bugs — deleted after the fact, hidden by a filter, never
+# claimed — and from the two columns they look identical.
+check("the run reads its clips back", '"clip_rows": _clip_audit(db, out),'
+      in job)
+check("...from the database, one row at a time",
+      "def _clip_row_now(db, _id)" in admin_src)
+check("...saying plainly when the row is gone",
+      "GONE — the clip was written" in admin_src)
+check("...and the fields that decide whether it shows",
+      all(f in admin_src for f in ('"stage": _v.stage,',
+                                   '"flow_run_at": (_v.flow_run_at',
+                                   '"audio_cut_id": _v.audio_cut_id,',
+                                   '"hole_number": _v.hole_number,')))
+# AFTER THE CLAIM, because the claim is what stamps `flow_run_at` and
+# it runs once the job has written its report. Read before it, every
+# healthy run would show as unclaimed — a diagnostic that cries wolf
+# is worse than none.
+check("...and again once the claim has run",
+      "_reaudit_clips(int(upload_id))" in admin_src)
+check("...overwriting the rows, not appending a second set",
+      'rep["clip_rows"] = [' in admin_src)
+check("...and never costing the clip it describes",
+      "could not re-read the clips for" in admin_src)
+check("the panel prints it", "Where the clip went" in prod)
+check("...and names the two it tells apart",
+      "was made and not claimed" in prod and "removed after it was written"
+      in prod)
+
 print("\n" + ("all ok" if not FAILED
                else "%d FAILED:\n  %s" % (len(FAILED), "\n  ".join(FAILED))))
 sys.exit(1 if FAILED else 0)

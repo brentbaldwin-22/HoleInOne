@@ -236,8 +236,13 @@ check("...with the reason the run gave", "{rep.error ||" in _page)
 check("...and says when a clip WAS written",
       "written\n            {\" \"}by this run" in _page
       or "by this run" in _page)
+# AND THE TWO ARE TOLD APART BY THE ROWS THEMSELVES NOW, read back
+# from the database after the claim: see produce_outcome, which owns
+# that block. This only holds that the distinction is still drawn
+# somewhere an operator reads.
 check("...so the two can be told apart",
-      "was made and not claimed into the flow" in _page)
+      "was made and not claimed" in _page
+      and "removed after it was written" in _page)
 
 print("\n3. one answer to 'how far apart are these two cameras'")
 # A SECOND COPY OF THE SYNC IS HOW THIS HAPPENED. The produce read

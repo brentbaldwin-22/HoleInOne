@@ -37480,6 +37480,7 @@ def _produce_ended(upload_id: int) -> int:
         try:
             from .production_flow import claim_produced_clips
             claim_produced_clips(int(upload_id))
+            _reaudit_clips(int(upload_id))
         except Exception as exc:  # noqa: BLE001
             # NOT FATAL. The clip exists; without the stamp it simply
             # will not be in the flow's column until something claims
@@ -37691,6 +37692,95 @@ def produce_queue_status() -> dict:
             "paused": _produce_paused,
             "held": len(_produce_deferred),
         }
+
+
+def _reaudit_clips(upload_id: int) -> None:
+    """Re-read the run's clips into its report, after the claim.
+
+    The claim is what stamps `flow_run_at`, and it runs after the job
+    has written its report -- so the rows recorded there say
+    "unclaimed" on every run, healthy or not. This overwrites them
+    with the state that actually decides whether the clip appears in
+    the flow's column.
+
+    Never raises: it is a diagnostic, and the clips it describes are
+    already made.
+    """
+    db = SessionLocal()
+    try:
+        row = db.get(LongVideoUpload, upload_id)
+        rep = dict((row.produce_report or {}) if row else {})
+        _rows = rep.get("clip_rows")
+        if not row or not isinstance(_rows, list) or not _rows:
+            return
+        rep["clip_rows"] = [
+            _clip_row_now(db, r.get("clip_id")) if r.get("clip_id") is not None
+            else r for r in _rows]
+        row.produce_report = rep
+        row.produce_report_at = _utcnow_naive()
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log.warning("produce report: could not re-read the clips for %s: %s",
+                    upload_id, exc)
+    finally:
+        db.close()
+
+
+def _clip_audit(db, out: dict) -> list:
+    """What became of each clip the run says it wrote.
+
+    WRITTEN TWICE: once here, with the row as the renderer left it,
+    and again by `_produce_ended` after the claim has run -- because
+    the claim is what stamps `flow_run_at`, and a report that read
+    the row before it would show every healthy run as unclaimed. A
+    diagnostic that cries wolf is worse than none.
+
+    Read back AFTER the claim, from the database rather than from the
+    run's own notes, because the question is exactly whether those
+    notes are still true. A row that is gone, a row with no
+    `flow_run_at`, and a row sitting under the wrong hole are three
+    different failures that show the same empty column.
+
+    Never raises: this is a diagnostic appended to a report, and
+    losing it must not cost the clip it is describing.
+    """
+    rows = []
+    for c in (out or {}).get("clips") or []:
+        _id = c.get("clip_id")
+        if _id is None:
+            rows.append({"clip_id": None, "error": c.get("error")})
+            continue
+        rows.append(_clip_row_now(db, _id))
+    return rows
+
+
+def _clip_row_now(db, _id) -> dict:
+    """One clip as the database has it right now. Never raises."""
+    try:
+        _v = db.get(VideoClip, int(_id))
+        if _v is None:
+            return {"clip_id": _id, "row": "GONE — the clip was written "
+                    "and something removed it after"}
+        return {
+            "clip_id": _id,
+            "stage": _v.stage,
+            "flow_run_at": (_v.flow_run_at.isoformat()
+                            if _v.flow_run_at else None),
+            "audio_cut_id": _v.audio_cut_id,
+            "course_id": _v.course_id,
+            "hole_number": _v.hole_number,
+            "long_upload_id": _v.long_upload_id,
+            "captured_at": (_v.captured_at.isoformat()
+                            if _v.captured_at else None),
+            "has_url": bool(_v.source_url),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"clip_id": _id,
+                "error": "could not read it back: %s" % exc}
 
 
 def _produce_outcome(upload_id: int, out: dict) -> dict:
@@ -38115,6 +38205,22 @@ def run_wizard_produce_job(
                     "queued_sec": getattr(_produce_clock, "queued_sec",
                                           None),
                     "machine": _machine_desc(),
+                    # ── AND WHERE THE CLIP ACTUALLY WENT ──────────
+                    #
+                    # "1 clip written by this run" and no clip on
+                    # either page. That sentence is read off a list
+                    # built in memory as the run goes; it says a row
+                    # was created, and nothing after it says the row
+                    # survived, what stage it carries, or whether it
+                    # was ever stamped into the flow.
+                    #
+                    # Those are three different bugs -- deleted after
+                    # the fact, hidden by a filter, never claimed --
+                    # and from the two pages they look identical. So
+                    # the row is read back here, after the claim, and
+                    # the answer is written down rather than deduced
+                    # next time from the same two blank columns.
+                    "clip_rows": _clip_audit(db, out),
                 })
                 log.info(
                     "wizard produce: upload=%s swing %s took %.1fs "

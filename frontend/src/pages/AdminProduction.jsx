@@ -11939,9 +11939,50 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                 different problem from one that was never made, and
                 the two look identical from the Production Flow page.
                 Saying which happened is the whole job of this line. */}
-            {" "}If the Draft produced column is still empty, the clip
-            {" "}was made and not claimed into the flow — say so and it
-            {" "}can be chased from the right end.
+          </div>
+        )}
+        {/* ── AND WHAT BECAME OF EACH ONE ──────────────────────────
+            "1 clip written" is read off a list the run builds as it
+            goes: it says a row was created, not that the row
+            survived, nor what stage it carries, nor whether anything
+            stamped it into the flow. Those are three different bugs
+            — deleted after the fact, hidden by a filter, never
+            claimed — and from the two columns they look identical.
+            Read back from the database after the claim. */}
+        {Array.isArray(rep?.clip_rows) && rep.clip_rows.length > 0 && (
+          <div className="tiny" style={{
+            marginTop: 6, padding: "6px 8px", borderRadius: 6,
+            background: "rgba(255,255,255,0.04)" }}>
+            <b>Where the clip went</b>
+            {rep.clip_rows.map((r, i) => (
+              <div key={r.clip_id ?? `e-${i}`} style={{ marginTop: 3 }}>
+                {r.clip_id == null ? (
+                  <span className="err-text">
+                    no clip — {r.error || "no reason recorded"}
+                  </span>
+                ) : r.row ? (
+                  <span className="err-text">#{r.clip_id} — {r.row}</span>
+                ) : r.error ? (
+                  <span className="err-text">#{r.clip_id} — {r.error}</span>
+                ) : (
+                  <>
+                    <code>#{r.clip_id}</code>{" "}
+                    <span className="muted">
+                      stage {r.stage || "—"} · hole {r.hole_number ?? "—"} ·
+                      {" "}cut {r.audio_cut_id ?? "none"} ·
+                      {" "}{r.flow_run_at
+                        ? "in the flow" : "NOT claimed into the flow"}
+                      {!r.has_url && " · no video url"}
+                    </span>
+                  </>
+                )}
+              </div>
+            ))}
+            <div className="muted" style={{ marginTop: 3 }}>
+              A clip that is here and not in the Draft produced column
+              {" "}was made and not claimed; one that reads GONE was
+              {" "}removed after it was written.
+            </div>
           </div>
         )}
 
