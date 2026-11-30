@@ -792,6 +792,32 @@ def link_produced_cut(db, *, upload, idx, clip, start_sec=None, end_sec=None,
                     "as unproduced rather than name the wrong one.",
                     upload.id, idx, k.id, float(k.peak_time_sec),
                     float(start_sec), float(end_sec))
+                # ── AND THE REASON GOES ON THE SWING'S OWN CARD ───
+                #
+                # The log line above is unreadable from a golf course.
+                # The cut card already prints `produce_error` in red,
+                # and this cut -- the slot's own -- is exactly where
+                # "a clip was made for this swing and could not be
+                # placed on it" belongs. Without it the operator sees
+                # a NO CLIP card beside a run that reported success,
+                # which is the contradiction that cost this whole
+                # chase.
+                try:
+                    k.produce_error = (
+                        "A clip WAS produced for this swing and could not "
+                        "be filed under it: this cut's strike is at %.2fs "
+                        "but the clip was cut from %.2fs–%.2fs, so the "
+                        "produce did not take its footage from this swing. "
+                        "The swing slots and the audio windows have drifted "
+                        "apart on this recording. Open “show work” on the "
+                        "recording to see where that clip ended up."
+                        % (float(k.peak_time_sec), float(start_sec),
+                           float(end_sec)))
+                    db.commit()
+                except Exception as _ex:  # noqa: BLE001
+                    db.rollback()
+                    log.warning("flow: could not record the refusal on "
+                                "cut %s: %s", getattr(k, "id", None), _ex)
                 return None
         k = record_cut(db, upload=upload, idx=idx, start_sec=start_sec,
                        end_sec=end_sec, detector=detector, zone=zone,
@@ -2450,7 +2476,8 @@ def claim_clips(upload_id: int, db: Session = Depends(get_db)):
     _superseded = _one_clip_per_cut(db, upload_id)
     return {"ok": True, "upload_id": upload_id,
             "claimed": claimed, "matched": matched,
-            "cuts": len(cuts), "superseded": _superseded}
+            "cuts": len(cuts), "superseded": _superseded,
+            "unplaced": _unplaced_clips(db, upload_id)}
 
 
 def claim_produced_clips(upload_id: int) -> dict:
@@ -2481,9 +2508,35 @@ def claim_produced_clips(upload_id: int) -> dict:
                  "finished, %d matched, %d superseded",
                  upload_id, claimed, matched, len(_sup))
         return {"ok": True, "claimed": claimed, "matched": matched,
-                "superseded": _sup}
+                "superseded": _sup,
+                "unplaced": _unplaced_clips(db, upload_id)}
     finally:
         db.close()
+
+
+def _unplaced_clips(db, upload_id: int) -> int:
+    """Clips of this recording the flow made but could not place.
+
+    STATE, NOT THE RESULT OF THIS PASS. The page used to read "no cut
+    was matched on this pass" as "the clip has no cut", which was the
+    same sentence only while every produce was placed by the time
+    matcher. It is not: `link_produced_cut` refuses to place a clip
+    whose swing has drifted out of its cut's window, and that refusal
+    stamps the clip itself -- so the pass after it matches nothing and
+    claims nothing, and the page fell silent about the one clip it was
+    supposed to explain.
+
+    Never raises: it only decides the wording of a notice.
+    """
+    try:
+        return int(db.query(VideoClip)
+                   .filter(VideoClip.long_upload_id == upload_id,
+                           VideoClip.flow_run_at.isnot(None),
+                           VideoClip.audio_cut_id.is_(None)).count())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("flow: could not count the unplaced clips on %s: %s",
+                    upload_id, exc)
+        return 0
 
 
 def _one_clip_per_cut(db, upload_id: int) -> list:

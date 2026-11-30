@@ -233,10 +233,15 @@ print("\n10. and where the clip went, read back from the database")
 # carries, not whether anything stamped it into the flow. Three
 # different bugs — deleted after the fact, hidden by a filter, never
 # claimed — and from the two columns they look identical.
-check("the run reads its clips back", '"clip_rows": _clip_audit(db, out),'
-      in job)
+check("the run reads its clips back",
+      '"clip_rows": _clip_audit(db, out, swing=swing_idx),' in job)
 check("...from the database, one row at a time",
-      "def _clip_row_now(db, _id)" in admin_src)
+      "def _clip_row_now(db, _id, swing=None, window=None)" in admin_src)
+# WITH THE SLOT IT PRODUCED, which is the only thing that can catch a
+# clip filed under another swing: every field on such a row reads
+# correct, and the contradiction is between two of them.
+check("...knowing which swing the run was for",
+      "def _cut_mismatch(swing, cut_swing)" in admin_src)
 check("...saying plainly when the row is gone",
       "GONE — the clip was written" in admin_src)
 check("...and the fields that decide whether it shows",

@@ -11974,6 +11974,39 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                       {r.cut_swing != null && ` (swing ${r.cut_swing})`}
                       {!r.has_url && " · no video url"}
                     </span>
+                    {/* THE CONTRADICTION BETWEEN TWO OF THEM.
+                        Every field above read correct on #1765 — a
+                        draft, right hole, right recording, in the
+                        column — while the clip sat on another
+                        swing's cut. Neither field is wrong on its
+                        own, so only saying it out loud finds it. */}
+                    {r.cut_mismatch && (
+                      <div className="err-text"><b>{r.cut_mismatch}</b></div>
+                    )}
+                    {/* AND THE TWO SECONDS THAT SAY WHICH BUG IT IS.
+                        A clip filed under the wrong swing was either
+                        cut from the right footage and filed wrong, or
+                        cut from the wrong footage and filed right —
+                        opposite fixes, identical from the column. */}
+                    {Array.isArray(r.produced_from_sec) && (
+                      <div className="muted">
+                        cut from {r.produced_from_sec[0]}s–
+                        {r.produced_from_sec[1]}s
+                        {r.slot_cut_peak_sec != null && (
+                          <>
+                            {" · swing "}{r.produced_for_swing}
+                            {"'s own strike is at "}
+                            {r.slot_cut_peak_sec}s
+                            {(r.slot_cut_peak_sec < r.produced_from_sec[0] - 1
+                              || r.slot_cut_peak_sec > r.produced_from_sec[1] + 1)
+                              ? " — OUTSIDE the window, so the produce was "
+                                + "handed another swing's seconds"
+                              : " — inside the window, so the footage is "
+                                + "right and only the filing is wrong"}
+                          </>
+                        )}
+                      </div>
+                    )}
                     {/* THE VERDICT, NOT THE EVIDENCE. Every field
                         above read correct on #1761 while the column
                         still did not show it — a field list asks the

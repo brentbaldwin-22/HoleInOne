@@ -37713,9 +37713,20 @@ def _reaudit_clips(upload_id: int) -> None:
         _rows = rep.get("clip_rows")
         if not row or not isinstance(_rows, list) or not _rows:
             return
+        # THE SLOT THE RUN RECORDED, carried into the re-read -- the
+        # claim is exactly what can move a clip onto another swing's
+        # cut, so the pass that happens after it is the one that most
+        # needs to be able to say so.
+        _sw = rep.get("swing")
         rep["clip_rows"] = [
-            _clip_row_now(db, r.get("clip_id")) if r.get("clip_id") is not None
-            else r for r in _rows]
+            _clip_row_now(db, r.get("clip_id"), swing=_sw,
+                          # CARRIED FORWARD: the window is the run's
+                          # own note and cannot be read back off the
+                          # row, so a re-read that dropped it would
+                          # throw away the one number the first pass
+                          # knew and the second does not.
+                          window=r.get("produced_from_sec"))
+            if r.get("clip_id") is not None else r for r in _rows]
         row.produce_report = rep
         row.produce_report_at = _utcnow_naive()
         db.commit()
@@ -37730,7 +37741,7 @@ def _reaudit_clips(upload_id: int) -> None:
         db.close()
 
 
-def _clip_audit(db, out: dict) -> list:
+def _clip_audit(db, out: dict, swing=None) -> list:
     """What became of each clip the run says it wrote.
 
     WRITTEN TWICE: once here, with the row as the renderer left it,
@@ -37754,19 +37765,46 @@ def _clip_audit(db, out: dict) -> list:
         if _id is None:
             rows.append({"clip_id": None, "error": c.get("error")})
             continue
-        rows.append(_clip_row_now(db, _id))
+        rows.append(_clip_row_now(db, _id, swing=swing,
+                                  window=c.get("tee_window_sec")))
     return rows
 
 
-def _clip_row_now(db, _id) -> dict:
-    """One clip as the database has it right now. Never raises."""
+def _clip_row_now(db, _id, swing=None, window=None) -> dict:
+    """One clip as the database has it right now. Never raises.
+
+    `swing` is the SLOT THE RUN PRODUCED, zero-based, so the row can
+    be checked against the job that made it rather than merely
+    described. Every field on #1765 read correct -- a draft, on the
+    right hole, on the right recording, in the column -- while the
+    clip sat on another swing's cut, and nothing in a list of
+    correct-looking fields says so. See `_cut_mismatch`.
+    """
     try:
         _v = db.get(VideoClip, int(_id))
         if _v is None:
             return {"clip_id": _id, "row": "GONE — the clip was written "
                     "and something removed it after"}
+        _cs = _cut_swing_of(db, _v.audio_cut_id)
         return {
             "clip_id": _id,
+            "produced_for_swing": (None if swing is None
+                                   else int(swing) + 1),
+            # ── THE TWO SECONDS THAT SETTLE IT ────────────────────
+            #
+            # A clip on the wrong swing's cut has two possible
+            # causes and they need opposite fixes. Either the
+            # produce cut THIS swing's footage and the clip was then
+            # filed under another swing -- a filing bug -- or the
+            # produce was handed the wrong seconds to begin with and
+            # the clip really is the other swing's shot, correctly
+            # filed. The window it cut from, next to the strike on
+            # the swing's own cut, tells them apart without
+            # guessing, which is the whole reason both are here.
+            "produced_from_sec": window,
+            "slot_cut_peak_sec": _slot_cut_peak(db, _v, swing),
+            # ── THE ONE CHECK A FIELD LIST CANNOT MAKE ────────────
+            "cut_mismatch": _cut_mismatch(swing, _cs),
             "stage": _v.stage,
             "flow_run_at": (_v.flow_run_at.isoformat()
                             if _v.flow_run_at else None),
@@ -37775,7 +37813,7 @@ def _clip_row_now(db, _id) -> dict:
             # against a column that lists swings, and the two
             # disagreeing -- a clip matched to a cut whose card still
             # reads NO CLIP -- is itself the finding.
-            "cut_swing": _cut_swing_of(db, _v.audio_cut_id),
+            "cut_swing": _cs,
             "course_id": _v.course_id,
             "hole_number": _v.hole_number,
             "long_upload_id": _v.long_upload_id,
@@ -37799,6 +37837,60 @@ def _clip_row_now(db, _id) -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"clip_id": _id,
                 "error": "could not read it back: %s" % exc}
+
+
+def _slot_cut_peak(db, clip, swing):
+    """The strike second on the cut of the slot this run produced.
+
+    Looked up by (recording, slot), which is the join
+    `link_produced_cut` checks -- so this is the number that decides
+    whether the produce was cutting the swing it said it was.
+
+    Never raises: it is a diagnostic.
+    """
+    try:
+        if swing is None or clip is None or clip.long_upload_id is None:
+            return None
+        from ..models import AudioCut as _K
+        _k = (db.query(_K)
+              .filter(_K.long_upload_id == int(clip.long_upload_id),
+                      _K.idx == int(swing)).one_or_none())
+        return None if _k is None or _k.peak_time_sec is None \
+            else round(float(_k.peak_time_sec), 2)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _cut_mismatch(swing, cut_swing) -> str | None:
+    """Is this clip sitting on a different swing's cut. Never raises.
+
+    THE FAILURE THIS NAMES. A produce runs slot 0 -- swing 1 -- and
+    the clip it writes ends up attached to swing 3's cut. Every other
+    field is right, so the audit reads healthy; the Draft produced
+    column shows the clip under swing 3, swing 1 keeps its NO CLIP
+    card however many times it is produced, and the draft count never
+    moves because `_one_clip_per_cut` removes swing 3's real draft as
+    the older clip of the cut they now share. The tile labelled swing
+    3 is playing swing 1's shot.
+
+    Nothing in a list of correct-looking fields says that, because
+    the contradiction is between two of them and neither is wrong on
+    its own. So it is stated.
+    """
+    try:
+        if swing is None or cut_swing is None:
+            return None
+        _want = int(swing) + 1
+        if int(cut_swing) == _want:
+            return None
+        return ("WRONG SWING — this run produced swing %d and the clip "
+                "is attached to swing %d's cut. The column will show it "
+                "as swing %d, swing %d will stay empty, and swing %d's "
+                "own draft is superseded by it."
+                % (_want, int(cut_swing), int(cut_swing), _want,
+                   int(cut_swing)))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _cut_swing_of(db, cut_id) -> int | None:
@@ -38304,7 +38396,7 @@ def run_wizard_produce_job(
                     # the row is read back here, after the claim, and
                     # the answer is written down rather than deduced
                     # next time from the same two blank columns.
-                    "clip_rows": _clip_audit(db, out),
+                    "clip_rows": _clip_audit(db, out, swing=swing_idx),
                 })
                 log.info(
                     "wizard produce: upload=%s swing %s took %.1fs "

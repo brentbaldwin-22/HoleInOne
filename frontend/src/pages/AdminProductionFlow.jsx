@@ -815,6 +815,16 @@ export default function AdminProductionFlow() {
                 ? " It could not be matched to a cut, so it shows as"
                   + " 'swing unknown' — the cut windows and the clip's"
                   + " own time do not overlap."
+                : "")
+              // AND THE SAME FACT AS STATE, not as this pass. A clip
+              // left unfiled by an earlier run is still unfiled, and
+              // `claimed` — which counts only what THIS pass stamped —
+              // says nothing about it.
+              + (_c && _c.unplaced
+                ? ` ${_c.unplaced === 1 ? "A clip of this recording is"
+                    : `${_c.unplaced} clips of this recording are`}`
+                  + " produced but not filed under any swing — the"
+                  + " swing's own cut card says why, in red."
                 : ""));
           } catch (e) {
             // NOT FATAL AND NOT SILENT. The clip exists either way;
