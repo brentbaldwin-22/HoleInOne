@@ -59,14 +59,19 @@ check("and the give-up return is re-checked afterwards",
 print("\n2. the renderer is not asked to draw an empty flight")
 # render_tracer_video ends at pts[-1]; handing it nothing raises.
 check("the tracer render is behind a points check", "if pts:" in _fp)
+# MATCHED WITHOUT THE ARGUMENTS AFTER THE WINDOW. The call gained a
+# `seek_pad_sec`, which changes what the cut COSTS -- a two-stage
+# seek instead of decoding the file from the start -- and nothing
+# about which frames come out. Pinning the whole call made a timing
+# fix read as a tracerless draft breaking.
 check("...and the empty case cuts the frames instead",
-      "cut_segment(src_path, _tee, t0, t_render_end)" in _fp)
+      "cut_segment(src_path, _tee, t0, t_render_end" in _fp)
 # THE SAME WINDOW EITHER WAY. The render writes t0..t_render_end and
 # the plain cut must too, or a tracerless draft would be a different
 # length from the one it replaces.
 check("...over the same window the tracer would have covered",
       "write_end=int(round(t_render_end * fps))" in _fp
-      and "cut_segment(src_path, _tee, t0, t_render_end)" in _fp, True)
+      and "cut_segment(src_path, _tee, t0, t_render_end" in _fp, True)
 check("...both starting at t0",
       "write_start=int(round(t0 * fps))" in _fp, True)
 check("nothing downstream assumes a render happened",

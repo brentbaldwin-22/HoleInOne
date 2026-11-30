@@ -138,8 +138,19 @@ check("five tabs", sorted(by), ["broadcast", "cuts", "draft", "final",
                                 "raw"])
 check("raw counts recordings", (by["raw"]["count"], by["raw"]["unit"]),
       (1, "recordings"))
-# c1 (back to draft), c2, c3 = 3 drafts; c4 final.
-check("drafts", by["draft"]["count"], 3)
+# ── A CLIP STAYS IN `draft` AFTER IT IS APPROVED ───────────────
+#
+# c1 (back to draft), c2, c3 are drafts and c4 is final -- and the
+# count is FOUR, because approving does not take a clip out of the
+# column it was produced into. That changed deliberately: counting
+# only the unapproved ones made a recording whose swing had gone all
+# the way through read "1 cut · 0 drafts · 1 final", as though the
+# draft had never existed and the final had arrived from nowhere.
+#
+# The column already keeps the tile. `final` being a subset of
+# `draft` is the same kind of fact as one recording with four swings
+# being one row in `raw` and four in `draft`.
+check("drafts, approved ones included", by["draft"]["count"], 4)
 check("finals", by["final"]["count"], 1)
 check("broadcast counts both of the ones that went out",
       by["broadcast"]["count"], 2)

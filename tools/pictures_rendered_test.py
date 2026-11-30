@@ -123,9 +123,27 @@ _j2 = adm.index("\ndef ", _i2 + 10)
 _whys = sorted(set(re.findall(r'out\[["\'](\w*(?:why|reason))["\']\]\s*=',
                               adm[_i2:_j2])))
 print("   stage 1 records: %s" % ", ".join(_whys))
+# ── TWO ROUTES, LIKE THE PICTURES ABOVE ─────────────────────────
+#
+# A reason reaches the screen either by the frontend reading it off
+# `ai_launch`, or by the BACKEND folding it into a row of the report
+# panel the frontend renders -- which is what `measured_region_why`
+# does: "the box it searched — x 1..2 · y 3..4 — <why>".
+#
+# Requiring the first alone failed on a reason that was on screen the
+# whole time, which is the same mistake the URL loop above already
+# learnt: a check that only knows one route reports a field as
+# missing the moment it moves to the other one, and a suite with a
+# standing failure in it is a suite nobody reads.
+_outside = adm[:_i2] + adm[_j2:]
 for k, where in [(w, "ai_launch") for w in _whys]:
-    check("%s.%s is rendered" % (where, k),
-          bool(re.search(r'ai_launch(?:\s*\??\.\s*|\.)' + re.escape(k), fe)))
+    _direct = re.search(r'ai_launch(?:\s*\??\.\s*|\.)' + re.escape(k), fe)
+    _via_report = re.search(r'ai\.get\(["\']' + re.escape(k) + r'["\']\)',
+                            _outside)
+    check("%s.%s is rendered%s" % (where, k,
+                                   " (report row)" if _via_report
+                                   and not _direct else ""),
+          bool(_direct or _via_report))
 
 print()
 print("the per-cut panel explains a missing zoom too:")

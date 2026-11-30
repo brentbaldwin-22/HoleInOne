@@ -60,13 +60,31 @@ check("  and an unrecognised name means auto too",
 print("\n-- it runs the SAME functions Test Cut runs")
 # A second copy of the arithmetic would make "what you verified is what
 # runs" quietly false.
-_ct = body("_cutter_times")
+# ── `_cutter_hits`, NOT `_cutter_times` ─────────────────────────
+#
+# The work moved when the cutter started returning its HITS rather
+# than times with the detail thrown away; `_cutter_times` is now a
+# flattening of it, three lines long. This went on reading that
+# wrapper and finding none of the detectors in it, so a refactor
+# that changed nothing about which functions run read here as the
+# produce quietly growing a second copy of the arithmetic -- which
+# is the exact thing this check exists to catch.
+_ct = body("_cutter_hits")
+check("the cutter's own function is still here", bool(_ct), True)
 for f in ("detect_swings_from_audio", "detect_swings_from_motion",
           "detect_swings_combined", "find_ball_vanish",
           "detect_swings_pi"):
     check("  %s" % f, f in _ct, True)
 check("the audio cutter uses the hole's gates",
       "_gate_tuning_for(db, row)" in _ct and "resolve_gates" in _ct, True)
+# AND THE FLATTENING IS STILL A FLATTENING. If it ever grows a
+# detector of its own, the two will disagree about what the cutter
+# found and both will look authoritative.
+_ctimes = body("_cutter_times")
+check("...and the times wrapper holds no detector of its own",
+      any(f in _ctimes for f in ("detect_swings_from_audio",
+                                 "detect_swings_combined",
+                                 "find_ball_vanish")), False)
 
 
 print("\n-- it may narrow; it may never hide")
@@ -259,8 +277,17 @@ check("Find ascents renders through it", "<AudioCutDebug" in PROD, True)
 check("  and Test cut no longer has its own copy",
       "noise floor={testCutResults" in LONG, False)
 API = (ROOT / "frontend" / "src" / "api.js").read_text(encoding="utf-8")
+# ── STILL CONDITIONAL, WRITTEN A DIFFERENT WAY ──────────────────
+#
+# The call gained `merge`, and the two optional fields went from a
+# ternary over the whole body to a spread each. What matters is
+# unchanged and is what this now checks: omitting the cutter must
+# leave the hole's choice alone rather than clearing it, which a
+# `cutter: undefined` in the body would do.
 check("the api sends the cutter only when given one",
-      "cutter === undefined ? { gates } : { gates, cutter }" in API, True)
+      "...(cutter === undefined ? {} : { cutter })," in API, True)
+check("...and leaves the gates it was not given",
+      "...(merge ? { merge: true } : {})," in API, True)
 
 print()
 if FAILED:
