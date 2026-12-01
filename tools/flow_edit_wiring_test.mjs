@@ -356,7 +356,11 @@ check("the server can stop after the cuts",
 check("...through the same run, with a stop in it",
       /if cuts_only:/.test(flow));
 check("...and the same status key, so one recording is one run",
-      /_debugx_start\("flow", upload_id, _flow_runner_cuts\)/.test(flow));
+      /_debugx_start\("flow", upload_id, _flow_runner_cuts/.test(flow));
+// AND NOT IN THE PRODUCE QUEUE. The cutting room starts it on open
+// and the operator watches it; it reads the audio track only.
+check("...started as not-heavy, so it is not queued",
+      /_flow_runner_cuts, heavy=false\)/i.test(flow));
 check("the api can ask for it", /flowStartCuts:/.test(apijs));
 // ── AND IT IS WHAT THE ONE BUTTON RUNS NOW ─────────────────────
 //

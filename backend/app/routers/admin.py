@@ -25482,8 +25482,15 @@ def _debugx_status(kind: str, upload_id: int) -> dict:
     return st
 
 
-def _debugx_start(kind: str, upload_id: int, runner) -> dict:
-    """Kick `runner(row, src_path, db, progress)` on a thread."""
+def _debugx_start(kind: str, upload_id: int, runner,
+                  heavy: bool = True) -> dict:
+    """Kick `runner(row, src_path, db, progress)` on a thread.
+
+    `heavy=False` for a job that is not heavy work: it skips the
+    site-wide produce queue and takes only this recording's own lock.
+    See `_upload_gate` for which jobs qualify and why the per-recording
+    exclusion still has to be there.
+    """
     # THE CLOCK STARTS AT THE BUTTON, not at the first stage. A run's own
     # `total_sec` begins inside the runner, which is after the queue wait
     # and after the video has been pulled back from object storage -- so
@@ -25544,10 +25551,23 @@ def _debugx_start(kind: str, upload_id: int, runner) -> dict:
         # course morning's backlog. Held until the gate is actually in
         # hand, then handed over to the run's own stages.
         workload.deprioritize()
+        _t_gate = time.monotonic()
+        if not heavy:
+            # NOT THE QUEUE, JUST THIS RECORDING. And a different
+            # sentence, because "waiting for the produce queue" over a
+            # job that is not in it was simply untrue -- the operator
+            # is held only if this same recording is busy, which is
+            # seconds, not somebody else's sky search.
+            _debugx_set(kind, upload_id, running=True,
+                        stage="Waiting for this recording to be free")
+            with _upload_gate(upload_id):
+                _queued_sec = time.monotonic() - _t_gate
+                _debugx_set(kind, upload_id, stage="Starting", running=True)
+                _debugx_job(kind, upload_id, runner, _queued_sec)
+            return
         _debugx_set(kind, upload_id,
                     stage="Waiting for the produce queue", running=True)
-        _t_gate = time.monotonic()
-        with _produce_gate:
+        with _produce_gate, _upload_gate(upload_id):
             _queued_sec = time.monotonic() - _t_gate
             _debugx_set(kind, upload_id, stage="Starting", running=True)
             _debugx_job(kind, upload_id, runner, _queued_sec)
@@ -37402,6 +37422,47 @@ _produce_worker: threading.Thread | None = None
 # starve the health check.
 _produce_gate = workload.heavy_gate
 
+# ── ONE RECORDING AT A TIME, SEPARATELY FROM THE QUEUE ─────────────
+#
+# WHY THE LISTENER WAS QUEUEING BEHIND PRODUCES. The cutting room
+# starts the listener as soon as it opens, and the listener went
+# through the same gate as everything else -- so an operator sat in
+# front of a 44-second recording reading "Listening for strikes...
+# Waiting for the produce queue" while somebody else's sky search ran
+# for minutes.
+#
+# It never needed that gate. `detect_swings_from_audio` runs
+# `ffmpeg -vn`: the video is not decoded at all, only the mono audio
+# track, scanned with numpy. The cuts that follow are stream copies.
+# Measured on a three-minute 1080p60 recording: 0.5s for the audio
+# and 0.1s per cut, about 1.3s for four swings. That is not heavy
+# work and the site-wide gate is for heavy work.
+#
+# BUT IT CANNOT RUN BESIDE A PRODUCE ON THE SAME RECORDING. The
+# listener calls `_clear_previous`, which deletes that recording's
+# cuts and renumbers the new ones 0..n-1, and a produce links its
+# clips to those cuts BY INDEX. Overlapping them on one recording
+# would manufacture, live, exactly the stale-index corruption that
+# put swing 1 of #1910 onto swing 3's cut.
+#
+# So the exclusion is kept and only narrowed: per recording rather
+# than site-wide. The produce takes the heavy gate AND this; the
+# listener takes only this. Always in that order, so there is nothing
+# to deadlock -- the listener never asks for the heavy gate at all.
+_upload_gates: dict[int, threading.RLock] = {}
+_upload_gates_lock = threading.Lock()
+
+
+def _upload_gate(upload_id: int) -> threading.RLock:
+    """The lock for one recording. Never evicted: a handful of bytes
+    per upload, against a race that reorders an operator's swings."""
+    with _upload_gates_lock:
+        _g = _upload_gates.get(int(upload_id))
+        if _g is None:
+            _g = threading.RLock()
+            _upload_gates[int(upload_id)] = _g
+        return _g
+
 # ── HOW MANY WIZARD PRODUCES ARE OUT ON ONE RECORDING ───────────────
 #
 # Two swings of the same recording can be produced one after the
@@ -37572,7 +37633,13 @@ def _produce_worker_loop() -> None:
                 "produce queue: starting upload %s (%d still waiting)",
                 uid, waiting,
             )
-            with _produce_gate:
+            # THIS RECORDING'S LOCK TOO, in the same order every other
+            # heavy job takes them. Without it the automatic queue is
+            # the one produce path the cutting room's listener could
+            # still overlap on a single recording -- and overlapping
+            # them renumbers cuts out from under a produce that is
+            # linking clips to them by index. See `_upload_gate`.
+            with _produce_gate, _upload_gate(uid):
                 task["result"] = run_produce_job(
                     upload_id=uid,
                     hole_number=task.get("hole_number"),

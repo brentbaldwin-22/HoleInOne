@@ -137,8 +137,14 @@ check("there is one cutter, with a stop in it",
 # one the columns believed.
 check("...filed under the same status key, so one recording cannot "
       "look like two runs",
-      '_debugx_start("flow", upload_id, _flow_runner_cuts)'
+      '_debugx_start("flow", upload_id, _flow_runner_cuts'
       in inspect.getsource(F.flow_start_cuts), True)
+# AND OUT OF THE PRODUCE QUEUE, which it was never heavy enough to be
+# in: `ffmpeg -vn` for the audio and stream copies for the cuts, about
+# 1.3s on a three-minute recording. It still takes that recording's
+# own lock, because it renumbers cuts a produce links to by index.
+check("...and not behind the produce queue",
+      "heavy=False" in inspect.getsource(F.flow_start_cuts), True)
 
 print("\n3. it clears the cuts, not somebody's clips")
 db3, up3 = a_db(with_old_clip=True)

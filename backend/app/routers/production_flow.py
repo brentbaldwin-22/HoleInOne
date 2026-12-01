@@ -1855,7 +1855,19 @@ def flow_start_cuts(upload_id: int, db: Session = Depends(get_db)):
     row = db.get(LongVideoUpload, upload_id)
     if not row:
         raise HTTPException(404, "long upload not found")
-    return _debugx_start("flow", upload_id, _flow_runner_cuts)
+    # ── NOT HEAVY, SO NOT IN THE PRODUCE QUEUE ────────────────────
+    #
+    # The cutting room starts this the moment it opens and the
+    # operator watches it. It reads the audio track only --
+    # `detect_swings_from_audio` runs `ffmpeg -vn`, so no video is
+    # decoded -- and the cuts that follow are stream copies: about
+    # 1.3s all in on a three-minute recording.
+    #
+    # It still cannot overlap a produce on THIS recording, because it
+    # renumbers this recording's cuts and the produce links to them by
+    # index. `_debugx_start` takes that narrower lock instead. See
+    # `_upload_gate`.
+    return _debugx_start("flow", upload_id, _flow_runner_cuts, heavy=False)
 
 
 def _flow_runner(row, src_path, db, progress=None):
