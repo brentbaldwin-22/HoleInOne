@@ -118,6 +118,44 @@ check("the stepper reads the record, which is why this was the fix",
 check("the banner is driven by the record in play",
       /Number\(swing\.impact_frame\)/.test(wiz));
 
+console.log("\n4c. and the view actually goes to the frame");
+// "It clears everything but is still showing the wrong initial frame."
+// `startFrame` could not do this: the canvas honours it only while its
+// own frame is still null, deliberately, because re-reading it would
+// yank the view while the operator is stepping -- and the canvas
+// reports its frame back up INTO `startFrame`, so a change can never
+// be told from the echo.
+check("the canvas takes a jump signal", /^  seek,$/m.test(wiz));
+check("...applied once per token", /seekDone\.current/.test(wiz));
+check("...and start-over bumps it",
+      /setTeeSeek\(\{ frame: _to, n: \(teeSeek\?\.n \|\| 0\) \+ 1 \}\)/
+        .test(wiz));
+check("the tee canvas is given it", /seek=\{teeSeek\}/.test(wiz));
+check("the open-on-a-frame guard is left alone",
+      /setViewFrame\(\(f\) => \(f == null/.test(wiz));
+
+// THE ORDERING THAT BIT TWICE ALREADY. The jump and the new window
+// arrive together; clamping into the window being replaced lands on
+// the old swing's edge, which is the bug. Run the predicate.
+const seekStep = (tok, done, frame, lo, hi) => {
+  if (!tok || tok.n == null) return { done, view: null };
+  if (tok.n === done) return { done, view: null };
+  if (!Number.isFinite(frame)) return { done: tok.n, view: null };
+  if (frame < lo || frame > hi) return { done, view: null };   // not consumed
+  return { done: tok.n, view: frame };
+};
+const tok = { frame: 2227, n: 1 };
+// Arriving while the bounds are still the stale record's.
+check("a jump into a window that has not caught up is held",
+      seekStep(tok, null, 2227, 6796, 7243), { done: null, view: null });
+// The same token, once they have.
+check("...and lands as soon as it has",
+      seekStep(tok, null, 2227, 2047, 2767), { done: 1, view: 2227 });
+check("a consumed token does not fire again",
+      seekStep(tok, 1, 2227, 2047, 2767), { done: 1, view: null });
+check("no token, no jump", seekStep(null, null, 2227, 2047, 2767),
+      { done: null, view: null });
+
 console.log("\n5. the rule itself, on #1910's real numbers");
 // Reproduced rather than described: the predicate is small enough to
 // run, and a margin that silently swallowed a 6000-frame gap would

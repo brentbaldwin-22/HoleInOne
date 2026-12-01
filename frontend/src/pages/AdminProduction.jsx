@@ -2733,6 +2733,22 @@ export function ClickToPlotModal({
   const [arcFlightFrom, setArcFlightFrom] = useState(null);
   const [placeOnGreen, setPlaceOnGreen] = useState(null); // 'landing' | 'pin'
   const [teeViewFrame, setTeeViewFrame] = useState(null);
+  // ── GO TO A FRAME, AS AN EVENT ─────────────────────────────────
+  //
+  // `startFrame` cannot do this. The canvas opens on it only while its
+  // own frame is still null (see the "Open on a frame" effect), and it
+  // has to: once the operator is stepping, re-reading `startFrame`
+  // would yank the view out from under them. On top of that the canvas
+  // reports its frame back up into `teeViewFrame`, which IS
+  // `startFrame` -- so the two are always equal after the first step
+  // and a change can never be told from the echo.
+  //
+  // A token is a change that cannot be an echo: nothing but a
+  // deliberate jump bumps `n`. Used by "start over from this cut",
+  // which moved the window to the right swing and left the view
+  // sitting on the old one -- "it clears everything but is still
+  // showing the wrong initial frame".
+  const [teeSeek, setTeeSeek] = useState(null);
   // WHERE THE RAW PLAYER IS STOPPED, or null while it is running. The
   // raw tab is the only place both cameras are on screen at once, so it
   // is where the impact and landing frames are easiest to actually
@@ -3386,6 +3402,9 @@ export function ClickToPlotModal({
     if (_to != null) {
       setImpactFrame(_to);
       setTeeViewFrame(_to);
+      // AND ACTUALLY GO THERE. `teeViewFrame` only decides where the
+      // canvas OPENS, and it is already open.
+      setTeeSeek({ frame: _to, n: (teeSeek?.n || 0) + 1 });
     }
     setCam("tee");
   }
@@ -4984,6 +5003,7 @@ export function ClickToPlotModal({
                 if (id === "aim") dropTeeLanding(pt);
               }}
               onViewFrame={setTeeViewFrame}
+              seek={teeSeek}
               scanRegion={async (region, sensitivity, extra) => {
                 const out = await api.scanPlotRegion(adminPassword, row.id, {
                   ...region,
@@ -15808,6 +15828,11 @@ function PlotHeatCanvas({
   // actual frame n, so the operator can walk the strike frame by frame
   // and see the ball itself rather than the trail it left.
   loadFrame, frameLo, frameHi, startFrame, onViewFrame,
+  // GO TO A FRAME NOW, as opposed to `startFrame`, which only says
+  // where to open. `{frame, n}`: the jump happens when `n` changes,
+  // so it cannot be confused with this canvas's own frame coming back
+  // round through `onViewFrame`.
+  seek,
   // The hole's flagstick, in this picture's pixels. Drawn, not
   // clickable: it is moved from the field panel, so that a click on the
   // map is never ambiguous between "the ball went here" and "the flag
@@ -15887,6 +15912,26 @@ function PlotHeatCanvas({
       ? Math.max(frameLo, Math.min(frameHi, startFrame ?? frameLo))
       : f));
   }, [canStep, frameLo, frameHi, startFrame]);
+  // ── AND MOVE WHEN ASKED TO ──────────────────────────────────────
+  //
+  // Once per token, so this never fights the stepper.
+  //
+  // THE BOUNDS MAY NOT HAVE CAUGHT UP. A jump usually arrives in the
+  // same render as a new window -- "start over from this cut" changes
+  // both -- and clamping the frame into the window it is replacing
+  // would land on the old swing's edge, which is the bug this is
+  // fixing. So a frame outside the current bounds leaves the token
+  // UNCONSUMED and the jump happens as soon as they agree.
+  const seekDone = useRef(null);
+  useEffect(() => {
+    if (!canStep || !seek || seek.n == null) return;
+    if (seek.n === seekDone.current) return;
+    const _n = Number(seek.frame);
+    if (!Number.isFinite(_n)) { seekDone.current = seek.n; return; }
+    if (_n < frameLo || _n > frameHi) return;
+    seekDone.current = seek.n;
+    setViewFrame(_n);
+  }, [canStep, seek, frameLo, frameHi]);
   const stepFrame = (d) => setViewFrame((f) => {
     if (f == null) return null;
     return Math.max(frameLo, Math.min(frameHi, f + d));
