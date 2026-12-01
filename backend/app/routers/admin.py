@@ -37883,12 +37883,16 @@ def _cut_mismatch(swing, cut_swing) -> str | None:
         _want = int(swing) + 1
         if int(cut_swing) == _want:
             return None
-        return ("WRONG SWING — this run produced swing %d and the clip "
-                "is attached to swing %d's cut. The column will show it "
-                "as swing %d, swing %d will stay empty, and swing %d's "
-                "own draft is superseded by it."
+        return ("WRONG SWING — this run was for swing %d and the clip is "
+                "on swing %d's cut, so the column shows it as swing %d, "
+                "swing %d stays empty, and swing %d's own draft is "
+                "superseded by it. USUALLY THE FILING IS RIGHT AND THE "
+                "FOOTAGE IS WRONG: the window below says which. On #1910 "
+                "the wizard opened swing 1 on a saved plot from the third "
+                "swing, so the clip really was swing %d's and the cut it "
+                "landed on was the correct one."
                 % (_want, int(cut_swing), int(cut_swing), _want,
-                   int(cut_swing)))
+                   int(cut_swing), int(cut_swing)))
     except Exception:  # noqa: BLE001
         return None
 

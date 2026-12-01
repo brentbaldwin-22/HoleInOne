@@ -1,0 +1,113 @@
+/**
+ * A saved swing and the cut it was opened from must be the same shot.
+ *
+ * #1910 SWING 1, WHICH COST SEVERAL DAYS. Pressing Produce Clip on
+ * swing 1's cut opened the map at f6916 -- about 115s into the
+ * recording, the THIRD swing -- with 295 plotted tracer points and 25
+ * descent points already on it, under a header reading "swing 1". It
+ * produced the third swing's clip. Nothing downstream was broken:
+ * `link_produced_cut` refused to file it under swing 1 because the
+ * seconds disagreed, the claim filed it under swing 3 where it
+ * genuinely belonged, and swing 1 kept its NO CLIP card however many
+ * times it was produced.
+ *
+ * THE CAUSE. A re-cut deletes the listener's cuts and writes the new
+ * ones renumbered 0..n-1 (`for idx, hit in enumerate(hits)`), while
+ * `_clear_previous` deliberately leaves the saved swings alone --
+ * correctly, they are operator work. But the swings are keyed by that
+ * same index and nothing reconciles the two. After a re-cut, slot 0
+ * can describe a swing anywhere in the recording.
+ *
+ * Production Flow then matched cut to swing BY INDEX and passed
+ * `seed: null`, so the wizard had the saved record and nothing to
+ * check it against. The record won, as it is supposed to -- there was
+ * simply no longer anything saying it was about a different shot.
+ *
+ * node tools/stale_slot_test.mjs
+ */
+import { readFileSync } from "node:fs";
+
+let failed = [];
+const check = (label, got, want = true) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log("  " + label.padEnd(58) + (ok ? "ok" : `FAIL got ${JSON.stringify(got)}`));
+  if (!ok) failed.push(label);
+};
+
+const flow = readFileSync("frontend/src/pages/AdminProductionFlow.jsx", "utf8");
+const wiz = readFileSync("frontend/src/pages/AdminProduction.jsx", "utf8");
+
+console.log("A saved swing and the cut it was opened from must be the same shot.");
+
+console.log("\n1. the cut's window reaches the wizard");
+// THE ONE-LINE CAUSE. Matching by idx is right; discarding the cut
+// was what left nothing to check the saved record against.
+check("the matched branch no longer passes seed: null",
+      /swingPos: _pos, addNew: false, seed \}\)/.test(flow));
+// AS CODE, NOT AS PROSE. The first version of this matched the
+// comment that quotes the old line and reported the bug still there.
+check("...and no setEditing call passes seed: null any more",
+      /setEditing\(\{[^}]*seed: null/.test(flow), false);
+check("the cut still seeds its own frames",
+      /start_frame: k\.start_frame/.test(flow)
+      && /end_frame: k\.end_frame/.test(flow));
+check("and the idx match is kept, so a save still patches the slot",
+      /\(sw\?\.idx \?\? -1\) === seed\.idx/.test(flow));
+
+console.log("\n2. the wizard compares them");
+check("a mismatch is computed", /const cutMismatch = useMemo\(/.test(wiz));
+check("...from the saved strike and the cut's window",
+      /Number\(swing\.impact_frame\)/.test(wiz)
+      && /Number\(seed\.start_frame\)/.test(wiz));
+check("...with a margin, because they are measured differently",
+      /_pad/.test(wiz) && /fps\) \|\| 60\) \* 1\.0/.test(wiz));
+check("the saved record still wins otherwise",
+      /const swing = isNew \? \(seed \|\| \{\}\) : \(swings\[swingPos\] \|\| \{\}\)/
+        .test(wiz));
+
+console.log("\n3. it is said across the top, not tucked in a panel");
+// Everything else on that screen reads correct while this is true.
+check("the banner renders", /\{cutMismatch && \(/.test(wiz));
+check("...in the error colour", /className="card err-text"/.test(wiz));
+check("...naming the saved frame and the cut's range",
+      /cutMismatch\.saved/.test(wiz) && /cutMismatch\.from/.test(wiz)
+      && /cutMismatch\.to/.test(wiz));
+check("...and why a slot ends up holding another shot's work",
+      /renumbers the cuts from scratch/.test(wiz));
+
+console.log("\n4. and there is a way out of it");
+check("start-over is offered", /reseedFromCut\(\)/.test(wiz));
+check("it clears the tee points", /function reseedFromCut[\s\S]{0,400}setMarks\(\{\}\)/.test(wiz));
+check("...the arc", /function reseedFromCut[\s\S]{0,400}setArcFrames\(\[\]\)/.test(wiz));
+check("...the descent and the landing",
+      /function reseedFromCut[\s\S]{0,500}setGreenMarks\(\{\}\)/.test(wiz)
+      && /function reseedFromCut[\s\S]{0,500}setLandingFrameState\(null\)/.test(wiz));
+check("...and takes the strike from the cut",
+      /function reseedFromCut[\s\S]{0,700}Number\(seed\.impact_frame\)/.test(wiz));
+check("nothing is saved until the operator saves",
+      /NOT SAVED HERE/.test(wiz));
+
+console.log("\n5. the rule itself, on #1910's real numbers");
+// Reproduced rather than described: the predicate is small enough to
+// run, and a margin that silently swallowed a 6000-frame gap would
+// leave the bug in place while the test passed.
+const judge = (savedImpact, a, b, fps = 60) => {
+  const pad = Math.max(30, Math.round((fps || 60) * 1.0));
+  if (![savedImpact, a, b].every(Number.isFinite)) return null;
+  return (savedImpact >= a - pad && savedImpact <= b + pad) ? null : "mismatch";
+};
+// Swing 1's cut on #1910: a 12s cut at the start of the recording.
+check("f6916 against a cut at f60-f780 is caught",
+      judge(6916, 60, 780), "mismatch");
+// The same record against the cut it IS of.
+check("f6916 against f6796-f7243 is fine", judge(6916, 6796, 7243), null);
+check("a frame just outside is still fine, within the margin",
+      judge(6810, 6850, 7243), null);
+check("a frame well outside is not", judge(5000, 6850, 7243), "mismatch");
+check("an unplotted slot is never accused", judge(NaN, 60, 780), null);
+
+if (failed.length) {
+  console.log(`\nFAILED (${failed.length}): ${failed.join("; ")}`);
+  process.exit(1);
+}
+console.log("\nall ok");

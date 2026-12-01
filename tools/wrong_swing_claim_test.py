@@ -125,8 +125,16 @@ check("a later success clears it", "k.produce_error = None" in src)
 print("\n3. the audit says WRONG SWING instead of listing fields")
 check("slot 0 on swing 3's cut is named",
       (A._cut_mismatch(0, 3) or "").startswith("WRONG SWING"))
-check("and says which swing goes empty", "swing 1 will stay empty"
+check("and says which swing goes empty", "swing 1 stays empty"
       in (A._cut_mismatch(0, 3) or ""))
+# AND DOES NOT ASSERT THE WRONG CAUSE. The first version of this
+# message said the clip "is attached to" the wrong cut as though the
+# filing were the error. On #1910 the filing was correct and the
+# FOOTAGE was wrong -- the wizard opened swing 1 on a saved plot from
+# the third swing -- so the line points at the window comparison
+# instead of naming a culprit.
+check("...without blaming the filing",
+      "USUALLY THE FILING IS RIGHT" in (A._cut_mismatch(0, 3) or ""))
 check("and that the other swing's draft is destroyed",
       "superseded" in (A._cut_mismatch(0, 3) or ""))
 check("slot 0 on swing 1's cut is silent", A._cut_mismatch(0, 1), None)

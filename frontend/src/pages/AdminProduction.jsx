@@ -2305,6 +2305,53 @@ export function ClickToPlotModal({
   // outright: a caller's idea of the impact frame must not quietly
   // move one somebody has already set.
   const swing = isNew ? (seed || {}) : (swings[swingPos] || {});
+  // ── CAN THE SAVED RECORD AND THE CUT BOTH BE THIS SWING? ────────
+  //
+  // THE BUG THIS NAMES COST SEVERAL DAYS. A re-cut deletes the
+  // listener's cuts and writes the new ones renumbered 0..n-1, while
+  // the saved swings keep the indices they were plotted under.
+  // Nothing reconciles the two. So after a re-cut, slot 0 can
+  // describe a swing somewhere else entirely in the recording — and
+  // Production Flow matches a cut to a saved swing BY INDEX, opens
+  // the map on the saved record, and every label still reads "swing
+  // 1".
+  //
+  // On #1910 that meant pressing Produce Clip on swing 1 opened at
+  // f6916 — around 115s in, the third swing — with its 295 plotted
+  // tracer points and 25 descent points already on it. It looked
+  // completely healthy. It produced the third swing's clip, the
+  // produce's own slot check refused to file it under swing 1
+  // because the seconds disagreed, the claim then filed it under
+  // swing 3 where it genuinely belonged, and swing 1 kept its NO CLIP
+  // card no matter how many times it was produced. Every stage after
+  // the first was behaving correctly.
+  //
+  // The saved record still wins — a caller's idea of the impact
+  // frame must not quietly move one somebody set. But when the
+  // record's strike is outside the window of the cut this was opened
+  // from, the two cannot both be about the same swing, and that is
+  // worth stopping for rather than producing twelve seconds of the
+  // wrong golfer.
+  const cutMismatch = useMemo(() => {
+    if (isNew || !seed) return null;
+    const _a = Number(seed.start_frame);
+    const _b = Number(seed.end_frame);
+    const _f = Number(swing.impact_frame);
+    if (!Number.isFinite(_a) || !Number.isFinite(_b)
+        || !Number.isFinite(_f)) return null;
+    // A margin, because the cut window comes from the audio peak and
+    // the saved impact frame from whatever measured the strike: they
+    // are built differently and need not agree to the frame.
+    const _pad = Math.max(30, Math.round((Number(seed.fps) || 60) * 1.0));
+    if (_f >= _a - _pad && _f <= _b + _pad) return null;
+    return {
+      saved: _f,
+      from: _a,
+      to: _b,
+      cutImpact: Number.isFinite(Number(seed.impact_frame))
+        ? Number(seed.impact_frame) : null,
+    };
+  }, [isNew, seed, swing.impact_frame]);
   // FLIGHT WINDOW. Pre-swing motion (waggle, address, shadow) is noise on
   // this map, and so is everything long after the ball has gone — the
   // golfer walking off, a cart, wind in the trees. Both crowd the map with
@@ -3265,6 +3312,42 @@ export function ClickToPlotModal({
   function clearAllMarks() {
     setMarks({});
     setArcFrames([]);
+  }
+
+  // ── PUT THIS SLOT BACK ON THE CUT IT WAS OPENED FROM ────────────
+  //
+  // Only offered when `cutMismatch` says the saved plot cannot be of
+  // this cut's swing — see there for how a slot ends up holding
+  // another shot's work. Everything the stale record carried is of
+  // the wrong swing, so all of it goes: the tee points, the arc, the
+  // descent and the landing. Keeping any of it would leave a tracer
+  // drawn through one shot's sky over another shot's footage.
+  //
+  // The impact frame comes from the cut, which is the only thing on
+  // screen that is certainly about THIS swing -- the microphone heard
+  // it there, or an operator marked it there. The view jumps to it so
+  // the next click is on the right golfer.
+  //
+  // NOT SAVED HERE. This sets the map up; Save & close is still the
+  // operator's. Pressing this and closing without saving leaves the
+  // slot as it was, which is the right way round for something that
+  // discards plotted work.
+  function reseedFromCut() {
+    if (!seed) return;
+    setMarks({});
+    setArcFrames([]);
+    setGreenMarks({});
+    setLandingFrameState(null);
+    setCometReason(null);
+    const _f = Number(seed.impact_frame);
+    const _a = Number(seed.start_frame);
+    const _to = Number.isFinite(_f) ? _f
+      : (Number.isFinite(_a) ? _a : null);
+    if (_to != null) {
+      setImpactFrame(_to);
+      setTeeViewFrame(_to);
+    }
+    setCam("tee");
   }
 
   // ── WHERE THE ARC STARTS ──────────────────────────────────────
@@ -4393,6 +4476,49 @@ export function ClickToPlotModal({
             </button>
           </div>
         </div>
+
+        {/* ── THE SAVED PLOT IS NOT OF THIS SWING ──────────────────
+            Across the top, not in a panel, because everything else on
+            this screen looks right while it is true: the header reads
+            "swing 1", the tracer is plotted, the dots are on the
+            ball. The only thing wrong is WHICH swing, and nothing
+            else here can say so. See `cutMismatch`. */}
+        {cutMismatch && (
+          <div className="card err-text" style={{
+            margin: "6px 0", padding: "8px 10px", borderRadius: 6,
+          }}>
+            <b>This is not swing {(swing.idx ?? swingPos) + 1}&apos;s shot.</b>
+            {" "}The saved plot for this slot has its strike at{" "}
+            <code>f{cutMismatch.saved}</code>, and the cut you pressed
+            Produce Clip on runs <code>f{cutMismatch.from}</code>–
+            <code>f{cutMismatch.to}</code>
+            {cutMismatch.cutImpact != null && (
+              <> (its own strike at <code>f{cutMismatch.cutImpact}</code>)</>
+            )}. Those cannot both be this swing.
+            <div style={{ marginTop: 4 }}>
+              Re-cutting a recording renumbers the cuts from scratch,
+              and saved swings keep the numbers they were plotted
+              under — so this slot is holding work from a different
+              shot. Producing now makes that other shot&apos;s clip
+              under this swing&apos;s name, which is what it has been
+              doing.
+            </div>
+            <div style={{ marginTop: 4 }}>
+              <b>Start over from this cut</b> to plot the swing the cut
+              is actually of. The old points are this slot&apos;s saved
+              work, so nothing is thrown away until you press it.
+            </div>
+            <button
+              type="button"
+              className="btn danger small"
+              style={{ marginTop: 6 }}
+              onClick={() => reseedFromCut()}
+            >
+              ⟲ Start over from this cut (f{cutMismatch.from}–
+              f{cutMismatch.to})
+            </button>
+          </div>
+        )}
 
         <div style={{
           flex: 1, minHeight: 0, display: "flex",

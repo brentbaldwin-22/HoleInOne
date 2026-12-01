@@ -948,7 +948,26 @@ export default function AdminProductionFlow() {
       const _pos = seed?.idx == null ? -1
         : _arr.findIndex((sw) => (sw?.idx ?? -1) === seed.idx);
       if (_pos >= 0) {
-        setEditing({ row, swingPos: _pos, addNew: false, seed: null });
+        // ── THE SEED GOES ALONG EVEN THOUGH THE RECORD WINS ───────
+        //
+        // THIS LINE USED TO PASS `seed: null` AND IT COST A CLIP.
+        // Matching by idx is right -- it is what stops a produce from
+        // swing 1 becoming swing 5 -- but it made the cut's own
+        // window unavailable to the wizard, and the saved record then
+        // won with nothing left to check it against.
+        //
+        // A re-cut renumbers the cuts 0..n-1 from scratch while the
+        // saved swings keep the indices they were plotted under, so
+        // after one, slot 0 can describe a swing in a completely
+        // different part of the recording. On #1910 it described one
+        // at f6916 — about 115s in, the third swing — and pressing
+        // Produce Clip on swing 1 opened there, plotted tracer and
+        // all, under a header reading "swing 1".
+        //
+        // The wizard still lets the saved record win; it just gets
+        // the cut alongside it now, so it can say when the two cannot
+        // both be about the same swing. See `cutMismatch`.
+        setEditing({ row, swingPos: _pos, addNew: false, seed });
       } else {
         setEditing({ row, swingPos: null, addNew: true, seed });
       }
