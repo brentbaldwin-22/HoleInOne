@@ -2292,6 +2292,8 @@ export function ClickToPlotModal({
   // goes wacky" looked like. A flag cannot go stale between the click
   // and the render.
   const isNew = !!addNew || swingPos == null || swingPos >= swings.length;
+  // Set by "start over from this cut"; see `swing` just below.
+  const [reseeded, setReseeded] = useState(false);
   // ── A NEW SWING CAN STILL KNOW SOMETHING ───────────────────────
   //
   // `seed` is what the CALLER already measured about the swing being
@@ -2304,7 +2306,40 @@ export function ClickToPlotModal({
   // It only ever seeds a NEW swing. A saved swing's own record wins
   // outright: a caller's idea of the impact frame must not quietly
   // move one somebody has already set.
-  const swing = isNew ? (seed || {}) : (swings[swingPos] || {});
+  // ── "START OVER FROM THIS CUT" SWAPS THE RECORD, NOT JUST THE
+  //    PLOTTED POINTS ──────────────────────────────────────────────
+  //
+  // The first version of this only cleared marks and set the impact
+  // frame, and it did not work: the frame stepper is bounded by
+  // `swing.start_frame`/`end_frame` (see `frameLo` below) and the
+  // dots come from `swing.ball_track_frames`, both still the STALE
+  // record's. So the points vanished, the banner stayed up, and the
+  // stepper was still locked to f6796-f7243 around the other shot --
+  // the operator was told what was wrong and then not allowed to fix
+  // it.
+  //
+  // So the whole record is replaced by the cut's, keeping only what
+  // identifies the slot: `idx` so the labels and the save still mean
+  // this swing, and `clip_id` so the save replaces this swing's draft
+  // rather than adding a second one. Everything else on the stale
+  // record -- the track, the tracer, the green points, the ball at
+  // rest -- is of a different shot and goes with it.
+  //
+  // `baked` is captured once at mount, so the stale points are still
+  // queued for removal and the save still tells the server to drop
+  // them. That is the "295 removed" on the header.
+  const _saved = swings[swingPos] || {};
+  const swing = isNew ? (seed || {})
+    : (reseeded && seed
+      ? {
+          idx: _saved.idx ?? seed.idx,
+          clip_id: _saved.clip_id,
+          fps: _saved.fps ?? seed.fps,
+          impact_frame: seed.impact_frame,
+          start_frame: seed.start_frame,
+          end_frame: seed.end_frame,
+        }
+      : _saved);
   // ── CAN THE SAVED RECORD AND THE CUT BOTH BE THIS SWING? ────────
   //
   // THE BUG THIS NAMES COST SEVERAL DAYS. A re-cut deletes the
@@ -3334,6 +3369,11 @@ export function ClickToPlotModal({
   // discards plotted work.
   function reseedFromCut() {
     if (!seed) return;
+    // THE ONE THAT MATTERS: it re-points the whole swing record at the
+    // cut, which is what moves the frame stepper and drops the stale
+    // track. Clearing the marks alone left the operator looking at the
+    // right warning and the wrong frames.
+    setReseeded(true);
     setMarks({});
     setArcFrames([]);
     setGreenMarks({});

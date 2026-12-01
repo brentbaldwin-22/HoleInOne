@@ -303,8 +303,15 @@ check("...and opens on the strike, not the edge",
       /startFrame=\{teeViewFrame \?\? impactF\s*\n?\s*\?\? \(isNew \? \(swing\.start_frame \?\? 1\)/
         .test(prod));
 check("the modal takes a seed", /row, swingPos, addNew, seed,/.test(prod));
-check("...and uses it only for a new swing",
-      /const swing = isNew \? \(seed \|\| \{\}\) :/.test(prod));
+// AND NEVER USES IT QUIETLY ON A SAVED ONE. It seeds a new swing
+// outright; on a saved swing it is used only after the operator has
+// pressed "start over from this cut", having been told that the
+// saved plot is of a different shot. See stale_slot_test.
+check("...seeding a new swing outright",
+      /const swing = isNew \? \(seed \|\| \{\}\)/.test(prod));
+check("...and a saved one only on an explicit start-over",
+      /\(reseeded && seed/.test(prod)
+      && /setReseeded\(true\)/.test(prod));
 
 console.log("\n7. a missing angle says why");
 // A DISABLED BUTTON IS NOT AN ANSWER. Four reasons, four different

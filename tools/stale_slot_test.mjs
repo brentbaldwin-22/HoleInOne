@@ -61,9 +61,12 @@ check("...from the saved strike and the cut's window",
       && /Number\(seed\.start_frame\)/.test(wiz));
 check("...with a margin, because they are measured differently",
       /_pad/.test(wiz) && /fps\) \|\| 60\) \* 1\.0/.test(wiz));
-check("the saved record still wins otherwise",
-      /const swing = isNew \? \(seed \|\| \{\}\) : \(swings\[swingPos\] \|\| \{\}\)/
-        .test(wiz));
+// Until the operator presses start-over, the saved record still wins
+// outright: a caller's idea of the impact frame must not quietly move
+// one somebody has already set.
+check("the saved record still wins until start-over",
+      /: _saved\);/.test(wiz)
+      && /const _saved = swings\[swingPos\] \|\| \{\}/.test(wiz));
 
 console.log("\n3. it is said across the top, not tucked in a panel");
 // Everything else on that screen reads correct while this is true.
@@ -87,6 +90,34 @@ check("...and takes the strike from the cut",
 check("nothing is saved until the operator saves",
       /NOT SAVED HERE/.test(wiz));
 
+console.log("\n4b. start-over moves the FRAMES, not just the points");
+// THE FIRST VERSION DID NOT. It cleared the marks and set the impact
+// frame, and left the operator looking at the right warning and the
+// wrong frames: the stepper is bounded by the swing record's own
+// start/end, and the dots come from its track, both still the stale
+// record's. "It removed all plot points but it didn't allow me to
+// work off of the correct frames."
+check("the whole record is re-pointed at the cut",
+      /reseeded && seed/.test(wiz));
+check("...so the stepper's bounds come from the cut",
+      /start_frame: seed\.start_frame/.test(wiz)
+      && /end_frame: seed\.end_frame/.test(wiz));
+check("...and the stale track is gone with it",
+      /ball_track_frames/.test(wiz)
+      && !/reseeded && seed[\s\S]{0,400}ball_track_frames/.test(wiz));
+check("the slot is still this swing, so labels and the save agree",
+      /idx: _saved\.idx \?\? seed\.idx/.test(wiz));
+check("...and it replaces this swing's draft, not adds one",
+      /clip_id: _saved\.clip_id/.test(wiz));
+check("the handler raises the flag", /setReseeded\(true\)/.test(wiz));
+check("the stepper reads the record, which is why this was the fix",
+      /frameLo=\{swing\.start_frame/.test(wiz));
+// AND THE BANNER GOES, because the record it was complaining about is
+// no longer the one in play. It clears through `swing`, not through a
+// second flag that could disagree with it.
+check("the banner is driven by the record in play",
+      /Number\(swing\.impact_frame\)/.test(wiz));
+
 console.log("\n5. the rule itself, on #1910's real numbers");
 // Reproduced rather than described: the predicate is small enough to
 // run, and a margin that silently swallowed a 6000-frame gap would
@@ -97,14 +128,17 @@ const judge = (savedImpact, a, b, fps = 60) => {
   return (savedImpact >= a - pad && savedImpact <= b + pad) ? null : "mismatch";
 };
 // Swing 1's cut on #1910: a 12s cut at the start of the recording.
-check("f6916 against a cut at f60-f780 is caught",
-      judge(6916, 60, 780), "mismatch");
+check("f6916 against swing 1's cut f2047-f2767 is caught",
+      judge(6916, 2047, 2767), "mismatch");
 // The same record against the cut it IS of.
 check("f6916 against f6796-f7243 is fine", judge(6916, 6796, 7243), null);
 check("a frame just outside is still fine, within the margin",
       judge(6810, 6850, 7243), null);
 check("a frame well outside is not", judge(5000, 6850, 7243), "mismatch");
-check("an unplotted slot is never accused", judge(NaN, 60, 780), null);
+check("an unplotted slot is never accused", judge(NaN, 2047, 2767), null);
+// AND AFTER START-OVER the record's strike IS the cut's, so the same
+// predicate clears without needing a second flag to remember it.
+check("the cut's own strike clears it", judge(2227, 2047, 2767), null);
 
 if (failed.length) {
   console.log(`\nFAILED (${failed.length}): ${failed.join("; ")}`);
