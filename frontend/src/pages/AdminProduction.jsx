@@ -12247,6 +12247,27 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                   : ""}
               </span>
             )}
+            {/* ── AND WHAT IT RAN ON ───────────────────────────────
+                `_machine_desc()` has been recorded on every produce
+                report and shown on none of them: the other timing
+                panel prints it, this one never did. It is the first
+                thing to check when the same clip takes three times as
+                long in one place as another, and the same 1080p60
+                render measured 26.9 ms/frame on a 4-core box against
+                91.8 on this one. A stage table cannot show that; a
+                core count can. */}
+            {rep.machine?.effective_cpus != null && (
+              <div className="tiny muted" style={{ marginTop: 2 }}>
+                on {rep.machine.effective_cpus} usable core
+                {rep.machine.effective_cpus === 1 ? "" : "s"}
+                {rep.machine.host_cpus != null
+                  && rep.machine.host_cpus !== rep.machine.effective_cpus
+                  ? ` of ${rep.machine.host_cpus}` : ""}
+                {rep.machine.cv2_threads != null
+                  ? ` · OpenCV on ${rep.machine.cv2_threads} thread${
+                      rep.machine.cv2_threads === 1 ? "" : "s"}` : ""}
+              </div>
+            )}
             <div style={{ marginTop: 4, display: "grid",
                           gridTemplateColumns: "1fr auto auto", gap: "1px 10px" }}>
               {Object.entries(rep.phases).map(([k, v]) => (
