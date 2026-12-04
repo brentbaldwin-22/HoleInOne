@@ -711,15 +711,26 @@ def apply_intro_overlay_inplace(
     par: int | None,
     yardage: int | None,
     target_xy: tuple[int, int] | None = None,
+    **plate,
 ) -> bool:
     """Same as apply_intro_overlay but writes to a temp file and
     atomically renames over `video_path`. Best-effort: returns False
-    on any failure and leaves video_path untouched."""
+    on any failure and leaves video_path untouched.
+
+    `**plate` FORWARDS THE PLATE ARGUMENTS, and not forwarding them
+    broke every produce: the plate moved into the intro's pass, the
+    produce calls THIS, and this took a fixed argument list that did
+    not include it. "apply_intro_overlay_inplace() got an unexpected
+    keyword argument 'plate_text'" — the run died after the composite,
+    so a clip's worth of work was done and thrown away. The test
+    exercised `apply_intro_overlay`, which is not the function the
+    produce calls.
+    """
     tmp = video_path.with_suffix(video_path.suffix + ".intro.tmp.mp4")
     ok = apply_intro_overlay(
         video_path, tmp,
         player_name, course_name, hole_number, par, yardage,
-        target_xy=target_xy,
+        target_xy=target_xy, **plate,
     )
     if not ok:
         tmp.unlink(missing_ok=True)

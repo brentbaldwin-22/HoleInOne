@@ -52,6 +52,27 @@ check("the tail is prepended, since the drop is scheduled against it",
 # wrong input on exactly the clips that have a target.
 check("input indices are counted", "_n = 3" in _io and "_n += 1" in _io)
 
+print("\n1b. THE FUNCTION THE PRODUCE ACTUALLY CALLS takes them")
+# THIS IS THE ONE THAT WAS MISSING, and it cost a production run:
+# "apply_intro_overlay_inplace() got an unexpected keyword argument
+# 'plate_text'". The plate moved into the intro's pass, the produce
+# calls the _inplace wrapper, and the wrapper had a fixed argument
+# list. Every assertion above passed while the produce could not run,
+# because they all exercised `apply_intro_overlay` directly -- which
+# is not what the produce calls.
+import inspect as _i  # noqa: E402
+_sig = _i.signature(IO.apply_intro_overlay_inplace)
+check("the wrapper forwards whatever the plate needs",
+      any(p.kind == p.VAR_KEYWORD for p in _sig.parameters.values()))
+try:
+    IO.apply_intro_overlay_inplace(Path("/nonexistent-xyz.mp4"), "P", "C",
+                                   8, 3, 165, plate_text="142 YDS",
+                                   plate_rest_at_sec=6.0)
+    _called = True
+except TypeError:
+    _called = False
+check("...and the produce's exact call reaches it", _called)
+
 print("\n2. the produce measures the plate and hands it over")
 check("the measurement can be collected instead of stamped",
       "stamp=None" in _adm and "_stamp = stamp or _stamp_distance_plate"

@@ -2990,6 +2990,159 @@ def _robust_quadratic_fit(
     return last_coefs[0], last_coefs[1], rejected
 
 
+class _TracerLayers:
+    """The tracer's picture, built once and extended a segment at a time.
+
+    WHY THIS EXISTS. `_draw_dashed_tracer` redrew the whole line on
+    every frame: 106,151 `cv2.line` calls over one render, 222 per
+    frame, plus a GaussianBlur and a fade map rebuilt from scratch
+    each time. 56% of the render, and it is O(n^2) in the number of
+    plotted points.
+
+    IT NEVER HAD TO BE. `_fade` and `_core_t` read only
+    `(offset_points + i) / full_n` -- a segment's ABSOLUTE position in
+    the finished line. Nothing about a segment's appearance depends on
+    where the head has got to, so frame N's picture is frame N-1's
+    with one more segment on it. The layers are kept and extended; only
+    the composite onto the live frame is per-frame work, because only
+    the video underneath it changes.
+
+    `visible` is always a PREFIX of the smoothed points -- the reveal
+    schedule slices it, the fallback filters by a frame number that
+    ascends -- so a prefix length is the whole state. That is what
+    `draw(img, n)` takes.
+
+    THE BLUR IS UPDATED IN PLACE, not recomputed. A Gaussian is local:
+    a pixel of the result depends only on source within k//2, so
+    re-blurring a rect grown by the kernel and keeping its middle is
+    exactly what blurring the whole layer would have put there. The
+    new segment covers a few tens of pixels, against a stroke that
+    ends up spanning hundreds.
+    """
+
+    def __init__(self, h, w, pts_i, frames, full_n, base):
+        self.ok = False
+        if not HAS_NP or len(pts_i) < 2:
+            return
+        self.base = base
+        self.full_n = full_n if (full_n and full_n > 1) else len(pts_i)
+        self.pad = int(base * 8) + 12
+        xs = [p[0] for p in pts_i]
+        ys = [p[1] for p in pts_i]
+        self.x0 = max(0, min(xs) - self.pad)
+        self.y0 = max(0, min(ys) - self.pad)
+        self.x1 = min(w, max(xs) + self.pad)
+        self.y1 = min(h, max(ys) + self.pad)
+        if self.x1 <= self.x0 or self.y1 <= self.y0:
+            return
+        H, W = self.y1 - self.y0, self.x1 - self.x0
+        self.shift = [(p[0] - self.x0, p[1] - self.y0) for p in pts_i]
+        self.frames = list(frames)
+        self.glow_raw = np.zeros((H, W, 3), np.uint8)
+        self.glow = np.zeros((H, W, 3), np.uint8)
+        self.line = np.zeros((H, W, 3), np.uint8)
+        self.fade = np.zeros((H, W), np.float32)
+        # The composite's two constants: what to keep of the frame, and
+        # what to add. Both change only where a segment was added.
+        self.inv = np.ones((H, W, 3), np.float32)
+        self.premult = np.zeros((H, W, 3), np.float32)
+        self.k = max(5, (int(base * 4) | 1))
+        self.baked = 1          # segments are (i-1, i); none drawn yet
+        self.ok = True
+
+    # ── a segment's fixed appearance ───────────────────────────────
+    def _core_t(self, i):
+        frac = max(0.0, min(1.0, i / float(self.full_n - 1)))
+        return max(2, int(round(self.base * (1.50 + (0.50 - 1.50) * frac))))
+
+    def _fade(self, i):
+        gf = i / float(max(1, self.full_n - 1))
+        if gf >= 0.35:
+            return 1.0
+        return 0.12 + 0.88 * (gf / 0.35)
+
+    def _abucket(self, i):
+        return max(0.2, min(1.0, round(self._fade(i) * 5) / 5.0))
+
+    def _bake(self, n):
+        """Add segments up to point index n (exclusive)."""
+        if n <= self.baked:
+            return
+        lo, hi = self.baked, min(n, len(self.shift))
+        bx0 = by0 = 10 ** 9
+        bx1 = by1 = -1
+        for i in range(lo, hi):
+            # THE GAP RULE, unchanged: a jump of more than two frames
+            # is the clipped apex, and joining across it drew a flat
+            # bar along the top of the screen.
+            if self.frames[i] - self.frames[i - 1] > 2:
+                continue
+            a, b = self.shift[i - 1], self.shift[i]
+            _t = self._core_t(i)
+            _f = self._fade(i)
+            cv2.line(self.glow_raw, a, b,
+                     tuple(int(c * _f) for c in TRACER_GLOW_BGR),
+                     max(4, int(round(_t * 2.8))), cv2.LINE_AA)
+            cv2.line(self.line, a, b, TRACER_CORE_BGR, _t, cv2.LINE_AA)
+            cv2.line(self.line, a, b, TRACER_INNER_BGR,
+                     max(1, int(round(_t * 0.4))), cv2.LINE_AA)
+            cv2.line(self.fade, a, b, float(self._abucket(i)), _t + 6)
+            _m = max(4, int(round(_t * 2.8))) + 2
+            bx0 = min(bx0, min(a[0], b[0]) - _m)
+            by0 = min(by0, min(a[1], b[1]) - _m)
+            bx1 = max(bx1, max(a[0], b[0]) + _m)
+            by1 = max(by1, max(a[1], b[1]) + _m)
+        self.baked = hi
+        if bx1 < 0:
+            return
+        H, W = self.fade.shape[:2]
+        bx0, by0 = max(0, bx0), max(0, by0)
+        bx1, by1 = min(W, bx1), min(H, by1)
+        if bx1 <= bx0 or by1 <= by0:
+            return
+        # ── the blur, in place over the dirty rect ──────────────────
+        r = self.k // 2
+        gx0, gy0 = max(0, bx0 - self.k), max(0, by0 - self.k)
+        gx1, gy1 = min(W, bx1 + self.k), min(H, by1 + self.k)
+        _b = cv2.GaussianBlur(self.glow_raw[gy0:gy1, gx0:gx1],
+                              (self.k, self.k), 0)
+        ix0, iy0 = max(bx0 - r, gx0), max(by0 - r, gy0)
+        ix1, iy1 = min(bx1 + r, gx1), min(by1 + r, gy1)
+        self.glow[iy0:iy1, ix0:ix1] = _b[iy0 - gy0:iy1 - gy0,
+                                         ix0 - gx0:ix1 - gx0]
+        # ── and the composite constants over the same rect ──────────
+        _ll = self.line[by0:by1, bx0:bx1]
+        _cov = _ll.max(axis=2).astype(np.float32) / 255.0
+        _m = (_cov * self.fade[by0:by1, bx0:bx1])[..., None]
+        self.inv[by0:by1, bx0:bx1] = 1.0 - _m
+        self.premult[by0:by1, bx0:bx1] = _ll.astype(np.float32) * _m
+
+    def draw(self, img, n):
+        """Composite the first `n` points' tracer onto `img`."""
+        if not self.ok or n < 2:
+            return
+        self._bake(n)
+        xs = [p[0] for p in self.shift[:n]]
+        ys = [p[1] for p in self.shift[:n]]
+        H, W = self.fade.shape[:2]
+        rx0 = max(0, min(xs) - self.pad)
+        ry0 = max(0, min(ys) - self.pad)
+        rx1 = min(W, max(xs) + self.pad)
+        ry1 = min(H, max(ys) + self.pad)
+        if rx1 <= rx0 or ry1 <= ry0:
+            return
+        roi = img[self.y0 + ry0:self.y0 + ry1, self.x0 + rx0:self.x0 + rx1]
+        glow = self.glow[ry0:ry1, rx0:rx1]
+        # Screen blend for the glow, exactly as before.
+        cv2.bitwise_not(
+            cv2.multiply(cv2.bitwise_not(roi), cv2.bitwise_not(glow),
+                         scale=1.0 / 255.0),
+            dst=roi)
+        # And the core, with both halves of the alpha already folded in.
+        roi[:] = (roi.astype(np.float32) * self.inv[ry0:ry1, rx0:rx1]
+                  + self.premult[ry0:ry1, rx0:rx1]).astype(np.uint8)
+
+
 def _draw_dashed_tracer(
     img,
     points: list[tuple[int, int]],
