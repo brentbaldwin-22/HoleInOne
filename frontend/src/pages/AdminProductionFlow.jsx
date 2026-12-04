@@ -1256,6 +1256,36 @@ export default function AdminProductionFlow() {
           </span>
         </div>
       )}
+      {/* ── AND WHAT THE RING DROPPED ────────────────────────────
+          The offset above is only half of what places a green cut.
+          The ring records one-second segments and the extract
+          concatenates them, so a segment it never wrote leaves no
+          trace: the file closes over the hole and runs contiguously.
+          From there on a position in the file no longer names the
+          instant the offset thinks it does, and the green cut walks
+          off the strike by whatever is missing — which is why the
+          same offset could look right on one shot and wrong on the
+          next. Shown here so a wrong-looking cut says WHICH of the
+          two it was. Only when there is something to say: a zero on
+          every healthy recording would bury the one that matters. */}
+      {(r.tee_missing_sec > 0 || r.green_missing_sec > 0) && (
+        <div className="tiny err-text" style={{ marginTop: 4 }}>
+          <span className="muted">missing </span>
+          {r.tee_missing_sec > 0 && (
+            <b>tee {r.tee_missing_sec}s
+              {r.tee_gap_count > 1 ? ` in ${r.tee_gap_count}` : ""}</b>
+          )}
+          {r.tee_missing_sec > 0 && r.green_missing_sec > 0 ? ", " : ""}
+          {r.green_missing_sec > 0 && (
+            <b>green {r.green_missing_sec}s
+              {r.green_gap_count > 1 ? ` in ${r.green_gap_count}` : ""}</b>
+          )}
+          <span className="muted">
+            {" "}— the camera was not recording; the clip plays straight
+            over each gap
+          </span>
+        </div>
+      )}
       <button type="button" className="btn ghost small"
               style={{ marginTop: 5, width: "100%" }}
               title={"the thresholds and the audio lag the next run of "

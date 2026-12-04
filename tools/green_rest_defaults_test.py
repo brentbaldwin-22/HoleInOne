@@ -115,14 +115,28 @@ print("\n5. and a cut asks it about ITS swing, not the whole round")
 # the strike and eight after: a green that has not been hit onto,
 # and the same green a moment after the ball arrives.
 check("the endpoint takes a cut", 'payload.get("cut_id")' in src)
-check("...and uses its window", "_b = max(0.0, float(_k.start_sec)" in src)
-check("...both ends of it", "_a = max(0.0, float(_k.end_sec)" in src)
+check("...and uses its window", "float(_k.start_sec)" in src)
+check("...both ends of it", "float(_k.end_sec)" in src)
 # THE CUT'S WINDOW IS ON THE TEE CLOCK and the plates are read off
 # the GREEN file. The same conversion the impact ladder below it
 # does, for the same reason.
+#
+# PINNED TO THE CONVERSION, NOT TO ITS SPELLING. This used to match
+# the literal `float(_k.start_sec) - _d3` and the inline read of
+# `green_recording_started_at`. Both were real -- and both were a
+# second copy of the sync, which is how the cutter came to be ten
+# seconds out while the produce was right. They are now one call to
+# the helper that owns it, which also carries the file's hole map:
+# subtracting the offset alone is correct only while both files'
+# clocks run with wall time, and a stream-copied clip with a dropped
+# segment runs contiguously over the hole. Matching the old text
+# would now fail on code that is strictly more correct.
 check("...converted to the green clock",
-      "green_recording_started_at" in src
-      and "float(_k.start_sec) - _d3" in src)
+      src.count("_d3_tee_to_green(db, row, float(_k.start_sec)") == 1
+      and src.count("_d3_tee_to_green(db, row, float(_k.end_sec)") == 1)
+# ...and that the raw subtraction has not crept back in beside it.
+check("...with no second copy of the sync left in the endpoint",
+      "- _d3" not in src and "green_recording_started_at" not in src)
 check("...and only a cut of THIS recording",
       "that cut does not belong to this recording" in src)
 # A TYPED NUMBER STILL WINS. The boxes are what an operator uses when

@@ -1529,7 +1529,8 @@ function DescentWalk({ walk }) {
 
 function VideoTile({ label, thumb, durationSec, nbFrames, fps, sizeMb,
                      startsAt, missing, notUploaded, qualityLabel, width, height,
-                     videoUrl, recordingStartedAt, onOpenViewer, footer }) {
+                     videoUrl, recordingStartedAt, gaps,
+                     onOpenViewer, footer }) {
   // When the tile has no underlying source (file missing or never
   // uploaded), every meta row renders blank — the labels stay so the
   // tiles in the row line up visually.
@@ -1541,6 +1542,21 @@ function VideoTile({ label, thumb, durationSec, nbFrames, fps, sizeMb,
   // actually began.
   const startedAt = recordingStartedAt || startsAt;
   const startedApprox = !recordingStartedAt && !!startsAt;
+  // HOLES IN THE RECORDING: stretches where the camera's ring was not
+  // writing. The ring records one-second segments and the extract
+  // concatenates them, so a dropped segment leaves NO trace -- the
+  // file closes over it and runs contiguously. That is what the
+  // choppiness is, and it is the same thing that walks a green cut
+  // off the strike, because the cut is placed by converting a tee
+  // second into a green one and a hole breaks that conversion.
+  //
+  // null means nobody measured; [] means measured and clean. Neither
+  // earns a row: a "Missing 0s" line under every healthy clip would
+  // bury the one clip where it matters.
+  const holes = Array.isArray(gaps) ? gaps : null;
+  const holeSec = holes
+    ? holes.reduce((t, g) => t + (Number(g && g[1]) || 0), 0)
+    : 0;
   return (
     <div style={{ flex: "1 1 0", minWidth: 200, maxWidth: 340 }}>
       <div className="tiny upper muted" style={{ marginBottom: 4 }}>{label}</div>
@@ -1573,6 +1589,29 @@ function VideoTile({ label, thumb, durationSec, nbFrames, fps, sizeMb,
       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <MetaRow k="Quality" v={hasSource ? qualityText(qualityLabel, width, height) : ""} />
         <MetaRow k="Length" v={durationSec != null ? fmtDuration(durationSec) : ""} />
+        {holeSec > 0 && (
+          <MetaRow
+            k="Missing"
+            v={(
+              <span
+                style={{ color: "#b45309" }}
+                title={
+                  `The camera was not recording for ${fmtDuration(holeSec)} `
+                  + `of this clip, in ${holes.length} `
+                  + `${holes.length === 1 ? "stretch" : "stretches"} at `
+                  + holes.map((g) => fmtDuration(Number(g && g[0]) || 0))
+                      .join(", ")
+                  + " into the file. The footage is gone, not delayed: "
+                  + "the clip plays straight over each gap."
+                }
+              >
+                {fmtDuration(holeSec)} in {holes.length}
+                {" "}
+                {holes.length === 1 ? "gap" : "gaps"}
+              </span>
+            )}
+          />
+        )}
         <MetaRow k="Frames" v={nbFrames != null ? nbFrames : ""} />
         <MetaRow k="Frame rate" v={fps != null ? `${fps} fps` : ""} />
         <MetaRow k="Size" v={sizeMb != null ? `${sizeMb} MB` : ""} />
@@ -18398,6 +18437,7 @@ function CameraEventCard({
             sizeMb={ev.tee_size_mb}
             startsAt={teeStartsAt}
             recordingStartedAt={ev.tee_recording_started_at}
+            gaps={ev.tee_gaps}
             missing={ev.tee_missing}
             notUploaded={!ev.tee_clip_filename}
             qualityLabel={null}
@@ -18419,6 +18459,7 @@ function CameraEventCard({
             sizeMb={ev.green_size_mb}
             startsAt={greenStartsAt}
             recordingStartedAt={ev.green_recording_started_at}
+            gaps={ev.green_gaps}
             missing={ev.green_missing}
             notUploaded={!ev.green_clip_filename}
             qualityLabel={null}
@@ -21446,6 +21487,7 @@ export default function AdminProduction() {
                   height={row.tee_height}
                   videoUrl={row.tee_url}
                   recordingStartedAt={row.tee_recording_started_at}
+                  gaps={row.tee_gaps}
                   onOpenViewer={openViewer}
                   footer={(
                     <button
@@ -21473,6 +21515,7 @@ export default function AdminProduction() {
                   height={row.dual_camera ? row.green_height : null}
                   videoUrl={row.dual_camera ? row.green_url : null}
                   recordingStartedAt={row.dual_camera ? row.green_recording_started_at : null}
+                  gaps={row.dual_camera ? row.green_gaps : null}
                   onOpenViewer={openViewer}
                   footer={(
                     <>

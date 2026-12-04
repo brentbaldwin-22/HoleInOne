@@ -8378,6 +8378,28 @@ def list_long_uploads(
                     if cam_event and cam_event.green_recording_started_at
                     else (r.edit_metrics or {}).get("source_green_started_at")
                 ),
+                # WHERE EACH FILE'S HOLES ARE. The ring records
+                # one-second segments and the extract concatenates
+                # them, so a dropped segment leaves no trace -- the
+                # file runs contiguously over it. That is what makes a
+                # recording look choppy, and it is the same thing that
+                # walks a green cut off the strike, because the cut is
+                # placed by converting a tee second to a green one.
+                # The card can now say so instead of leaving an
+                # operator to notice the stutter by eye.
+                #
+                # Null means nobody measured; [] means measured and
+                # clean. The card says which.
+                "tee_gaps": (
+                    cam_event.tee_gaps
+                    if cam_event and cam_event.tee_gaps is not None
+                    else (r.edit_metrics or {}).get("source_tee_gaps")
+                ),
+                "green_gaps": (
+                    cam_event.green_gaps
+                    if cam_event and cam_event.green_gaps is not None
+                    else (r.edit_metrics or {}).get("source_green_gaps")
+                ),
                 # WHAT THOSE TWO STAMPS ARE WORTH. Each Pi measures its
                 # own clock against an NTP server and ships the result
                 # with the clip, so the panel can correct the skew and,
@@ -8696,6 +8718,10 @@ def list_camera_events(
                     r.tee_recording_started_at.isoformat()
                     if r.tee_recording_started_at else None
                 ),
+                # ...and what each file is missing; see the upload rows
+                # above. Null = unmeasured, [] = measured and clean.
+                "tee_gaps": r.tee_gaps,
+                "green_gaps": r.green_gaps,
                 "green_recording_started_at": (
                     r.green_recording_started_at.isoformat()
                     if r.green_recording_started_at else None

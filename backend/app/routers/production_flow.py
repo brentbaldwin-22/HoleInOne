@@ -855,6 +855,39 @@ def _green_delta_fields(db, row) -> dict:
         return {}
 
 
+def _gap_fields(db, row) -> dict:
+    """How much footage each file is missing, and in how many stretches.
+
+    The ring records one-second segments and the extract concatenates
+    them, so a segment it never wrote leaves no trace: the file closes
+    over the hole and runs contiguously. That is the choppiness an
+    operator sees, and it is the same thing that walks a green cut off
+    the strike -- the cut is placed by converting a tee second into a
+    green one, and a hole breaks the conversion.
+
+    Reported next to the offset for exactly that reason: a wrong-
+    looking offset and a holed recording are the two ways a green cut
+    goes wrong, and telling them apart used to mean reading the Pi's
+    logs. Absent keys mean nobody measured; zero means measured and
+    clean. Never raises.
+    """
+    try:
+        from .admin import _d3_gap_maps
+        from ..services.timeline import total_missing
+        _t, _g = _d3_gap_maps(db, row)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("flow: no gap maps for upload %s: %s", row.id, exc)
+        return {}
+    out: dict = {}
+    if _t is not None:
+        out["tee_missing_sec"] = total_missing(_t)
+        out["tee_gap_count"] = len(_t)
+    if _g is not None:
+        out["green_missing_sec"] = total_missing(_g)
+        out["green_gap_count"] = len(_g)
+    return out
+
+
 def _raw_row(db, row, info_of) -> dict:
     """One recording, with what the operator needs to judge it.
 
@@ -905,6 +938,7 @@ def _raw_row(db, row, info_of) -> dict:
         # On the row, next to the recording, where a bad one can be
         # spotted by reading down the column.
         **_green_delta_fields(db, row),
+        **_gap_fields(db, row),
         # WHETHER THERE IS WORK TO SHOW, and when it was done. The
         # report itself is not sent with the list -- it is the biggest
         # thing on the row and nobody is reading it until they ask --
