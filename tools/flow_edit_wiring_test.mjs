@@ -319,6 +319,10 @@ console.log("\n6b. show work is reachable from the clip, not just the row");
 // recording it came from. The question is asked at the clip.
 check("the draft card opens the work report",
       /onClick=\{\(\) => openWork\(c\.long_upload_id\)\}/.test(page));
+// UNDER the link, not beside it, and the link says it plays.
+check("...on its own line below", /width: "100%" \}\}\n\s+disabled=\{acting === `work-\$\{c\.long_upload_id\}`/
+  .test(page));
+check("the draft link reads as a play", /▶ Draft Production/.test(page));
 // AND THE RAW CARD KEEPS IT: a produce that fails writes no draft, so
 // the recording whose report matters most has no clip card at all.
 check("...and the raw card still does too",

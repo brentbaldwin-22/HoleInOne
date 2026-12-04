@@ -86,6 +86,26 @@ check("nothing stamps the plate on its own pass any more",
       "rest_at_sec=_rest_at)" in _adm, False)
 check("the landing clock is still read once and checked once",
       "def _plate_rest_at(" in _adm)
+# ── EVERY BRANCH THAT STAMPS, NOT JUST THE LAST ONE ───────────────
+#
+# `_apply_distance_plate` has THREE places that draw the plate: the
+# operator's own marks, the hole's pin, and the calibration. I routed
+# only the last through the collector, so on any swing where somebody
+# had marked the pin -- which is most of them -- the early branch
+# returned after burning the plate in on its own pass and the clip was
+# still encoded twice. "ffmpeg overlay 46.3s x2" on #2027: half that
+# run, after the merge was supposed to have removed it.
+import re as _re  # noqa: E402
+_body = _adm[_adm.index("def _apply_distance_plate("):
+             _adm.index("def _saved_green_track(")]
+check("no branch calls the stamper directly any more",
+      len(_re.findall(r"^\s+(?:if [^\n]*and )?_stamp_distance_plate\(",
+                      _body, _re.M)), 0)
+check("...they all go through the one the caller can replace",
+      len(_re.findall(r"_stamp\(", _body)) >= 3)
+check("...which is settled before the first branch can use it",
+      _body.index("_stamp = stamp or _stamp_distance_plate")
+      < _body.index("_text_h"))
 
 if not IO._have_ffmpeg():
     print("\n(ffmpeg missing — the graph itself is not checked)")

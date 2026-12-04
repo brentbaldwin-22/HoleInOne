@@ -1570,9 +1570,10 @@ export default function AdminProductionFlow() {
                   title: `#${c.long_upload_id} ${c.cut_idx != null
                     ? `swing ${c.cut_idx + 1}` : "draft"} — draft`,
                 })}>
-          Draft Production
+          ▶ Draft Production
         </button>
-        {/* ── AND WHAT IT TOOK TO MAKE THIS ONE ──────────────────
+      </div>
+      {/* ── AND WHAT IT TOOK TO MAKE THIS ONE ──────────────────
             The report is per RECORDING, and it was only reachable
             from the raw card at the far left of the row — so reading
             why a clip looks wrong meant finding the recording it came
@@ -1583,8 +1584,9 @@ export default function AdminProductionFlow() {
             produce that fails writes no draft, so on exactly the
             recording whose report matters most there is no card here
             to put the button on. */}
-        {c.long_upload_id != null && (
+      {c.long_upload_id != null && (
           <button type="button" className="btn ghost small"
+                  style={{ marginTop: 4, width: "100%" }}
                   disabled={acting === `work-${c.long_upload_id}`}
                   title={"the four steps of this recording's produce, "
                          + "where the time went, and what became of "
@@ -1593,8 +1595,7 @@ export default function AdminProductionFlow() {
             {acting === `work-${c.long_upload_id}`
               ? "reading…" : "show work"}
           </button>
-        )}
-      </div>
+      )}
       {c.cut_frames && (
         <div className="tiny muted" style={{ marginTop: 4 }}>
           cut f{c.cut_frames[0]}–f{c.cut_frames[1]}

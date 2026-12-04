@@ -12042,6 +12042,16 @@ def _apply_distance_plate(db, row, clip, final, slot, rep=None,
 
     Returns the reason it did nothing, or None when it worked.
     """
+    # ── WHERE THE PLATE GETS DRAWN, decided once ───────────────────
+    #
+    # THREE BRANCHES STAMP, AND ONLY ONE OF THEM WAS ROUTED THROUGH
+    # THIS. The produce hands over a collector so the plate rides the
+    # intro's ffmpeg pass instead of paying for one of its own -- but
+    # the operator-marked and hole-pin branches return early with
+    # their own `_stamp_distance_plate` call, so on any swing where
+    # somebody had marked the pin the clip was still encoded twice.
+    # "ffmpeg overlay 46.3s x2" on #2027, which is half that run.
+    _stamp = stamp or _stamp_distance_plate
     try:
         from ..services import ctp as _ctp
 
@@ -12059,7 +12069,7 @@ def _apply_distance_plate(db, row, clip, final, slot, rep=None,
                 _pick["pin_green"], _pick["ball_green"])
             if _pos_h:
                 _text_h = _ctp.plate_text(_pos_h)
-                if _text_h and _stamp_distance_plate(
+                if _text_h and _stamp(
                         final, _text_h,
                         rest_at_sec=(float(rest_at_sec)
                                      if rest_at_sec is not None else None)):
@@ -12102,7 +12112,7 @@ def _apply_distance_plate(db, row, clip, final, slot, rep=None,
             _pos_p = _ctp.measure_pair(_cal, _pin_g, _rest["xy"])
             if _pos_p:
                 _text_p = _ctp.plate_text(_pos_p)
-                if _text_p and _stamp_distance_plate(
+                if _text_p and _stamp(
                         final, _text_p,
                         rest_at_sec=(float(rest_at_sec)
                                      if rest_at_sec is not None else None)):
@@ -12152,7 +12162,6 @@ def _apply_distance_plate(db, row, clip, final, slot, rep=None,
         # encode draws both, which is what it always should have been:
         # two full decodes and re-encodes of a 1080p60 clip to add two
         # PNGs that could have gone on together.
-        _stamp = stamp or _stamp_distance_plate
         if not _stamp(
                 final, _text,
                 rest_at_sec=(float(rest_at_sec)
@@ -37611,6 +37620,69 @@ _produce_paused = False
 _produce_deferred: list = []
 
 
+PRODUCE_PAUSE_KEY = "produce_queue_paused"
+
+
+def _load_produce_paused() -> None:
+    """Put the pause back after a restart. Never raises.
+
+    IT USED TO RESUME ON EVERY BOOT, on purpose: a flag that lives
+    only in memory cannot be left on by accident. But a deploy is not
+    somebody forgetting -- it happens several times a day here and on
+    every one of them the queue quietly started producing again, which
+    is the opposite of what an operator who paused it asked for. "It's
+    un-paused a couple of times."
+
+    So it is remembered. The banner says so, and resuming is one
+    button, which is a better guard than forgetting.
+    """
+    global _produce_paused
+    try:
+        from ..database import SessionLocal
+        from ..models import AppSetting
+        db = SessionLocal()
+        try:
+            row = db.get(AppSetting, PRODUCE_PAUSE_KEY)
+            if row is not None:
+                # THE SAVED VALUE WINS, both ways. Setting the flag
+                # only when it says "paused" would make this function
+                # unable to express the other half of what it stores,
+                # and a reader would have to know that to trust it.
+                # No row at all means nobody has ever pressed either
+                # button, which is the module default.
+                _produce_paused = bool((row.value or {}).get("paused"))
+                if _produce_paused:
+                    log.info("produce queue: still PAUSED from before the "
+                             "restart (%s)", (row.value or {}).get("at"))
+        finally:
+            db.close()
+    except Exception as exc:  # noqa: BLE001
+        # A queue that runs is better than a boot that fails.
+        log.warning("produce queue: could not read the saved pause: %s", exc)
+
+
+def _save_produce_paused(paused: bool) -> None:
+    """Remember it across restarts. Never raises."""
+    try:
+        from ..database import SessionLocal
+        from ..models import AppSetting
+        db = SessionLocal()
+        try:
+            row = db.get(AppSetting, PRODUCE_PAUSE_KEY)
+            _v = {"paused": bool(paused), "at": _utcnow_naive().isoformat()}
+            if row is None:
+                db.add(AppSetting(key=PRODUCE_PAUSE_KEY, value=_v))
+            else:
+                row.value = _v
+            db.commit()
+        finally:
+            db.close()
+    except Exception as exc:  # noqa: BLE001
+        # The pause still holds for this process; it just will not
+        # survive a restart, and the log says why.
+        log.warning("produce queue: could not save the pause: %s", exc)
+
+
 def set_produce_paused(paused: bool) -> dict:
     """Pause or resume automatic produce. Returns the new state."""
     global _produce_paused
@@ -37623,6 +37695,7 @@ def set_produce_paused(paused: bool) -> dict:
                 released += 1
     if released:
         _ensure_produce_worker()
+    _save_produce_paused(bool(paused))
     log.info("produce queue: %s (%d job(s) released)",
              "PAUSED" if paused else "resumed", released)
     return {"paused": bool(paused), "released": released}

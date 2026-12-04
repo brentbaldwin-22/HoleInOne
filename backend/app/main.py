@@ -513,6 +513,16 @@ def _startup() -> None:
         tune_opencv()
     except Exception as exc:  # noqa: BLE001
         _glog.warning("startup: could not tune opencv threads: %s", exc)
+    # ── AND THE PAUSE, IF THE QUEUE WAS PAUSED ─────────────────────
+    #
+    # A deploy is not somebody forgetting. This used to live only in
+    # memory, so every restart resumed automatic produce under an
+    # operator who had deliberately stopped it.
+    try:
+        from .routers.admin import _load_produce_paused
+        _load_produce_paused()
+    except Exception as exc:  # noqa: BLE001
+        _glog.warning("startup: could not restore the produce pause: %s", exc)
     # FIRST, so it is watching while the rest of startup runs. A
     # migration that takes eight seconds is a health check Render will
     # have already failed, and this is the only thing that would say so.

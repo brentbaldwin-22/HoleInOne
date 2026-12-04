@@ -21012,8 +21012,9 @@ export default function AdminProduction() {
               : ""}. Your own Produce / Find Ascents runs still go through,
             and pressing <b>Produce</b> on a held card jumps it ahead.
             Nothing is lost; held captures resume in their original order.
-            A backend restart resumes too, so this can&apos;t be left on by
-            accident.
+            {" "}It <b>stays paused across deploys and restarts</b> until
+            you press Resume — it used to resume itself on every boot,
+            which is how it kept coming back on.
           </p>
         )}
       </div>
