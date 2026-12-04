@@ -7598,11 +7598,28 @@ def quick_upload_videos(
     # `_d3_fast_produce` that would otherwise read the camera
     # event, the import's own hole and the clips. None lets that
     # chain run, and it still ends at 1 when nothing knows.
-    enqueue_produce_job(upload_id=upload_row.id, hole_number=None)
+    # AUTOMATIC, SO A PAUSE HOLDS IT. Landing a file is not the same
+    # act as asking for this clip: the produce starts because an
+    # upload finished, which is exactly what "pause automatic produce"
+    # means to stop. Left on the default of manual=True, an operator
+    # who had paused the queue watched it produce anyway and could
+    # only conclude the pause had come undone again. Held jobs go back
+    # in order on resume, so nothing is lost by waiting.
+    enqueue_produce_job(upload_id=upload_row.id, hole_number=None,
+                        manual=False)
     message = (
         "Upload received — producing in the background. Clips appear on "
         "Production as each swing finishes."
     )
+    # ...AND SAY SO WHEN IT WILL NOT. "Producing in the background"
+    # under a paused queue is a promise the queue is not keeping, and
+    # an operator reading it has no reason to look at the pause banner.
+    if _produce_paused:
+        message = (
+            "Upload received — automatic produce is PAUSED, so it is "
+            "held in the queue. Resume the queue, or press Produce on "
+            "the recording, and it runs."
+        )
 
     return {
         "upload_id": upload_row.id,
@@ -7886,9 +7903,13 @@ def upload_long_video(
         # `_d3_fast_produce`'s chain, so an unset one should fall
         # through to the camera event rather than be replaced by a
         # guess.
+        # AUTOMATIC, SO A PAUSE HOLDS IT -- see the same call in
+        # quick_upload_videos. The produce starts because an upload
+        # finished, not because anybody asked for this clip.
         enqueue_produce_job(
             upload_id=upload_id,
             hole_number=int(starting_hole) if starting_hole else None,
+            manual=False,
         )
 
     return {
@@ -7897,6 +7918,8 @@ def upload_long_video(
         "dual_camera": dual_camera,
         "queued_segments": len(seg_list) if seg_list else None,
         "auto_detect_swings": bool(auto_detect_swings and not seg_list),
+        # So the caller can say the upload is HELD rather than running.
+        "produce_paused": bool(_produce_paused),
     }
 
 

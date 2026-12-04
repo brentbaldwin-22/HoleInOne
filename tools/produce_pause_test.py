@@ -256,10 +256,61 @@ def test_the_recovery_sweep_stands_down_while_paused():
         restore()
 
 
+def test_every_automatic_call_site_says_so():
+    """WHICH CALLERS ARE AUTOMATIC -- the half the mechanics cannot test.
+
+    `enqueue_produce_job` defaults to manual=True on purpose: a new
+    call site should be one a pause does not silently swallow. But the
+    two upload routes took that default, so landing a file produced it
+    however paused the queue was. An operator watched clips appear
+    under a pause banner and could only conclude the pause had come
+    undone again -- which is what it looked like, and it was not.
+
+    A produce that starts because an upload FINISHED is automatic. A
+    produce that starts because somebody pressed a button is not.
+    """
+    src = (Path(__file__).resolve().parents[1]
+           / "backend/app/routers/admin.py").read_text()
+    cam = (Path(__file__).resolve().parents[1]
+           / "backend/app/routers/cameras.py").read_text()
+
+    # THE DEFAULT STAYS PROTECTIVE. Flipping it would make every
+    # future call site silently pausable, which is the opposite
+    # mistake and a worse one.
+    check("the default is still manual=True",
+          "manual: bool = True" in src, True)
+
+    # Both upload routes, which are what land a file.
+    check("quick-upload enqueues as automatic",
+          "enqueue_produce_job(upload_id=upload_row.id, hole_number=None,\n"
+          "                        manual=False)" in src, True)
+    check("long-upload enqueues as automatic",
+          "hole_number=int(starting_hole) if starting_hole else None,\n"
+          "            manual=False,\n" in src, True)
+    # ...and the camera path, which already distinguished the two.
+    check("the camera path still passes its own flag",
+          "manual=manual," in cam, True)
+
+    # AND NOTHING ENQUEUES ON THE DEFAULT ANY MORE. A bare call is how
+    # this got in, so the absence is the thing worth pinning.
+    import re
+    # The lookbehind skips the DEFINITION. Filtering on `"def " not in
+    # match` does not: the match starts after the word, so the
+    # signature was being scanned as if it were a call and passed only
+    # because it happens to contain "manual" -- a guard that looked
+    # like it worked and tested nothing.
+    bare = [m.group(0) for m in
+            re.finditer(r"(?<!def )enqueue_produce_job"
+                        r"\((?:[^()]|\([^()]*\))*\)", src)
+            if "manual" not in m.group(0)]
+    check("no caller is left on the default", bare, [])
+
+
 for fn in (test_a_pause_holds_automatic_work_only,
            test_resuming_replays_the_hold_in_order,
            test_produce_on_a_held_card_promotes_it,
-           test_the_recovery_sweep_stands_down_while_paused):
+           test_the_recovery_sweep_stands_down_while_paused,
+           test_every_automatic_call_site_says_so):
     print(f"\n-- {fn.__name__}")
     fn()
 

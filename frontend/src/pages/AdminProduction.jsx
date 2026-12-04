@@ -21075,13 +21075,26 @@ export default function AdminProduction() {
         {queue?.paused && (
           <p className="small warn-text" style={{ margin: "10px 0 0" }}>
             Automatic produce is paused{queue.held
-              ? ` — ${queue.held} capture${queue.held === 1 ? "" : "s"} held`
+              ? ` — ${queue.held} recording${queue.held === 1 ? "" : "s"} held`
               : ""}. Your own Produce / Find Ascents runs still go through,
             and pressing <b>Produce</b> on a held card jumps it ahead.
-            Nothing is lost; held captures resume in their original order.
+            Held recordings resume in their original order.
             {" "}It <b>stays paused across deploys and restarts</b> until
             you press Resume — it used to resume itself on every boot,
             which is how it kept coming back on.
+            {/* THE HOLD LIST IS NOT THE PAUSE. The pause is saved and
+                survives a restart; the queued jobs behind it live in
+                memory and do not. Saying "nothing is lost" next to
+                "stays paused across restarts" invited reading the
+                second as covering the first. Nothing is lost that
+                matters -- the recording is still there, unproduced,
+                with its own Produce button -- but it will not start
+                by itself after a restart, and an operator counting on
+                it to should be told. */}
+            {" "}A restart clears the hold list: the recordings stay on
+            this page unproduced, so none disappear, but they will not
+            start on their own — press <b>Produce</b> on any that need
+            it.
           </p>
         )}
       </div>
