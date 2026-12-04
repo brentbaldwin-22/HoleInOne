@@ -12183,8 +12183,18 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                             {" · swing "}{r.produced_for_swing}
                             {"'s own strike is at "}
                             {r.slot_cut_peak_sec}s
-                            {(r.slot_cut_peak_sec < r.produced_from_sec[0] - 1
-                              || r.slot_cut_peak_sec > r.produced_from_sec[1] + 1)
+                            {/* THE VERDICT ONLY MAKES SENSE IF THERE IS
+                                SOMETHING TO EXPLAIN. This printed "only
+                                the filing is wrong" under #1834, whose
+                                filing was correct — the clause presumed
+                                the mismatch above it, and was rendered
+                                whether or not there was one. A line that
+                                reports a fault on a healthy clip is the
+                                exact thing this panel exists to stop. */}
+                            {!r.cut_mismatch
+                              ? " — inside the window, as it should be"
+                              : (r.slot_cut_peak_sec < r.produced_from_sec[0] - 1
+                                || r.slot_cut_peak_sec > r.produced_from_sec[1] + 1)
                               ? " — OUTSIDE the window, so the produce was "
                                 + "handed another swing's seconds"
                               : " — inside the window, so the footage is "

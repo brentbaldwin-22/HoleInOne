@@ -945,9 +945,21 @@ def splice_impact_clip(
     output_path: Path,
     target_height: "int | None" = None,
     target_fps: "float | None" = None,
+    audio_path: "Path | None" = None,
+    audio_start_sec: float = 0.0,
 ) -> bool:
     """Build the 12-second impact composite: TEE video then GREEN video
     with the TEE audio track playing uninterrupted for the full duration.
+
+    `audio_path` IS WHERE THE SOUND COMES FROM when the tee video has
+    none of its own, which is every traced clip: the tracer renderer
+    writes frames and nothing else, so its output has no audio stream
+    at all. `-map 0:a?` then matched nothing and the clip shipped
+    silent, while the produce rendered six extra seconds of 1080p60
+    tee footage for the express purpose of carrying an audio bed it
+    could not hold. Pass the RAW recording and the second the clip
+    starts at, and the sound comes from there instead -- which is also
+    what lets the renderer stop at the last frame anybody sees.
 
     THESE USED TO DEFAULT TO 720 AND 30, AND NOTHING EVER PASSED
     OTHERWISE. The rigs shoot 1920x1080 at 60, the tracer render
@@ -1093,10 +1105,16 @@ def splice_impact_clip(
             "= %.1f s total) → %s",
             tee_v, green_v, total_dur, output_path.name,
         )
+        _ain2 = []
+        if audio_path is not None and Path(audio_path).exists():
+            _ain2 = ["-ss", "%.3f" % max(0.0, float(audio_start_sec)),
+                     "-t", "%.3f" % total_dur, "-i", str(audio_path)]
         cmd = [
             "ffmpeg", "-y", "-loglevel", "error",
             "-i", str(tee_long_path),
+            *_ain2,
             "-t", str(total_dur),
+            *(["-map", "0:v", "-map", "1:a?"] if _ain2 else []),
             "-c:v", "libx264", "-preset", "veryfast",
             # An intermediate: the distance plate and the intro overlay
             # both re-encode this file in place afterwards.
@@ -1141,13 +1159,22 @@ def splice_impact_clip(
         f"scale=-2:{target_height},fps={target_fps},setsar=1[v1];"
         f"[v0][v1]concat=n=2:v=1:a=0[out_v]"
     )
+    _total = tee_v + green_v
+    _ain, _amap = [], "0:a?"
+    if audio_path is not None and Path(audio_path).exists():
+        # Bounded on the INPUT, so the audio cannot run past the
+        # picture and no `-shortest` is needed to hold it back.
+        _ain = ["-ss", "%.3f" % max(0.0, float(audio_start_sec)),
+                "-t", "%.3f" % _total, "-i", str(audio_path)]
+        _amap = "2:a?"
     cmd = [
         "ffmpeg", "-y", "-loglevel", "error",
         "-i", str(tee_long_path),
         "-i", str(green_seg_path),
+        *_ain,
         "-filter_complex", filter_complex,
         "-map", "[out_v]",
-        "-map", "0:a?",   # tee audio; '?' = keep going if tee has no audio stream
+        "-map", _amap,   # '?' = keep going if that input has no audio
         "-c:v", "libx264", "-preset", "veryfast",
         # An intermediate: the distance plate and the intro overlay
         # both re-encode this file in place afterwards.

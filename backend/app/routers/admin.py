@@ -40169,10 +40169,33 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                 )
                 _green_sec = D3_MAX_GREEN_SEC
 
-            # The tee file must also carry the audio bed under the green
-            # half, so render past the cutover even though that footage
-            # is never shown.
+            # ── HOW FAR THE TEE IS RENDERED ────────────────────────
+            #
+            # IT USED TO RUN PAST THE CUTOVER "to carry the audio bed
+            # under the green half", and it could not: the tracer
+            # renderer writes frames and nothing else, so its output
+            # has no audio stream at all. `splice_impact_clip` mapped
+            # `0:a?` against it, matched nothing, and the clip shipped
+            # silent -- while the produce decoded, drew and encoded six
+            # extra seconds of 1080p60 tee footage, every clip, for a
+            # purpose that could never have been served. On swing 1001
+            # of #2031 that was 360 of 922 frames: 39% of an 84.6s
+            # render, thrown away by the very next step.
+            #
+            # The audio comes from the RAW recording now, handed to the
+            # splice directly, so the render stops at the last frame
+            # anybody sees. `_audio_from` is that source; it is the
+            # same file either way, named here so the two uses cannot
+            # drift apart.
+            _audio_from = src_path
+            _audio_at = t0
             t_render_end = t1 + (_green_sec if green_path else 0.0)
+            # What is actually SHOWN of the tee. `tee_video_dur` is
+            # already final here -- the "end where the green begins"
+            # rule above may have shortened it -- and the composite
+            # trims to exactly this, so a frame past it cannot reach
+            # the clip.
+            t_tee_end = t0 + tee_video_dur
 
             # WHERE THE TRACER FINISHES. The flight points stop at the
             # frame the blob detector lost the ball, which on a full
@@ -40620,7 +40643,9 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     (float(ball[0]), float(ball[1])),
                     _rest_f, pts,
                     write_start=int(round(t0 * fps)),
-                    write_end=int(round(t_render_end * fps)),
+                    # THE LAST FRAME THAT IS SHOWN, not the last one the
+                    # old audio-bed rule asked for. See `t_tee_end`.
+                    write_end=int(round(t_tee_end * fps)),
                     rest_verified=True,
                     target_xy=_target_xy,
                     target_frame=_target_frame,
@@ -40636,7 +40661,10 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     "d3 produce: swing %s has no flight — cutting the "
                     "clip from the impact (f%d) with no tracer drawn",
                     i, _impact_f)
-                if not cut_segment(src_path, _tee, t0, t_render_end,
+                # The same span the traced branch renders: the splice
+                # takes the sound from the raw recording now, so there
+                # is nothing left for the discarded tail to carry.
+                if not cut_segment(src_path, _tee, t0, t_tee_end,
                                    seek_pad_sec=SEEK_PAD_SEC):
                     raise RuntimeError(
                         "could not cut the clip for a swing with no "
@@ -40766,6 +40794,7 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             if green_seg is not None:
                 if not splice_impact_clip(
                     _tee, tee_video_dur, green_seg, _green_sec, final,
+                    audio_path=_audio_from, audio_start_sec=_audio_at,
                 ):
                     raise RuntimeError("composite splice failed")
             else:

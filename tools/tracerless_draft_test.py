@@ -65,13 +65,20 @@ check("the tracer render is behind a points check", "if pts:" in _fp)
 # about which frames come out. Pinning the whole call made a timing
 # fix read as a tracerless draft breaking.
 check("...and the empty case cuts the frames instead",
-      "cut_segment(src_path, _tee, t0, t_render_end" in _fp)
+      "cut_segment(src_path, _tee, t0, t_tee_end" in _fp)
 # THE SAME WINDOW EITHER WAY. The render writes t0..t_render_end and
 # the plain cut must too, or a tracerless draft would be a different
 # length from the one it replaces.
+# THE WINDOW IS NOW `t_tee_end`, which is what the composite actually
+# shows. It used to be `t_render_end`, which ran six seconds further
+# "to carry the audio bed" that a video-only render cannot carry --
+# both branches paid for frames the next step trimmed off. The
+# invariant is unchanged and is the point of this check: whatever the
+# window is, the two branches must use the SAME one, or a tracerless
+# draft is a different length from the one it replaces.
 check("...over the same window the tracer would have covered",
-      "write_end=int(round(t_render_end * fps))" in _fp
-      and "cut_segment(src_path, _tee, t0, t_render_end" in _fp, True)
+      "write_end=int(round(t_tee_end * fps))" in _fp
+      and "cut_segment(src_path, _tee, t0, t_tee_end" in _fp, True)
 check("...both starting at t0",
       "write_start=int(round(t0 * fps))" in _fp, True)
 check("nothing downstream assumes a render happened",
