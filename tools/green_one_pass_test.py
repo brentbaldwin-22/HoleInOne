@@ -55,9 +55,20 @@ check("...and walks with grab() when it will not confirm",
 check("it stops at the end of the window", "idx > int(n_frames)" in _rc)
 
 print("\n2. the produce stopped cutting first")
+# BY WHAT IT PASSES, not by how it is indented. Wrapping the call in a
+# timer re-indented it and this read as the comet reverting to the cut.
+import re as _re  # noqa: E402
+# ALL THE CALL SITES, not the first one: `_render_green_comet` is not
+# the only caller, and matching whichever came first in the file read
+# the wrong one and reported the produce as reverted.
+_calls = _re.findall(r"gf\.render_comet\((.{0,200}?)\)", _adm, _re.S)
 check("the comet is handed the recording and the window",
-      "gf.render_comet(green_path, green_seg, pts, _first,\n"
-      "                               seek_to=_first, n_frames=_nf)" in _adm)
+      any("green_path, green_seg" in c and "seek_to=_first" in c
+          and "n_frames=_nf" in c for c in _calls))
+# AND IT IS ON THE CLOCK NOW: a full decode, draw and re-encode of the
+# green half that used to land in "everything else".
+check("...and timed, not left in the remainder",
+      'with _pt("green_comet")' in _adm)
 check("the cut runs only when nothing was drawn",
       "if not green_seg.exists():" in _adm)
 check("...and is still the same cut it always was",

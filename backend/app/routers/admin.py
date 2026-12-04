@@ -219,6 +219,13 @@ def _pt_counts() -> dict:
     return dict(getattr(_produce_clock, "counts", None) or {})
 
 
+def _timed_fn(name: str):
+    """`_timed` as a decorator, for functions defined in this module."""
+    def _wrap(fn):
+        return _timed(fn, name)
+    return _wrap
+
+
 def _timed(fn, name: str):
     """Wrap a helper so EVERY call site is timed, not the handful we
     remember to annotate. The video helpers are called from a dozen
@@ -255,6 +262,22 @@ apply_distance_plate_inplace = _timed(
 apply_distance_plate = _timed(apply_distance_plate, "ffmpeg_overlay")
 render_tracer_video = _timed(render_tracer_video, "render_tracer")
 detect_swings_combined = _timed(detect_swings_combined, "detect_swings")
+# ── AND THE WORK THAT WAS ONLY EVER "everything else" ──────────────
+#
+# `untimed_sec` is the total less what the buckets above account for,
+# so anything nobody wrapped lands there and looks like overhead. On
+# #2027 it was 13.1s of 93.2 -- the fourth largest item on the table
+# and the only one that could not be acted on, because it had no name.
+#
+# These are the calls inside the produce that nothing was measuring.
+# `ffprobe` is a process launch and there are several per clip; the
+# source fetch is a multi-hundred-MB download on the first produce
+# after a deploy; and the green comet is a full decode, draw and
+# re-encode of the green half that happened to live in a module
+# nobody had wrapped.
+probe_fps = _timed(probe_fps, "probe")
+probe_video_info = _timed(probe_video_info, "probe")
+probe_source_device = _timed(probe_source_device, "probe")
 
 router = APIRouter(
     prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)]
@@ -12392,8 +12415,10 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
         # 18.2s of the 184s on swing 1001 of #2031.
         _nf = (int(round(float(green_sec) * _gfps))
                if green_sec and _gfps > 0 else None)
-        if not gf.render_comet(green_path, green_seg, pts, _first,
-                               seek_to=_first, n_frames=_nf):
+        with _pt("green_comet"):
+            _ok_comet = gf.render_comet(green_path, green_seg, pts, _first,
+                                        seek_to=_first, n_frames=_nf)
+        if not _ok_comet:
             log.warning("d3 produce: swing %s green comet render failed", idx)
             return None
         log.info(
@@ -39256,6 +39281,7 @@ def _d3_green_delta_sec(db, row) -> tuple[float, str]:
     return 0.0, "assumed_zero"
 
 
+@_timed_fn("plot_background")
 def _d3_plot_background(src_path: Path, frame_idx: int, name: str):
     """Write the frame the click-to-plot editor draws its dots over.
 
@@ -40950,9 +40976,10 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                 long_upload_id=row.id,
                 processing_status=ClipProcessingStatus.received.value,
             )
-            db.add(clip)
-            db.flush()
-            participant = match_clip(db, clip)
+            with _pt("database"):
+                db.add(clip)
+                db.flush()
+                participant = match_clip(db, clip)
 
             # ── AND TIE IT BACK TO THE SWING IT WAS CUT FROM ──────
             #
@@ -40972,10 +40999,11 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # actually recorded.
             try:
                 from .production_flow import link_produced_cut as _link
-                _link(db, upload=row, idx=_slot, clip=clip,
-                      start_sec=round(float(t0), 2),
-                      end_sec=round(float(t1), 2),
-                      zone=_trigger_zone(db, row))
+                with _pt("database"):
+                    _link(db, upload=row, idx=_slot, clip=clip,
+                          start_sec=round(float(t0), 2),
+                          end_sec=round(float(t1), 2),
+                          zone=_trigger_zone(db, row))
             except Exception as _lx:  # noqa: BLE001
                 log.warning("d3 produce: swing %s: could not record the "
                             "cut it came from: %s", i, _lx)
@@ -41017,7 +41045,10 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
 
                 _clean_copy = clean_copy_path(final)
                 if not _clean_copy.exists():
-                    _sh.copy2(final, _clean_copy)
+                    # A whole clip copied on disk, which at 1080p60 is
+                    # no longer a rounding error.
+                    with _pt("clean_copy"):
+                        _sh.copy2(final, _clean_copy)
             except Exception as exc:  # noqa: BLE001
                 log.warning(
                     "d3 produce: clean-copy failed for %s: %s",
