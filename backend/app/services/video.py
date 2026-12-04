@@ -947,9 +947,23 @@ def splice_impact_clip(
     target_fps: "float | None" = None,
     audio_path: "Path | None" = None,
     audio_start_sec: float = 0.0,
+    green_start_sec: float = 0.0,
+    comet_pattern: "str | None" = None,
+    comet_offset_sec: float = 0.0,
 ) -> bool:
     """Build the 12-second impact composite: TEE video then GREEN video
     with the TEE audio track playing uninterrupted for the full duration.
+
+    `comet_pattern` IS THE BALL'S DESCENT, AS A TRANSPARENT LAYER.
+    Drawing it onto the green half first meant decoding 360 frames of
+    1080p60 and re-encoding all of them to put pixels on about forty,
+    and then this re-encoded the result a second time. The blend never
+    read the frame, so the comet is written on its own and overlaid
+    HERE, by the pass that was always going to re-encode the green.
+    `green_start_sec` then lets the raw recording come straight in,
+    because there is no longer a cut of it to take. The overlay runs
+    in RGB and before the scale, which is the order and the colour
+    space the drawn version used.
 
     `audio_path` IS WHERE THE SOUND COMES FROM when the tee video has
     none of its own, which is every traced clip: the tracer renderer
@@ -1160,6 +1174,11 @@ def splice_impact_clip(
         f"[v0][v1]concat=n=2:v=1:a=0[out_v]"
     )
     _total = tee_v + green_v
+    # The green comes in at its own offset now, so a seek on the input
+    # replaces the cut that used to make a file of it. `-ss` before
+    # `-i` is accurate here because this re-encodes.
+    _gin = (["-ss", "%.3f" % max(0.0, float(green_start_sec))]
+            if green_start_sec else [])
     _ain, _amap = [], "0:a?"
     if audio_path is not None and Path(audio_path).exists():
         # Bounded on the INPUT, so the audio cannot run past the
@@ -1167,11 +1186,30 @@ def splice_impact_clip(
         _ain = ["-ss", "%.3f" % max(0.0, float(audio_start_sec)),
                 "-t", "%.3f" % _total, "-i", str(audio_path)]
         _amap = "2:a?"
+    # ── THE GREEN CHAIN, with the comet on it when there is one ────
+    _cin = []
+    if comet_pattern:
+        _ci = 2 + (1 if _ain else 0)
+        _cin = ["-framerate", "%.6f" % float(target_fps or 60.0),
+                "-i", str(comet_pattern)]
+        filter_complex = (
+            f"[0:v]trim=end={tee_v:.3f},setpts=PTS-STARTPTS,"
+            f"scale=-2:{target_height},fps={target_fps},setsar=1[v0];"
+            f"[1:v]trim=end={green_v:.3f},setpts=PTS-STARTPTS,"
+            f"format=rgba[gb];"
+            f"[{_ci}:v]setpts=PTS+{max(0.0, float(comet_offset_sec)):.4f}/TB,"
+            f"format=rgba[cm];"
+            f"[gb][cm]overlay=0:0:eof_action=pass:format=rgb[gc];"
+            f"[gc]scale=-2:{target_height},fps={target_fps},setsar=1[v1];"
+            f"[v0][v1]concat=n=2:v=1:a=0[out_v]"
+        )
     cmd = [
         "ffmpeg", "-y", "-loglevel", "error",
         "-i", str(tee_long_path),
+        *_gin,
         "-i", str(green_seg_path),
         *_ain,
+        *_cin,
         "-filter_complex", filter_complex,
         "-map", "[out_v]",
         "-map", _amap,   # '?' = keep going if that input has no audio

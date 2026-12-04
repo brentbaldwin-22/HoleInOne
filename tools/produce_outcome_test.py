@@ -345,9 +345,15 @@ check("there is a life, not just a fade-in",
       "_REST_LIFE_FRAMES = 10" in gf and "_REST_HOLD_FRAMES = 4" in gf)
 check("...it holds before it goes",
       "_out = 1.0 if _age <= _REST_HOLD_FRAMES else max(" in gf)
+# LEFT ALONE IS NOW "THE PATCH IS NONE". The drawing moved into
+# `_comet_patch` so the layer renderer and the video renderer share
+# one definition of the comet; a frame with nothing on it returns None
+# and the caller writes it untouched, where it used to `continue`.
 check("...and the frames after it are left alone",
-      "if _in <= 0.0:" in gf and "vw.write(frame)\n                    continue"
-      in gf)
+      "if _in <= 0.0:" in gf and "            return None" in gf)
+check("...which is the same answer the layer gets",
+      "_comet_patch(first_frame + i" in gf
+      or "_comet_patch(f, by_frame" in gf)
 # THE ARITHMETIC, not the constants: up by the fade, full at the
 # hold, nothing by the life.
 import importlib  # noqa: E402

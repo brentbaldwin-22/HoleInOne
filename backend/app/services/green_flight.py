@@ -203,6 +203,174 @@ _REST_HOLD_FRAMES = 4
 _REST_LIFE_FRAMES = 10
 
 
+def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r):
+    """The comet's OWN pixels for frame `f`, and nothing of the frame.
+
+    Returns `(x0, y0, x1, y1, a, col)` -- the rectangle it touches, its
+    alpha and its colour -- or None when this frame has no comet on it.
+
+    WHY IT IS SEPARATE. The blend was always `roi*(1-a) + col*a`: the
+    camera's pixels appear only in the `(1-a)` term, so nothing here
+    depends on what is underneath. That is exactly `overlay` in ffmpeg,
+    which means these pixels can be written once as a transparent layer
+    and composited by the pass that was going to re-encode the green
+    half anyway -- instead of decoding and re-encoding 360 frames to
+    draw on about 40 of them.
+
+    Both callers read it, so the picture cannot drift between the two
+    paths: there is one place the comet is defined.
+    """
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+
+    from .ai_tracer import TRACER_CORE_BGR, TRACER_INNER_BGR
+
+    # The stroke is walked at this many steps per frame-gap: the ball
+    # covers tens of pixels between frames, and stepping along that gap
+    # is what makes the width and brightness change SMOOTHLY down the
+    # tail instead of in visible bands.
+    _SUB = 8
+    _CORE = np.array(TRACER_CORE_BGR, dtype=np.float32)
+    _HOT = np.array(TRACER_INNER_BGR, dtype=np.float32)
+
+    trail = [by_frame[g] for g in range(f - tail_frames, f + 1)
+             if g in by_frame]
+    if trail:
+        mask = np.zeros((H, W), np.uint8)
+        n = len(trail)
+        px, py = trail[0]
+        for k in range(1, n):
+            x1, y1 = trail[k - 1]
+            x2, y2 = trail[k]
+            for s in range(1, _SUB + 1):
+                u = s / float(_SUB)
+                cx = x1 + (x2 - x1) * u
+                cy = y1 + (y2 - y1) * u
+                t = ((k - 1) + u) / float(max(1, n - 1))
+                w = max(1, int(round(_r * (0.12 + 0.88 * t * t))))
+                cv2.line(mask, (int(round(px)), int(round(py))),
+                         (int(round(cx)), int(round(cy))),
+                         int(round(40 + 215 * (0.25 + 0.75 * t))),
+                         w * 2, cv2.LINE_AA)
+                px, py = cx, cy
+        _k = max(3, (_r | 1))
+        mask = cv2.GaussianBlur(mask, (_k, _k), 0)
+        _pad = 3 * _r + _k
+        x0 = max(0, int(min(p[0] for p in trail)) - _pad)
+        x1b = min(W, int(max(p[0] for p in trail)) + _pad)
+        y0 = max(0, int(min(p[1] for p in trail)) - _pad)
+        y1b = min(H, int(max(p[1] for p in trail)) + _pad)
+        if x1b <= x0 or y1b <= y0:
+            return None
+        a = (mask[y0:y1b, x0:x1b].astype(np.float32) / 255.0)[:, :, None]
+        col = _CORE + (_HOT - _CORE) * (a ** 2)
+        return (x0, y0, x1b, y1b, a, col)
+    if rest_xy is not None and f > last_f:
+        _age = f - last_f
+        _in = min(1.0, _age / max(1.0, _REST_FADE_FRAMES))
+        _out = 1.0 if _age <= _REST_HOLD_FRAMES else max(
+            0.0, 1.0 - (_age - _REST_HOLD_FRAMES)
+            / max(1.0, _REST_LIFE_FRAMES - _REST_HOLD_FRAMES))
+        _in *= _out
+        if _in <= 0.0:
+            return None
+        _rx, _ry = rest_xy
+        _pad2 = 4 * _r
+        x0 = max(0, int(_rx) - _pad2)
+        x1b = min(W, int(_rx) + _pad2)
+        y0 = max(0, int(_ry) - _pad2)
+        y1b = min(H, int(_ry) + _pad2)
+        if x1b <= x0 or y1b <= y0:
+            return None
+        m2 = np.zeros((H, W), np.uint8)
+        cv2.circle(m2, (int(round(_rx)), int(round(_ry))),
+                   max(2, int(round(_r * 0.55))), 255, -1, cv2.LINE_AA)
+        _k2 = max(3, ((_r * 2) | 1))
+        m2 = cv2.GaussianBlur(m2, (_k2, _k2), 0)
+        a2 = ((m2[y0:y1b, x0:x1b].astype(np.float32) / 255.0) * _in)[:, :, None]
+        col2 = _CORE + (_HOT - _CORE) * (a2 ** 2)
+        return (x0, y0, x1b, y1b, a2, col2)
+    return None
+
+
+def render_comet_layer(out_dir: Path, points, first_frame: int,
+                       size, n_frames: int, tail_frames: int = 15) -> dict:
+    """The comet as a transparent layer, without opening the video.
+
+    WHY THIS IS NOT A VIDEO. Drawing the comet onto the green half
+    meant decoding 360 frames of 1080p60 and re-encoding all of them
+    to put pixels on about forty -- and then the composite decoded and
+    re-encoded the result a second time. Two full passes over the same
+    six seconds, for a graphic that covers a few thousand pixels.
+
+    The blend never read the frame (`roi*(1-a) + col*a`), so the comet
+    can be written on its own and handed to the pass that was going to
+    re-encode the green anyway. ffmpeg's `overlay` computes exactly
+    that expression, so the arithmetic is unchanged; what goes away is
+    a decode and an encode.
+
+    Writes `comet_%05d.png` with straight alpha, numbered from 1 and
+    CONTIGUOUS -- ffmpeg's image sequence demuxer stops at the first
+    gap, so a frame with nothing on it still gets a transparent png
+    rather than being skipped.
+
+    Returns {"ok", "dir", "pattern", "first_offset", "count"} where
+    `first_offset` is the frame, counted from the start of the green
+    segment, that the sequence begins on.
+    """
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+
+    out = {"ok": False, "dir": str(out_dir), "count": 0}
+    try:
+        by_frame = {int(p["frame"]): (float(p["x"]), float(p["y"]))
+                    for p in (points or [])
+                    if p.get("x") is not None and p.get("y") is not None}
+        if not by_frame:
+            out["why"] = "no plotted points"
+            return out
+        W, H = int(size[0]), int(size[1])
+        if W <= 0 or H <= 0:
+            out["why"] = "no frame size"
+            return out
+        _r = max(3, int(round(W / 220)))
+        _last_f = max(by_frame)
+        _rest_xy = by_frame[_last_f]
+
+        # Which frames have anything on them. Walked first so the
+        # sequence can start at the first one and run without a gap.
+        hits = []
+        for i in range(int(n_frames)):
+            f = first_frame + i
+            if _comet_patch(f, by_frame, _last_f, _rest_xy, tail_frames,
+                            W, H, _r) is not None:
+                hits.append(i)
+        if not hits:
+            out["why"] = "nothing drawn on any frame of this window"
+            return out
+        lo, hi = hits[0], hits[-1]
+        out_dir.mkdir(parents=True, exist_ok=True)
+        n = 0
+        for i in range(lo, hi + 1):
+            rgba = np.zeros((H, W, 4), np.uint8)
+            _p = _comet_patch(first_frame + i, by_frame, _last_f, _rest_xy,
+                              tail_frames, W, H, _r)
+            if _p is not None:
+                x0, y0, x1b, y1b, a, col = _p
+                rgba[y0:y1b, x0:x1b, :3] = np.clip(col, 0, 255).astype(np.uint8)
+                rgba[y0:y1b, x0:x1b, 3] = np.clip(
+                    a[:, :, 0] * 255.0, 0, 255).astype(np.uint8)
+            n += 1
+            cv2.imwrite(str(out_dir / ("comet_%05d.png" % n)), rgba)
+        out.update({"ok": True, "count": n, "first_offset": int(lo),
+                    "pattern": str(out_dir / "comet_%05d.png")})
+        return out
+    except Exception as exc:  # noqa: BLE001
+        log.warning("green_flight: comet layer failed: %s", exc)
+        out["why"] = str(exc)
+        return out
+
+
 def render_comet(src: Path, out: Path, points, first_frame: int,
                  tail_frames: int = 15, n_frames: int | None = None,
                  seek_to: int | None = None) -> bool:
@@ -321,111 +489,15 @@ def render_comet(src: Path, out: Path, points, first_frame: int,
             # clip and writing it would be the cut all over again.
             if n_frames is not None and idx > int(n_frames):
                 break
-            # The tail is the ball's own recent positions, so it curves
-            # with the flight instead of being a straight streak.
-            trail = [by_frame[g] for g in range(f - tail_frames, f + 1)
-                     if g in by_frame]
-            if trail:
-                # ONE STROKE, TAIL TO HEAD. Drawn into a single-channel
-                # mask so the taper is in the coverage rather than in
-                # the colour -- which is what lets it be blurred into a
-                # soft edge and composited once, instead of stacking
-                # semi-transparent shapes on top of each other.
-                mask = np.zeros((H, W), np.uint8)
-                n = len(trail)
-                px, py = trail[0]
-                for k in range(1, n):
-                    x1, y1 = trail[k - 1]
-                    x2, y2 = trail[k]
-                    for s in range(1, _SUB + 1):
-                        u = s / float(_SUB)
-                        cx = x1 + (x2 - x1) * u
-                        cy = y1 + (y2 - y1) * u
-                        # How far along the whole tail this step is:
-                        # 0 at the oldest position, 1 at the ball.
-                        t = ((k - 1) + u) / float(max(1, n - 1))
-                        # Squared so the tail thins quickly behind the
-                        # head and then lingers, the way a real one does.
-                        w = max(1, int(round(_r * (0.12 + 0.88 * t * t))))
-                        # Later (brighter, wider) steps are drawn last,
-                        # so overlapping ones simply win.
-                        cv2.line(mask, (int(round(px)), int(round(py))),
-                                 (int(round(cx)), int(round(cy))),
-                                 int(round(40 + 215 * (0.25 + 0.75 * t))),
-                                 w * 2, cv2.LINE_AA)
-                        px, py = cx, cy
-                # A blur the width of the head: the stroke stops being a
-                # shape with an outline and becomes a glow.
-                _k = max(3, (_r | 1))
-                mask = cv2.GaussianBlur(mask, (_k, _k), 0)
-                # Composited over the stroke's own corner of the frame.
-                # The rest is the untouched camera, and doing the float
-                # work on a few thousand pixels instead of a million
-                # keeps this off the critical path of a produce.
-                _pad = 3 * _r + _k
-                x0 = max(0, int(min(p[0] for p in trail)) - _pad)
-                x1b = min(W, int(max(p[0] for p in trail)) + _pad)
-                y0 = max(0, int(min(p[1] for p in trail)) - _pad)
-                y1b = min(H, int(max(p[1] for p in trail)) + _pad)
-                if x1b > x0 and y1b > y0:
-                    roi = frame[y0:y1b, x0:x1b]
-                    a = (mask[y0:y1b, x0:x1b].astype(np.float32)
-                         / 255.0)[:, :, None]
-                    # Core blue where the stroke is thin, the hot pale
-                    # centre where it is dense: the tracer's own build.
-                    col = _CORE + (_HOT - _CORE) * (a ** 2)
-                    roi[:] = np.clip(
-                        roi.astype(np.float32) * (1.0 - a) + col * a,
-                        0, 255,
-                    ).astype(np.uint8)
-            elif _rest_xy is not None and f > _last_f:
-                # THE BALL, SITTING WHERE IT FINISHED.
-                #
-                # The comet ends and the green half runs on for another
-                # second or two, and until now that tail was of an empty
-                # green -- the shot arrives and then vanishes, which is
-                # the moment the viewer is actually looking for. A small
-                # glow left on the last plotted point holds the answer
-                # on screen: the ball is THERE.
-                #
-                # Drawn the same way the comet is, through a blurred
-                # mask, so it reads as the same graphic settling rather
-                # than a marker appearing. It fades UP over a few frames
-                # for the same reason -- a hard cut-in looks like a
-                # different object.
-                _age = f - _last_f
-                # Up, hold, and away -- gone by `_REST_LIFE_FRAMES`.
-                _in = min(1.0, _age / max(1.0, _REST_FADE_FRAMES))
-                _out = 1.0 if _age <= _REST_HOLD_FRAMES else max(
-                    0.0, 1.0 - (_age - _REST_HOLD_FRAMES)
-                    / max(1.0, _REST_LIFE_FRAMES - _REST_HOLD_FRAMES))
-                _in *= _out
-                if _in <= 0.0:
-                    # NOTHING LEFT TO DRAW, and the frames after this
-                    # are the ones the ball is actually visible on.
-                    vw.write(frame)
-                    continue
-                _rx, _ry = _rest_xy
-                _pad2 = 4 * _r
-                x0 = max(0, int(_rx) - _pad2)
-                x1b = min(W, int(_rx) + _pad2)
-                y0 = max(0, int(_ry) - _pad2)
-                y1b = min(H, int(_ry) + _pad2)
-                if x1b > x0 and y1b > y0:
-                    m2 = np.zeros((H, W), np.uint8)
-                    cv2.circle(m2, (int(round(_rx)), int(round(_ry))),
-                               max(2, int(round(_r * 0.55))), 255, -1,
-                               cv2.LINE_AA)
-                    _k2 = max(3, ((_r * 2) | 1))
-                    m2 = cv2.GaussianBlur(m2, (_k2, _k2), 0)
-                    roi = frame[y0:y1b, x0:x1b]
-                    a2 = ((m2[y0:y1b, x0:x1b].astype(np.float32) / 255.0)
-                          * _in)[:, :, None]
-                    col2 = _CORE + (_HOT - _CORE) * (a2 ** 2)
-                    roi[:] = np.clip(
-                        roi.astype(np.float32) * (1.0 - a2) + col2 * a2,
-                        0, 255,
-                    ).astype(np.uint8)
+            _p = _comet_patch(f, by_frame, _last_f, _rest_xy,
+                              tail_frames, W, H, _r)
+            if _p is not None:
+                x0, y0, x1b, y1b, a, col = _p
+                roi = frame[y0:y1b, x0:x1b]
+                roi[:] = np.clip(
+                    roi.astype(np.float32) * (1.0 - a) + col * a,
+                    0, 255,
+                ).astype(np.uint8)
             vw.write(frame)
     finally:
         cap.release()
