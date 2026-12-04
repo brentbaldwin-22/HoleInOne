@@ -313,6 +313,17 @@ check("...and a saved one only on an explicit start-over",
       /\(reseeded && seed/.test(prod)
       && /setReseeded\(true\)/.test(prod));
 
+console.log("\n6b. show work is reachable from the clip, not just the row");
+// The report is per RECORDING and lived only on the raw card at the
+// far left, so reading why a clip looks wrong meant finding the
+// recording it came from. The question is asked at the clip.
+check("the draft card opens the work report",
+      /onClick=\{\(\) => openWork\(c\.long_upload_id\)\}/.test(page));
+// AND THE RAW CARD KEEPS IT: a produce that fails writes no draft, so
+// the recording whose report matters most has no clip card at all.
+check("...and the raw card still does too",
+      /onClick=\{\(\) => openWork\(r\.id\)\}/.test(page));
+
 console.log("\n7. a missing angle says why");
 // A DISABLED BUTTON IS NOT AN ANSWER. Four reasons, four different
 // next moves, one identical-looking button.

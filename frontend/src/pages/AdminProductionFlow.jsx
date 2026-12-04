@@ -1572,6 +1572,28 @@ export default function AdminProductionFlow() {
                 })}>
           Draft Production
         </button>
+        {/* ── AND WHAT IT TOOK TO MAKE THIS ONE ──────────────────
+            The report is per RECORDING, and it was only reachable
+            from the raw card at the far left of the row — so reading
+            why a clip looks wrong meant finding the recording it came
+            from and going back for it. The question is asked here,
+            looking at the clip.
+
+            IT STAYS ON THE RAW CARD TOO, and not out of caution: a
+            produce that fails writes no draft, so on exactly the
+            recording whose report matters most there is no card here
+            to put the button on. */}
+        {c.long_upload_id != null && (
+          <button type="button" className="btn ghost small"
+                  disabled={acting === `work-${c.long_upload_id}`}
+                  title={"the four steps of this recording's produce, "
+                         + "where the time went, and what became of "
+                         + "every clip it wrote"}
+                  onClick={() => openWork(c.long_upload_id)}>
+            {acting === `work-${c.long_upload_id}`
+              ? "reading…" : "show work"}
+          </button>
+        )}
       </div>
       {c.cut_frames && (
         <div className="tiny muted" style={{ marginTop: 4 }}>
