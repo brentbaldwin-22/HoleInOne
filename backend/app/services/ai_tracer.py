@@ -2990,6 +2990,19 @@ def _robust_quadratic_fit(
     return last_coefs[0], last_coefs[1], rejected
 
 
+def _bbox_of(boxes):
+    """Union of (x0, y0, x1, y1) boxes, or None."""
+    boxes = [b for b in boxes if b is not None]
+    if not boxes:
+        return None
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def _overlaps(a, b):
+    return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+
+
 class _TracerLayers:
     """The tracer's picture, built once and extended a segment at a time.
 
@@ -3048,6 +3061,7 @@ class _TracerLayers:
         self.premult = np.zeros((H, W, 3), np.float32)
         self.k = max(5, (int(base * 4) | 1))
         self.baked = 1          # segments are (i-1, i); none drawn yet
+        self._g = None          # grouped runs, built once
         self.ok = True
 
     # ── a segment's fixed appearance ───────────────────────────────
@@ -3064,43 +3078,182 @@ class _TracerLayers:
     def _abucket(self, i):
         return max(0.2, min(1.0, round(self._fade(i) * 5) / 5.0))
 
+    def _groups(self):
+        """The same runs `_draw_dashed_tracer` builds, once.
+
+        Consecutive segments sharing (alpha bucket, thickness) are ONE
+        polyline. Per-segment `cv2.line` is not the same picture: it
+        leaves a rounded cap at every sample joint, which reads as a
+        beaded chain instead of a line. That is what the grouping was
+        written to fix, and drawing it the cheap way here brought it
+        straight back -- 127 levels of difference on the A/B.
+        """
+        if self._g is not None:
+            return self._g
+
+        def runs(key):
+            out = []
+            for i in range(1, len(self.shift)):
+                if self.frames[i] - self.frames[i - 1] > 2:
+                    out.append(None)        # a break, never joined
+                    continue
+                k = key(i)
+                if out and out[-1] is not None and out[-1][0] == k \
+                        and out[-1][1][-1] == i - 1:
+                    out[-1][1].append(i)
+                else:
+                    out.append((k, [i]))
+            return [g for g in out if g]
+
+        self._g = (
+            runs(lambda i: (self._abucket(i), self._core_t(i))),
+            runs(lambda i: (self._abucket(i),
+                            max(1, int(round(self._core_t(i) * 0.4))))),
+        )
+        return self._g
+
+    def _gbox(self, idxs, pad):
+        xs = [self.shift[i][0] for i in idxs] + [self.shift[idxs[0] - 1][0]]
+        ys = [self.shift[i][1] for i in idxs] + [self.shift[idxs[0] - 1][1]]
+        return (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
+
+    def _poly(self, canvas, idxs, colour, thickness, upto):
+        # Overlap one segment into the NEXT group, as the original
+        # does: OpenCV's thick strokes have flat caps, so back-to-back
+        # polylines on a curve leave a background wedge at every
+        # boundary.
+        ext = [i for i in idxs if i < upto]
+        if not ext:
+            return None
+        _nx = ext[-1] + 1
+        # NOT ACROSS A GAP. The original never could: the caller split
+        # the points into runs before drawing, so the array simply had
+        # no across-gap pair in it. This holds the whole list, so the
+        # overlap has to check -- bridging the clipped apex is the flat
+        # bar along the top of the screen that the gap rule exists to
+        # prevent.
+        if (_nx < min(len(self.shift), upto)
+                and self.frames[_nx] - self.frames[_nx - 1] <= 2):
+            ext.append(_nx)
+        pts = np.array([self.shift[ext[0] - 1]]
+                       + [self.shift[i] for i in ext], dtype=np.int32)
+        cv2.polylines(canvas, [pts], False, colour, thickness, cv2.LINE_AA)
+        return pts
+
     def _bake(self, n):
-        """Add segments up to point index n (exclusive)."""
+        """Bring the layers up to point index n (exclusive).
+
+        Only the TAIL is redrawn: a group's picture is fixed, so
+        everything before the last couple of groups is already right.
+        Two groups rather than one because a polyline reaches one
+        segment into its neighbour, so the join belongs to both.
+        """
         if n <= self.baked:
             return
-        lo, hi = self.baked, min(n, len(self.shift))
-        bx0 = by0 = 10 ** 9
-        bx1 = by1 = -1
-        for i in range(lo, hi):
-            # THE GAP RULE, unchanged: a jump of more than two frames
-            # is the clipped apex, and joining across it drew a flat
-            # bar along the top of the screen.
+        core_g, inner_g = self._groups()
+        lo = self.baked
+        self.baked = n
+
+        def touched(groups):
+            # The group holding segment lo-1 and everything after it.
+            # That is enough even though `_poly` reaches a segment
+            # into its neighbour: the frame a new group's first
+            # segment is baked, the previous group ends at exactly
+            # lo-1 and is picked up here, so its highlight is
+            # repainted over the new core's overlap.
+            #
+            # I widened this to lo-3 on a theory about those joins and
+            # it changed nothing, because nothing was wrong: the
+            # difference I was chasing was two H.264 encodes of the
+            # same pixels. The drawing is identical at every prefix —
+            # see `tracer_layers_test`.
+            return [g for g in groups
+                    if g[1][-1] >= lo - 1 and g[1][0] < n]
+
+        _c, _i = touched(core_g), touched(inner_g)
+        if not _c and not _i:
+            return
+        # ── THE TAIL IS REDRAWN, SO IT MUST FIRST BE ERASED ────────
+        #
+        # A group grows while it is the tail, so it is drawn again on
+        # every frame until it is complete -- and `cv2.line` with
+        # LINE_AA BLENDS with what is already there, so drawing the
+        # same stroke twice is not drawing it once. Left alone it built
+        # up: 110 levels against a cache that drew each group once.
+        #
+        # So the region is zeroed and everything in it drawn afresh.
+        # The set is CLOSED first: a group that merely overlaps the box
+        # would otherwise be redrawn with part of itself outside it,
+        # over pixels it had already laid down -- the same accumulation
+        # again, just moved. Growing the set until nothing new overlaps
+        # makes the box exactly what is inside it. The curve passes
+        # through any one group's box about once, so this settles at a
+        # handful; in the worst case it is the whole line, which is
+        # merely the old cost and still right.
+        _pad = int(self.base * 3) + 8
+
+        def _bx(g):
+            return self._gbox(g[1], _pad)
+
+        _sel = {id(g): g for g in (_c + _i)}
+        _box = _bbox_of([_bx(g) for g in _sel.values()])
+        if _box is not None:
+            for _ in range(8):
+                _add = [g for g in (core_g + inner_g)
+                        if id(g) not in _sel and g[1][0] < n
+                        and _overlaps(_bx(g), _box)]
+                if not _add:
+                    break
+                for g in _add:
+                    _sel[id(g)] = g
+                _box = _bbox_of([_bx(g) for g in _sel.values()])
+            H0, W0 = self.fade.shape[:2]
+            zx0, zy0 = max(0, _box[0]), max(0, _box[1])
+            zx1, zy1 = min(W0, _box[2]), min(H0, _box[3])
+            if zx1 > zx0 and zy1 > zy0:
+                self.line[zy0:zy1, zx0:zx1] = 0
+                self.fade[zy0:zy1, zx0:zx1] = 0.0
+                _ids = set(_sel)
+                _c = [g for g in core_g if id(g) in _ids]
+                _i = [g for g in inner_g if id(g) in _ids]
+        box = [10 ** 9, 10 ** 9, -1, -1]
+
+        def grow(pts, pad):
+            if pts is None:
+                return
+            box[0] = min(box[0], int(pts[:, 0].min()) - pad)
+            box[1] = min(box[1], int(pts[:, 1].min()) - pad)
+            box[2] = max(box[2], int(pts[:, 0].max()) + pad)
+            box[3] = max(box[3], int(pts[:, 1].max()) + pad)
+
+        # The glow is per-segment in the original too, so it stays so.
+        for i in range(max(1, lo), min(n, len(self.shift))):
             if self.frames[i] - self.frames[i - 1] > 2:
                 continue
             a, b = self.shift[i - 1], self.shift[i]
             _t = self._core_t(i)
-            _f = self._fade(i)
+            _w = max(4, int(round(_t * 2.8)))
             cv2.line(self.glow_raw, a, b,
-                     tuple(int(c * _f) for c in TRACER_GLOW_BGR),
-                     max(4, int(round(_t * 2.8))), cv2.LINE_AA)
-            cv2.line(self.line, a, b, TRACER_CORE_BGR, _t, cv2.LINE_AA)
-            cv2.line(self.line, a, b, TRACER_INNER_BGR,
-                     max(1, int(round(_t * 0.4))), cv2.LINE_AA)
-            cv2.line(self.fade, a, b, float(self._abucket(i)), _t + 6)
-            _m = max(4, int(round(_t * 2.8))) + 2
-            bx0 = min(bx0, min(a[0], b[0]) - _m)
-            by0 = min(by0, min(a[1], b[1]) - _m)
-            bx1 = max(bx1, max(a[0], b[0]) + _m)
-            by1 = max(by1, max(a[1], b[1]) + _m)
-        self.baked = hi
-        if bx1 < 0:
+                     tuple(int(c * self._fade(i)) for c in TRACER_GLOW_BGR),
+                     _w, cv2.LINE_AA)
+            grow(np.array([a, b], dtype=np.int32), _w + 2)
+        # CORES FIRST, THEN INNERS, which is the original's order and
+        # the reason the highlight is never overpainted at a join.
+        for (_a, t), idxs in _c:
+            grow(self._poly(self.line, idxs, TRACER_CORE_BGR, t, n), t + 2)
+        for (_a, t), idxs in _i:
+            grow(self._poly(self.line, idxs, TRACER_INNER_BGR, t, n), t + 2)
+        # The fade map, ascending alpha so an overlap keeps the higher
+        # opacity -- again the original's rule.
+        for (_a, t), idxs in sorted(_c, key=lambda g: g[0][0]):
+            grow(self._poly(self.fade, idxs, float(_a), t + 6, n), t + 8)
+        if box[2] < 0:
             return
         H, W = self.fade.shape[:2]
-        bx0, by0 = max(0, bx0), max(0, by0)
-        bx1, by1 = min(W, bx1), min(H, by1)
+        bx0, by0 = max(0, box[0]), max(0, box[1])
+        bx1, by1 = min(W, box[2]), min(H, box[3])
         if bx1 <= bx0 or by1 <= by0:
             return
-        # ── the blur, in place over the dirty rect ──────────────────
         r = self.k // 2
         gx0, gy0 = max(0, bx0 - self.k), max(0, by0 - self.k)
         gx1, gy1 = min(W, bx1 + self.k), min(H, by1 + self.k)
@@ -3110,7 +3263,6 @@ class _TracerLayers:
         ix1, iy1 = min(bx1 + r, gx1), min(by1 + r, gy1)
         self.glow[iy0:iy1, ix0:ix1] = _b[iy0 - gy0:iy1 - gy0,
                                          ix0 - gx0:ix1 - gx0]
-        # ── and the composite constants over the same rect ──────────
         _ll = self.line[by0:by1, bx0:bx1]
         _cov = _ll.max(axis=2).astype(np.float32) / 255.0
         _m = (_cov * self.fade[by0:by1, bx0:bx1])[..., None]
@@ -6343,6 +6495,9 @@ def render_tracer_video(
         info["error"] = "VideoWriter failed to open output path"
         return info
 
+    # Built on the first frame that draws, then extended. See
+    # `_TracerLayers`.
+    _tlayers = None
     rest_xy: tuple[int, int] | None = None
     if ball_rest_xy_native is not None:
         rest_xy = (
@@ -6432,16 +6587,43 @@ def render_tracer_video(
                     prev_f = f
                 if len(cur) >= 2:
                     runs.append((cur_start, cur))
-                for run_off, run in runs:
-                    # Pass the full final point count AND this run's
-                    # start index so the taper and the origin fade-in
-                    # stay anchored to the whole line as it builds
-                    # frame-by-frame.
-                    _draw_dashed_tracer(
-                        frame, run,
-                        total_points=len(smoothed_points),
-                        offset_points=run_off,
+                # ── ONE PICTURE, EXTENDED, NOT REDRAWN ─────────────
+                #
+                # `visible` is always a PREFIX of the smoothed points,
+                # and a segment's thickness and fade depend only on
+                # its absolute position in the finished line -- so
+                # frame N's tracer is frame N-1's with one more
+                # segment on it. `_TracerLayers` keeps the layers and
+                # extends them; the per-frame work is the composite
+                # onto the live frame, which is the only thing that
+                # actually differs. The runs above still decide where
+                # the line breaks; the layers apply the same rule.
+                #
+                # Falls back to the old redraw if the layers could not
+                # be built, so a shape nobody anticipated costs speed
+                # rather than the tracer.
+                if _tlayers is None and smoothed_points:
+                    _tlayers = _TracerLayers(
+                        height, width,
+                        [(int(round(x)), int(round(y)))
+                         for _f, x, y in smoothed_points],
+                        [f for f, _x, _y in smoothed_points],
+                        len(smoothed_points),
+                        max(3.5, height * 0.008),
                     )
+                if _tlayers is not None and _tlayers.ok:
+                    _tlayers.draw(frame, len(visible))
+                else:
+                    for run_off, run in runs:
+                        # Pass the full final point count AND this
+                        # run's start index so the taper and the
+                        # origin fade-in stay anchored to the whole
+                        # line as it builds frame-by-frame.
+                        _draw_dashed_tracer(
+                            frame, run,
+                            total_points=len(smoothed_points),
+                            offset_points=run_off,
+                        )
                 # Resting-ball indicator at the origin removed too — operator
                 # wants nothing but the smoothed tracer line in the final
                 # production output. rest_xy is still threaded through the
