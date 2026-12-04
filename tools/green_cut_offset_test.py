@@ -61,12 +61,22 @@ try:
     # THE RIG IN THE REPORT: the green starts ten seconds after the
     # tee, so a strike at tee 40 is at green 30.
     A._d3_green_delta_sec = FakeDelta(10.0)
+    # ...PLUS THE MARGIN. The green half is the DERIVED one -- carried
+    # across by the offset and the two files' hole maps -- so it is
+    # the half that can land in the wrong place, and when it does the
+    # ball leaves frame or lands after the clip ends. It is cut wider
+    # than the tee deliberately. Expressed against the constants
+    # rather than against numbers, so tuning the margin does not make
+    # this file wrong about the thing it is actually testing: where
+    # the window is CENTRED.
+    PRE, POST = F.FLOW_GREEN_PAD_PRE_SEC, F.FLOW_GREEN_PAD_POST_SEC
     a, b, src = F._green_window(None, Row(), 36.0, 48.0)
-    check("tee 36-48 becomes green 26-38", (a, b), (26.0, 38.0))
+    check("tee 36-48 becomes green 26-38", (a + PRE, b - POST), (26.0, 38.0))
     check("...and says where the offset came from", src, "camera_event")
     # AND THE WINDOW KEEPS ITS LENGTH. It is the same twelve seconds
     # of wall clock, read off a file that starts later.
-    check("...the same twelve seconds", round(b - a, 2), 12.0)
+    check("...the same twelve seconds", round(b - a - PRE - POST, 2), 12.0)
+    check("...cut wider than the tee's, which needs no slack", b - a > 12.0)
 
     # THE OTHER DIRECTION, because a rig can be wired either way: a
     # green that started FIRST has a negative delta and the window
@@ -74,22 +84,24 @@ try:
     A._d3_green_delta_sec = FakeDelta(-4.0)
     a2, b2, _ = F._green_window(None, Row(), 36.0, 48.0)
     check("a green that started first moves the other way",
-          (a2, b2), (40.0, 52.0))
+          (a2 + PRE, b2 - POST), (40.0, 52.0))
 
     # A SWING EARLY IN THE RECORDING would land before the green file
     # begins. Clamped to its first frame rather than handed a
     # negative seek, which ffmpeg reads as zero anyway and nothing
-    # would have said so.
+    # would have said so. The margin must not reintroduce one.
     A._d3_green_delta_sec = FakeDelta(10.0)
     a3, b3, _ = F._green_window(None, Row(), 2.0, 14.0)
     check("a strike before the green started clamps to its first frame",
-          (a3, b3), (0.0, 4.0))
+          (a3, b3 - POST), (0.0, 4.0))
+    check("...and the margin does not push it negative", a3 >= 0.0)
 
     # NO OFFSET IS AN OFFSET OF ZERO, which is the old behaviour and
     # is right when the two files really did start together.
     A._d3_green_delta_sec = FakeDelta(0.0, "assumed_zero")
     a4, b4, src4 = F._green_window(None, Row(), 36.0, 48.0)
-    check("no information leaves the window alone", (a4, b4), (36.0, 48.0))
+    check("no information leaves the window alone",
+          (a4 + PRE, b4 - POST), (36.0, 48.0))
     check("...and says it was assumed", src4, "assumed_zero")
 
     # AND A HELPER THAT THROWS MUST NOT LOSE THE TEE ANGLE TOO.
@@ -98,8 +110,13 @@ try:
 
     A._d3_green_delta_sec = _boom
     a5, b5, src5 = F._green_window(None, Row(), 36.0, 48.0)
-    check("an unreadable offset still cuts", (a5, b5), (36.0, 48.0))
+    check("an unreadable offset still cuts",
+          (a5 + PRE, b5 - POST), (36.0, 48.0))
     check("...and says so rather than claiming sync", src5, "unreadable")
+    # THE CUTS MOST LIKELY TO BE WRONG get the margin too -- they are
+    # the last ones that should be cut tight.
+    check("...and is cut wide, being the likeliest to be misplaced",
+          b5 - a5 > 12.0)
 finally:
     A._d3_green_delta_sec = _real
 

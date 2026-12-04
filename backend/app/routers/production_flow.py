@@ -1298,6 +1298,29 @@ def flow_raw(course_id: int = 0, limit: int = 40, offset: int = 0,
 FLOW_CUT_PRE_SEC = 4.0
 FLOW_CUT_POST_SEC = 8.0
 
+# ── SLACK ON THE GREEN HALF, AND ONLY THE GREEN HALF ──────────────
+#
+# The tee cut is made where the strike was HEARD, in the tee file's
+# own seconds, so it needs no slack: the shot is at FLOW_CUT_PRE_SEC
+# by construction. The green cut is the one that is DERIVED -- carried
+# across by the tee->green offset and, now, the two files' hole maps
+# -- so it is the one that can be wrong, and a green cut that is wrong
+# has the ball leaving frame or landing after the clip ends.
+#
+# Widening it is not a fix and is not pretending to be one; the
+# conversion is the fix. This is the margin that keeps a mis-carried
+# cut USABLE instead of lost, which matters most for the recordings
+# already in the app: they were uploaded before the Pis measured any
+# hole map, so nothing can place their green cuts exactly, and the
+# only thing that helps is giving the operator room to work in.
+#
+# Separate numbers on purpose. Landing late is the commoner and
+# costlier miss -- the strike is at the start of the green cut and the
+# ball is in the air for the rest of it -- so the tail is worth more
+# than the head.
+FLOW_GREEN_PAD_PRE_SEC = 4.0
+FLOW_GREEN_PAD_POST_SEC = 6.0
+
 # ITS OWN FOLDER, NOT THE TEST CUTTER'S. `_testcuts` is scratch -- every
 # test-cut run wipes the previous one's files -- and a flow cut has to
 # outlive the next time somebody presses Test Cut.
@@ -1327,8 +1350,23 @@ def _green_window(db, row, a: float, b: float):
     Returns (start, end, source) with the source named so a cut that
     still looks wrong says whether the offset was measured off two
     wall clocks or assumed to be zero.
+
+    THE WINDOW IS WIDER THAN THE TEE'S, deliberately, by
+    FLOW_GREEN_PAD_PRE_SEC / FLOW_GREEN_PAD_POST_SEC -- so a green cut
+    logged as 12s against a 12s tee cut is the bug, not the 22s one.
+    The tee cut is made where the strike was heard and needs no slack;
+    this one is derived, so it is the one that can land wrong, and the
+    margin keeps it usable rather than lost. See the constants.
     """
     from .admin import _d3_green_delta_sec, _d3_tee_to_green
+
+    def _pad(_x, _y, _why):
+        # APPLIED ON EVERY PATH OUT, including the two that could not
+        # read the offset. Those are the cuts MOST likely to be in the
+        # wrong place, so they are the last ones that should be cut
+        # tight.
+        return (max(0.0, _x - FLOW_GREEN_PAD_PRE_SEC),
+                _y + FLOW_GREEN_PAD_POST_SEC, _why)
 
     try:
         delta, src = _d3_green_delta_sec(db, row)
@@ -1339,7 +1377,7 @@ def _green_window(db, row, a: float, b: float):
         log.warning("flow: could not read the green offset for %s (%s) "
                     "— cutting the green at the tee's own seconds",
                     row.id, exc)
-        return a, b, "unreadable"
+        return _pad(a, b, "unreadable")
     # ── ...AND THROUGH REAL TIME, NOT STRAIGHT ACROSS ──────────────
     #
     # Subtracting the offset is right only while both files' clocks
@@ -1363,7 +1401,7 @@ def _green_window(db, row, a: float, b: float):
         log.warning("flow: could not read the hole maps for %s (%s) — "
                     "placing the green cut on the offset alone", row.id, exc)
         _d = float(delta or 0.0)
-        return max(0.0, a - _d), max(0.0, b - _d), src
+        return _pad(max(0.0, a - _d), max(0.0, b - _d), src)
     if _clamped:
         # The instant exists; the GREEN footage of it does not. Worth
         # saying out loud -- the cut still lands, on the first frame
@@ -1371,7 +1409,7 @@ def _green_window(db, row, a: float, b: float):
         log.warning("flow: upload %s — the green camera was not recording "
                     "at the start of this cut; entering at the first frame "
                     "after the gap (%.2fs)", row.id, _ga)
-    return _ga, _gb, src
+    return _pad(_ga, _gb, src)
 
 
 def _mirror_cut(*names) -> None:
