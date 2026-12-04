@@ -841,6 +841,20 @@ def link_produced_cut(db, *, upload, idx, clip, start_sec=None, end_sec=None,
 
 # ── COLUMN 1: THE RAW RECORDINGS ───────────────────────────────────
 
+def _green_delta_fields(db, row) -> dict:
+    """The tee->green offset and where it came from. Never raises."""
+    if not getattr(row, "green_filename", None):
+        return {}
+    try:
+        from .admin import _d3_green_delta_sec
+        _d, _src = _d3_green_delta_sec(db, row)
+        return {"green_delta_sec": round(float(_d), 2),
+                "green_delta_source": str(_src)}
+    except Exception as exc:  # noqa: BLE001
+        log.debug("flow: no green delta for upload %s: %s", row.id, exc)
+        return {}
+
+
 def _raw_row(db, row, info_of) -> dict:
     """One recording, with what the operator needs to judge it.
 
@@ -878,6 +892,19 @@ def _raw_row(db, row, info_of) -> dict:
         "green_url": _green,
         "has_green": bool(row.green_filename),
         "processing_status": row.processing_status,
+        # ── THE OFFSET EVERY GREEN CUT IS RECKONED FROM ────────────
+        #
+        # `green_time = tee_time - delta`, so this one number decides
+        # where every green cut on this recording lands. When it is
+        # wrong the cut is wrong by exactly that much, and until now
+        # the only place it appeared was inside the edit wizard, one
+        # recording at a time -- so "the green cuts are inconsistent"
+        # could not be checked against the thing that makes them
+        # inconsistent.
+        #
+        # On the row, next to the recording, where a bad one can be
+        # spotted by reading down the column.
+        **_green_delta_fields(db, row),
         # WHETHER THERE IS WORK TO SHOW, and when it was done. The
         # report itself is not sent with the list -- it is the biggest
         # thing on the row and nobody is reading it until they ask --

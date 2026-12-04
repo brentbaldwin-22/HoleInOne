@@ -12307,6 +12307,16 @@ def _saved_green_track(row, slot: int, fps: float | None = None):
         log.debug("saved green track for slot %s: %s", slot, exc)
         return None
 
+def _green_frame_size(path):
+    """(w, h) of a video, or None. Never raises."""
+    try:
+        _i = probe_video_info(Path(path)) or {}
+        _w, _h = int(_i.get("width") or 0), int(_i.get("height") or 0)
+        return (_w, _h) if _w > 0 and _h > 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
                         green_sec=None,
                         saved_track=None):
@@ -12415,6 +12425,32 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
         # 18.2s of the 184s on swing 1001 of #2031.
         _nf = (int(round(float(green_sec) * _gfps))
                if green_sec and _gfps > 0 else None)
+        # ── A LAYER, NOT A SECOND COPY OF THE GREEN ────────────────
+        #
+        # Drawing onto the green half decoded 360 frames of 1080p60 and
+        # re-encoded all of them to put pixels on about forty, and the
+        # composite then decoded and re-encoded the result. The blend
+        # never read the frame, so the comet is written on its own and
+        # the composite -- which was always going to re-encode the
+        # green -- lays it on. One pass instead of two.
+        #
+        # Falls back to drawing when the layer cannot be made, so a
+        # shape nobody anticipated costs speed rather than the comet.
+        _sz = _green_frame_size(green_path)
+        _layer = None
+        if _sz and _nf:
+            with _pt("green_comet"):
+                _layer = gf.render_comet_layer(
+                    Path(str(green_seg) + ".comet"), pts, _first, _sz, _nf)
+            if _layer.get("ok"):
+                _layer["fps"] = _gfps
+                log.info("d3 produce: swing %s green comet — %d frames as "
+                         "a layer from offset %d", idx, _layer["count"],
+                         _layer["first_offset"])
+                return {"track": pts, "layer": _layer}
+            log.info("d3 produce: swing %s comet layer: %s — drawing it "
+                     "onto the green instead", idx,
+                     _layer.get("why") or "no frames")
         with _pt("green_comet"):
             _ok_comet = gf.render_comet(green_path, green_seg, pts, _first,
                                         seek_to=_first, n_frames=_nf)
@@ -12426,7 +12462,7 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
             "(segment starts at f%d)",
             idx, len(pts), pts[0]["frame"], pts[-1]["frame"], _first,
         )
-        return pts
+        return {"track": pts, "layer": None}
     except Exception as exc:  # noqa: BLE001
         log.warning("d3 produce: swing %s green comet failed: %s", idx, exc)
         return None
@@ -40831,6 +40867,9 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
 
             final = CLIPS_DIR / f"d3prod-{row.id}-{tok}-{i}.mp4"
             green_seg = None
+            # Set only where a comet is drawn; read at the splice, which
+            # every path reaches.
+            _glayer = None
             if green_path is not None:
                 # The real instant at the cutover is t1 on the tee
                 # clock; on the green clock that same instant is
@@ -40889,13 +40928,18 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                             row, _slot,
                             float(probe_fps(green_path) or 0.0)
                             if green_path else None)
-                        _gcomet = _render_green_comet(
+                        _gres = _render_green_comet(
                             green_path, green_seg, g0,
                             (landing or {}).get("sec"),
                             (landing or {}).get("xy"), i,
                             green_sec=_green_sec,
                             saved_track=_saved_gt,
-                        )
+                        ) or {}
+                        _gcomet = _gres.get("track")
+                        # When the comet came back as a layer the green
+                        # half is still the RAW recording: there is no
+                        # cut of it, and the composite does the seek.
+                        _glayer = _gres.get("layer")
                         if _gcomet:
                             _green_track = _gcomet
                         # ── AND THE PLAIN CUT ONLY IF NOTHING DREW ──
@@ -40905,7 +40949,7 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                         # descent there is nothing left for ffmpeg to
                         # cut. On one without, this is the cut that
                         # always ran -- it just no longer runs twice.
-                        if not green_seg.exists():
+                        if _glayer is None and not green_seg.exists():
                             if not cut_segment(
                                 green_path, green_seg, g0,
                                 g0 + _green_sec,
@@ -40946,9 +40990,22 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                         )
 
             if green_seg is not None:
+                # ── THE GREEN HALF, AND HOW IT GETS ITS COMET ──────
+                #
+                # With a layer there is no cut of the green to hand
+                # over: the composite seeks the recording itself and
+                # overlays the comet while it is re-encoding, which it
+                # was going to do anyway. Without one, `green_seg` is
+                # the file that was cut or drawn, exactly as before.
+                _gsrc = green_path if _glayer else green_seg
                 if not splice_impact_clip(
-                    _tee, tee_video_dur, green_seg, _green_sec, final,
+                    _tee, tee_video_dur, _gsrc, _green_sec, final,
                     audio_path=_audio_from, audio_start_sec=_audio_at,
+                    green_start_sec=(g0 if _glayer else 0.0),
+                    comet_pattern=(_glayer or {}).get("pattern"),
+                    comet_offset_sec=(
+                        (_glayer["first_offset"] / float(_glayer["fps"]))
+                        if _glayer and _glayer.get("fps") else 0.0),
                 ):
                     raise RuntimeError("composite splice failed")
             else:

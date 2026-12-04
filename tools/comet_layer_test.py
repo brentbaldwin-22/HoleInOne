@@ -63,6 +63,26 @@ check("the overlay runs in RGB, like the drawn version",
 check("...and before the scale, like the drawn version",
       _s.index("[gb][cm]overlay") < _s.index("[gc]scale"))
 
+print("\n2b. and the produce takes that path")
+_adm = (ROOT / "backend/app/routers/admin.py").read_text()
+check("the comet helper returns the layer with the track",
+      '"track": pts, "layer": _layer' in _adm)
+check("...and the caller unpacks both",
+      '_gcomet = _gres.get("track")' in _adm
+      and '_glayer = _gres.get("layer")' in _adm)
+check("with a layer, the composite gets the RAW green and its offset",
+      "_gsrc = green_path if _glayer else green_seg" in _adm
+      and "green_start_sec=(g0 if _glayer else 0.0)" in _adm)
+check("...and the cut is skipped, since there is nothing to cut",
+      "if _glayer is None and not green_seg.exists():" in _adm)
+check("`_glayer` exists on every path that reaches the splice",
+      _adm.index("_glayer = None") < _adm.index("_gsrc = green_path"))
+# AND IT STILL FALLS BACK. A shape nobody anticipated should cost
+# speed, not the comet.
+check("drawing onto the green is still there as a fallback",
+      "_ok_comet = gf.render_comet(green_path, green_seg, pts, _first,"
+      in _adm)
+
 if not video.have_ffmpeg():
     print("\n(ffmpeg missing — the pictures are not compared)")
 else:

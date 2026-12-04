@@ -1236,6 +1236,26 @@ export default function AdminProductionFlow() {
               onClick={() => setRestFor(r)}>
         ◎ find ball on green
       </button>
+      {/* ── THE OFFSET EVERY GREEN CUT IS RECKONED FROM ──────────
+          `green_time = tee_time − delta`, so this one number decides
+          where every green cut on this recording lands, and a wrong
+          one is wrong by exactly that much. It lived inside the edit
+          wizard, one recording at a time, so "the green cuts are
+          inconsistent" could not be read against the thing that makes
+          them so. Down the column, a bad one stands out. */}
+      {r.green_delta_sec != null && (
+        <div className="tiny" style={{ marginTop: 4 }}>
+          <span className="muted">tee→green offset </span>
+          <b>{r.green_delta_sec > 0 ? "+" : ""}{r.green_delta_sec}s</b>
+          <span className={/assumed/.test(r.green_delta_source || "")
+            ? "err-text" : "muted"}>
+            {" "}· {r.green_delta_source}
+            {/assumed/.test(r.green_delta_source || "")
+              ? " — nothing measured it, so the green is cut at the "
+                + "tee's own seconds" : ""}
+          </span>
+        </div>
+      )}
       <button type="button" className="btn ghost small"
               style={{ marginTop: 5, width: "100%" }}
               title={"the thresholds and the audio lag the next run of "

@@ -69,8 +69,12 @@ check("the comet is handed the recording and the window",
 # green half that used to land in "everything else".
 check("...and timed, not left in the remainder",
       'with _pt("green_comet")' in _adm)
-check("the cut runs only when nothing was drawn",
-      "if not green_seg.exists():" in _adm)
+# STRICTER NOW: the comet usually comes back as a transparent LAYER,
+# and then there is no cut of the green at all — the composite seeks
+# the recording and overlays while it re-encodes. The cut is what is
+# left when neither a layer nor a drawn comet produced a green half.
+check("the cut runs only when nothing else produced a green",
+      "if _glayer is None and not green_seg.exists():" in _adm)
 check("...and is still the same cut it always was",
       "cut_segment(\n                                green_path, green_seg, g0,"
       in _adm)
