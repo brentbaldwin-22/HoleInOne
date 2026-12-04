@@ -729,6 +729,7 @@ class BackendClient:
         recording_started_at: float | None = None,
         retries: int = 5,
         timeout: int = 180,
+        gaps: list | None = None,
     ) -> dict:
         # SIZE AND THROUGHPUT, MEASURED. When a clip never arrives the
         # only thing in the log is "network error", and the admin card
@@ -760,6 +761,17 @@ class BackendClient:
             if _off is not None:
                 data["clock_offset_sec"] = repr(float(_off))
                 data["clock_error_sec"] = repr(float(_err or 0.0))
+        # WHERE THIS FILE'S HOLES ARE. The stream-copy ring concatenates
+        # one-second segments, so a segment the ring never wrote leaves
+        # no trace -- the file runs contiguously over the hole and
+        # "t seconds in" stops meaning "t seconds after it started".
+        # The backend places the green cut by exactly that conversion,
+        # so without this it walks off the strike by however much is
+        # missing. `None` means unmeasured and is simply not sent; `[]`
+        # means measured and clean, and IS sent, because the two are
+        # different claims.
+        if gaps is not None:
+            data["gaps"] = json.dumps(gaps)
 
         # Hand _retry a factory so it re-opens the file for each attempt.
         # The tee's clips are larger than the green's and can stall long
@@ -819,6 +831,7 @@ class BackendClient:
         session_id: str,
         video_path: Path,
         recording_started_at: float | None = None,
+        gaps: list | None = None,
         chunk_bytes: int = 512 * 1024,
         chunk_max: int = 0,
         chunk_timeout: int = 45,
@@ -1033,6 +1046,17 @@ class BackendClient:
             if _off is not None:
                 data["clock_offset_sec"] = repr(float(_off))
                 data["clock_error_sec"] = repr(float(_err or 0.0))
+        # WHERE THIS FILE'S HOLES ARE. The stream-copy ring concatenates
+        # one-second segments, so a segment the ring never wrote leaves
+        # no trace -- the file runs contiguously over the hole and
+        # "t seconds in" stops meaning "t seconds after it started".
+        # The backend places the green cut by exactly that conversion,
+        # so without this it walks off the strike by however much is
+        # missing. `None` means unmeasured and is simply not sent; `[]`
+        # means measured and clean, and IS sent, because the two are
+        # different claims.
+        if gaps is not None:
+            data["gaps"] = json.dumps(gaps)
         out = self._retry(
             "POST", "/upload-complete", data=data, timeout=60, retries=3,
         )
@@ -1423,7 +1447,8 @@ class BackgroundUploader(threading.Thread):
     def enqueue(self, session_id: str, clip_path: Path,
                 recording_started_at: Optional[float],
                 real_fps: Optional[float] = None,
-                precompressed: bool = False) -> None:
+                precompressed: bool = False,
+                gaps: Optional[list] = None) -> None:
         """Hand a finished clip to the worker and return at once.
 
         `real_fps` (measured delivered rate) re-clocks the clip during
@@ -1435,10 +1460,18 @@ class BackgroundUploader(threading.Thread):
         would spend an ffmpeg pass to produce a second-generation copy of
         a first-generation file. The spool's existing retry ladder still
         applies: a clip that keeps failing is re-encoded smaller, because
-        at that point losing quality beats losing the clip."""
+        at that point losing quality beats losing the clip.
+
+        `gaps` is this clip's hole map from the stream-copy ring --
+        [[file_offset_sec, missing_sec], ...] -- which the backend
+        needs to turn a position in this file back into a real
+        instant. None means nobody measured (the decode path, which
+        fills its own gaps as it encodes); [] means measured and
+        clean. Those are different answers and must not collapse into
+        one, or an unmeasured clip would read as a perfect one."""
         self._q.put(
             (session_id, clip_path, recording_started_at, real_fps,
-             bool(precompressed)),
+             bool(precompressed), gaps),
         )
         depth = self._q.qsize()
         if depth > 1:
@@ -1448,7 +1481,8 @@ class BackgroundUploader(threading.Thread):
 
     def _spool(self, session_id: str, clip_path: Path,
                ts: Optional[float], tries: int,
-               compressed: bool = True) -> bool:
+               compressed: bool = True,
+               gaps: Optional[list] = None) -> bool:
         """Park a failed clip for a later attempt. True if it was kept."""
         if self.spool_dir is None or not clip_path.exists():
             return False
@@ -1458,6 +1492,12 @@ class BackgroundUploader(threading.Thread):
             dest.with_suffix(".json").write_text(json.dumps({
                 "session_id": session_id,
                 "recording_started_at": ts,
+                # THE HOLE MAP TRAVELS WITH THE CLIP. A spooled clip is
+                # retried hours later from this file alone; dropping the
+                # map here would land a holed clip on the backend looking
+                # perfectly clean, which is the exact arithmetic this
+                # whole path exists to protect.
+                "gaps": gaps,
                 "tries": int(tries),
                 # What it is currently encoded at, so repeated failures
                 # can step it down instead of retrying the same bytes.
@@ -1755,12 +1795,13 @@ class BackgroundUploader(threading.Thread):
         return SHRINK_AFTER_TRIES * 3 if self.chunked else SHRINK_AFTER_TRIES
 
     def _deliver(self, session_id: str, clip_path: Path, ts: Optional[float],
-                 retries: int, timeout: int) -> dict:
+                 retries: int, timeout: int,
+                 gaps: Optional[list] = None) -> dict:
         """One delivery of an already-compressed clip. Raises on failure."""
         if not self.chunked:
             return self.client.upload_event(
                 session_id, clip_path, recording_started_at=ts,
-                retries=retries, timeout=timeout,
+                retries=retries, timeout=timeout, gaps=gaps,
             )
         # `timeout` x `retries` is the budget the caller already sized for
         # this clip's place in the queue; chunked spends it as ONE deadline
@@ -1776,7 +1817,7 @@ class BackgroundUploader(threading.Thread):
             self._save_kbps()
 
         return self.client.upload_event_chunked(
-            session_id, clip_path, recording_started_at=ts,
+            session_id, clip_path, recording_started_at=ts, gaps=gaps,
             chunk_bytes=self._chunk_now,
             # Start where the link left us, but allow the climb back to
             # the CONFIGURED size rather than to wherever we were beaten
@@ -1876,7 +1917,7 @@ class BackgroundUploader(threading.Thread):
 
     def _send(self, session_id: str, clip_path: Path, ts: Optional[float],
               real_fps: Optional[float], compress: bool, retries: int,
-              timeout: int) -> bool:
+              timeout: int, gaps: Optional[list] = None) -> bool:
         # Bytes this attempt banked on the server, for _note_result. Zero
         # on the whole-file path, which has no partial state to speak of.
         self._last_progress = 0
@@ -1900,7 +1941,7 @@ class BackgroundUploader(threading.Thread):
         for _pass in (0, 1):
             try:
                 result = self._deliver(
-                    session_id, clip_path, ts, retries, timeout,
+                    session_id, clip_path, ts, retries, timeout, gaps,
                 )
             except UnattachableClip as exc:
                 if _pass == 0:
@@ -1943,7 +1984,7 @@ class BackgroundUploader(threading.Thread):
         while not self._stop.is_set():
             try:
                 (session_id, clip_path, ts, real_fps,
-                 _precompressed) = self._q.get(timeout=0.5)
+                 _precompressed, _gaps) = self._q.get(timeout=0.5)
                 # DECIDED ONCE, for every path this clip can take. The
                 # four sites below have to agree about whether this file
                 # has been re-encoded, and computing it four times is how
@@ -2036,7 +2077,7 @@ class BackgroundUploader(threading.Thread):
                         _backlog, clip_path.name,
                     )
                 self._spool(session_id, clip_path, ts, tries=0,
-                            compressed=_want_compress)
+                            compressed=_want_compress, gaps=_gaps)
                 try:
                     clip_path.unlink(missing_ok=True)
                 except Exception:
@@ -2053,6 +2094,7 @@ class BackgroundUploader(threading.Thread):
             _t_send = time.time()
             try:
                 ok = self._send(session_id, clip_path, ts, real_fps,
+                                gaps=_gaps,
                                 compress=_want_compress,
                                 retries=_tries, timeout=_to)
             finally:
@@ -2070,7 +2112,7 @@ class BackgroundUploader(threading.Thread):
             # Spooling an orphan would park a clip nothing can ever accept.
             if not ok and not self._last_orphaned:
                 self._spool(session_id, clip_path, ts, tries=_tries,
-                            compressed=_want_compress)
+                            compressed=_want_compress, gaps=_gaps)
             try:
                 clip_path.unlink(missing_ok=True)
             except Exception:
@@ -2158,6 +2200,7 @@ class BackgroundUploader(threading.Thread):
         ok = self._send(
             meta.get("session_id") or path.stem, path,
             meta.get("recording_started_at"), None,
+            gaps=meta.get("gaps"),
             compress=not meta.get("compressed"), retries=1,
             timeout=self.patient_timeout,
         )
@@ -2253,11 +2296,11 @@ class BackgroundUploader(threading.Thread):
         while True:
             try:
                 (session_id, clip_path, ts, _fps,
-                 _pre) = self._q.get_nowait()
+                 _pre, _gaps) = self._q.get_nowait()
             except queue.Empty:
                 break
             if self._spool(session_id, clip_path, ts, tries=0,
-                           compressed=not _pre):
+                           compressed=not _pre, gaps=_gaps):
                 n += 1
             try:
                 clip_path.unlink(missing_ok=True)

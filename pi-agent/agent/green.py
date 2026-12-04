@@ -377,7 +377,8 @@ class GreenAgent:
             log.warning("could not cut the green ring (%s)", res.get("why"))
             return False
         self.uploader.enqueue(session_id, clip_path, res["start"],
-                              real_fps=None, precompressed=True)
+                              real_fps=None, precompressed=True,
+                              gaps=res.get("gaps"))
         # IMPACT, NOT AUDIO. This green has no microphone and its
         # clips are silent; what was heard was the TEE's audio, and
         # this is the video cut around that instant. "AUDIO CUT" in a

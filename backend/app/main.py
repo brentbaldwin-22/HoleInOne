@@ -235,6 +235,11 @@ def _migrate() -> None:
             statements.append(
                 "ALTER TABLE camera_events ADD COLUMN swing_analysis JSON"
             )
+        for _c in ("tee_gaps", "green_gaps"):
+            if _c not in ce_cols:
+                statements.append(
+                    f"ALTER TABLE camera_events ADD COLUMN {_c} JSON"
+                )
         if "tee_box_roi_at_trigger" not in ce_cols:
             statements.append(
                 "ALTER TABLE camera_events "

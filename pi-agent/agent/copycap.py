@@ -98,6 +98,67 @@ def _seg_start(path: Path) -> Optional[float]:
     return dt.replace(tzinfo=None).timestamp()
 
 
+def gap_map(starts: "list[float]", segment_seconds: float) -> list:
+    """Where the holes are in a clip concatenated from `starts`.
+
+    Each entry is `[file_offset_sec, missing_sec]`: `missing_sec` of
+    wall-clock time are absent immediately BEFORE `file_offset_sec`,
+    which is the first frame after the hole. Segment i lands at
+    `i * segment_seconds` in the output because the concat lays the
+    segments end to end and `-reset_timestamps` re-bases each one.
+
+    The whole point is the conversion it enables. `wall = file +
+    everything missing before file` -- without the map, "t seconds
+    into this file" reads as "t seconds after it started", which
+    stops being true at the first hole and stays untrue for the rest
+    of the clip.
+
+    Returns [] for a clean run, which is the common case: a caller
+    must not be able to tell "no holes" from "nobody looked".
+    """
+    out: list[list[float]] = []
+    for i in range(1, len(starts)):
+        miss = (starts[i] - starts[i - 1]) - segment_seconds
+        # Half a segment of tolerance. The ring's writes jitter by
+        # milliseconds; rounding that up into a "hole" would shift
+        # every later frame by the jitter.
+        if miss > segment_seconds * 0.5:
+            out.append([round(i * segment_seconds, 3), round(miss, 3)])
+    return out
+
+
+def wall_offset(file_sec: float, gaps) -> float:
+    """How long after the file's first frame `file_sec` really is.
+
+    The inverse of what the concat did. Everything missing at or
+    before `file_sec` has to be added back, because the output closed
+    over each hole: a clip with four seconds gone at file offset 3
+    reaches its own second 3 a full seven seconds after it started.
+    """
+    out = float(file_sec)
+    for at, miss in (gaps or ()):
+        if at <= file_sec:
+            out += miss
+        else:
+            break
+    return out
+
+
+def slice_gaps(gaps, start_sec: float, end_sec: float) -> list:
+    """The hole map of a sub-cut taken from [start_sec, end_sec).
+
+    Offsets are re-based to the sub-cut's own first frame. A hole
+    sitting exactly AT `start_sec` is not in the sub-cut at all -- it
+    is before its first frame -- and belongs to that cut's start
+    stamp instead, which is why the bound is strict.
+    """
+    out = []
+    for at, miss in (gaps or ()):
+        if start_sec < at < end_sec:
+            out.append([round(at - start_sec, 3), miss])
+    return out
+
+
 class SegmentRing:
     """A rolling window of the camera's encoded video, on disk.
 
@@ -499,14 +560,22 @@ class SegmentRing:
         if not segs:
             return {"ok": False, "why": "ring is empty"}
 
-        chosen: list[Path] = []
+        # KEEP EACH SEGMENT'S WALL CLOCK, not just its path. The concat
+        # below lays the segments end to end, so a segment the ring
+        # never wrote leaves NO trace in the output -- the file's own
+        # timeline closes over the hole and runs contiguously. Which
+        # means file-time stops tracking wall-time at the first hole,
+        # and every consumer that treats "x seconds into this file" as
+        # "x seconds after it started" is quietly wrong from there on.
+        # The starts are what lets us say where the holes are.
+        chosen: list[tuple[Path, float]] = []
         for p in segs:
             s = _seg_start(p)
             if s is None:
                 continue
             e = s + self.segment_seconds
             if e > start_ts and s < end_ts:
-                chosen.append(p)
+                chosen.append((p, s))
         if not chosen:
             first, last = self.span()
             return {
@@ -515,8 +584,6 @@ class SegmentRing:
                         f"ring holds {first and first:.0f}..{last and last:.0f}"),
             }
 
-        actual_start = _seg_start(chosen[0]) or start_ts
-        actual_end = (_seg_start(chosen[-1]) or end_ts) + self.segment_seconds
 
         # COPY THE SEGMENTS ASIDE FIRST. The sweeper is deleting from
         # under us on another thread and a concat list that names a file
@@ -526,7 +593,8 @@ class SegmentRing:
         try:
             staging.mkdir(parents=True, exist_ok=True)
             parts: list[Path] = []
-            for i, p in enumerate(chosen):
+            kept: list[float] = []
+            for i, (p, _s) in enumerate(chosen):
                 dst = staging / f"{i:04d}.ts"
                 # A HARD LINK, NOT A COPY. The sweeper is unlinking from
                 # under us on another thread, and a link pins the inode
@@ -545,8 +613,18 @@ class SegmentRing:
                                   exc)
                         continue
                 parts.append(dst)
+                kept.append(_s)
             if not parts:
                 return {"ok": False, "why": "segments vanished before copy"}
+
+            # WHAT THE FILE ACTUALLY HOLDS, measured off the segments
+            # that survived the link above rather than off `chosen`. A
+            # segment the sweeper removed mid-extract is just as absent
+            # from the output as one the ring never wrote, and reading
+            # the last CHOSEN segment's clock would claim footage the
+            # concat does not contain.
+            actual_start = kept[0]
+            actual_end = kept[-1] + self.segment_seconds
 
             listing = staging / "list.txt"
             listing.write_text(
@@ -576,14 +654,38 @@ class SegmentRing:
             # of it is missing, because a clip with holes in it is a
             # thing an operator needs told, not left to discover.
             span = actual_end - actual_start
-            expected = max(1, int(round(span / self.segment_seconds)))
-            missing = max(0, expected - len(parts))
+            # WHERE THE HOLES ARE, not merely how many seconds are
+            # gone. A count tells an operator the clip is damaged; it
+            # does not let anything REPAIR the arithmetic, and the
+            # arithmetic is what breaks. The concat closes each hole,
+            # so from the first one onward "t seconds into this file"
+            # is no longer "t seconds after it started" -- it is t
+            # PLUS everything missing before it. The dual-camera cut
+            # is placed by exactly that conversion
+            # (`green = tee - delta`), so a hole in one file and not
+            # the other walks the green cut off the strike by the
+            # difference, which is how a golfer ended up hitting the
+            # ball 9 seconds into a 12-second green clip.
+            #
+            # Each entry is [file_offset_sec, missing_sec]: the hole
+            # sits immediately BEFORE that file offset, which is the
+            # first frame after it. Segment i lands at i *
+            # segment_seconds in the output because the concat lays
+            # them end to end.
+            gaps = gap_map(kept, self.segment_seconds)
+            # DERIVED FROM THE MAP, so the number and the map cannot
+            # disagree. This is the same quantity the old
+            # `expected - len(parts)` counted -- the sum of the jumps
+            # telescopes to span - len(kept) * segment_seconds -- but
+            # computed from the thing that now has to be right.
+            missing = round(sum(g[1] for g in gaps), 3)
             if missing:
                 log.warning(
-                    "copycap: %d of %d second(s) are missing from this clip "
-                    "-- the ring was not recording for part of the span "
-                    "(restarts so far: %d)",
-                    missing, expected, self._restarts,
+                    "copycap: %.0fs of this %.0fs clip are missing in %d "
+                    "hole(s) at %s -- the ring was not recording for part "
+                    "of the span (restarts so far: %d)",
+                    missing, span, len(gaps),
+                    ", ".join("%.0fs" % g[0] for g in gaps), self._restarts,
                 )
             return {
                 "ok": True,
@@ -598,6 +700,10 @@ class SegmentRing:
                 # between the two.
                 "span_seconds": round(span, 3),
                 "missing_seconds": missing,
+                # [[file_offset_sec, missing_sec], ...] -- see above.
+                # Empty on a clean extract, which is the common case
+                # and must stay indistinguishable from "no holes".
+                "gaps": gaps,
                 # What the caller asked for, so a log can show the slop.
                 "requested_start": start_ts,
                 "requested_end": end_ts,

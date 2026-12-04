@@ -48,7 +48,7 @@ from .common import (
     mux_audio_into_video,
 )
 from . import tee_roi
-from .copycap import SegmentRing
+from .copycap import SegmentRing, slice_gaps, wall_offset
 from .swingfind import coverage_fraction, find_swings, merge_windows
 
 log = logging.getLogger("golfreelz_agent.copyengine")
@@ -766,6 +766,7 @@ class CopyEngine:
                 up.enqueue(
                     session_id, clip_path, res["start"],
                     real_fps=None, precompressed=True,
+                    gaps=res.get("gaps"),
                 )
         return reason
 
@@ -1330,7 +1331,8 @@ class CopyEngine:
             clip_path.unlink(missing_ok=True)
             return None
         up.enqueue(session_id, clip_path, res["start"],
-                   real_fps=None, precompressed=True)
+                   real_fps=None, precompressed=True,
+                   gaps=res.get("gaps"))
         # AND NOW GO QUIET -- but ONLY for a confirmed swing. The
         # refractory starts when the swing SHIPS rather than when the
         # first candidate was confirmed, because starting it earlier is
@@ -1466,12 +1468,26 @@ class CopyEngine:
                     dst.unlink(missing_ok=True)
                 return 0
 
+            _gaps = res.get("gaps")
             for n, w, dst in cuts:
                 # Each cut is its own session for the backend, derived
                 # from the parent so the two can be matched up later.
+                #
+                # THROUGH THE HOLES, NOT OVER THEM. `w["start_sec"]` is
+                # an offset into the PARENT file, and the parent has
+                # already closed over every segment the ring dropped --
+                # so `clip_start + start_sec` names an instant EARLIER
+                # than this cut's real first frame, by everything
+                # missing before it. That stamp is the one the backend
+                # differences to get the tee->green delta, so the error
+                # does not stay in this clip: it lands in the
+                # dual-camera cut, where a hole on one camera and not
+                # the other walks the green clip off the strike.
                 up.enqueue("%s-s%d" % (session_id, n), dst,
-                           clip_start + w["start_sec"],
-                           real_fps=None, precompressed=True)
+                           clip_start + wall_offset(w["start_sec"], _gaps),
+                           real_fps=None, precompressed=True,
+                           gaps=slice_gaps(_gaps, w["start_sec"],
+                                           w["end_sec"]))
                 log.info(
                     "copy: swing %d/%d of session=%s — %.1f-%.1fs "
                     "(%.1fs, %.1f MB, ratio %.1f, %s)",

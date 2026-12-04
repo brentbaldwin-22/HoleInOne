@@ -106,6 +106,7 @@ from ..schemas import (
 from ..services import notifications, storage, thanks, tracer_examples
 from ..services import identify, lens_zoom, revenue, shot_still, site_theme, tee_roi, workload
 from ..services.matcher import match_clip
+from ..services.timeline import map_across, parse_gaps
 from ..services.qr import generate_qr_png
 from ..services.auth import hash_password
 from ..services.stripe_service import refund_payment_intent
@@ -23330,10 +23331,14 @@ def long_upload_green_rest(upload_id: int,
             # used.
             _d3, _d3_src = _d3_green_delta_sec(db, row)
             _d3 = float(_d3 or 0.0)
+            # ...AND THROUGH REAL TIME. A stream-copied clip with a
+            # dropped segment runs contiguously over the hole, so the
+            # subtraction alone scopes the search to the wrong stretch
+            # of green. No holes -> identical result.
             if _k.start_sec is not None:
-                _b = max(0.0, float(_k.start_sec) - _d3)
+                _b, _ = _d3_tee_to_green(db, row, float(_k.start_sec), _d3)
             if _k.end_sec is not None:
-                _a = max(0.0, float(_k.end_sec) - _d3)
+                _a, _ = _d3_tee_to_green(db, row, float(_k.end_sec), _d3)
             log.info("green rest: upload %s scoped to cut %s — %.2f/%.2fs "
                      "on the green clock (tee %.2f/%.2f, delta %.2fs "
                      "from %s)",
@@ -23352,13 +23357,13 @@ def long_upload_green_rest(upload_id: int,
     try:
         _ri = _rig_impact_sec(db, row, upload_id)
         if _ri is not None:
-            _ev2 = (db.get(CameraEvent, row.camera_event_id)
-                    if getattr(row, "camera_event_id", None) else None)
-            _gs = getattr(_ev2, "green_recording_started_at", None)
-            _ts = getattr(_ev2, "tee_recording_started_at", None)
-            _delta = ((_gs - _ts).total_seconds()
-                      if (_gs is not None and _ts is not None) else 0.0)
-            _imp = max(0.0, float(_ri["sec"]) - _delta)
+            # ONE COPY OF THE SYNC. This read the camera event
+            # directly and fell back to zero in silence -- a second
+            # copy of exactly what the helper above exists to own, and
+            # a second copy is how the cutter came to be ten seconds
+            # out while the produce was right. It also knows nothing
+            # about dropped segments.
+            _imp, _ = _d3_tee_to_green(db, row, float(_ri["sec"]))
     except Exception as _ix:  # noqa: BLE001
         log.debug("green rest: no impact to anchor on (%s)", _ix)
     _wins = ([(float(_b if _b is not None else 2.0),
@@ -26292,8 +26297,14 @@ def _ball_scan_descents(row, db, spots, progress=None) -> dict:
             _imp = sp.get("gone_frame")
             if _imp is None:
                 continue
-            # The strike, on the GREEN clock. green_time = tee_time - delta.
-            _imp_green = (float(_imp) / tfps) - float(delta)
+            # The strike, on the GREEN clock -- through real time, not
+            # straight across. `tee_time - delta` holds only while both
+            # files' clocks run with wall time, and a stream-copied clip
+            # with a dropped segment runs contiguously over the hole.
+            # See _d3_tee_to_green; with no holes this is the same
+            # subtraction to the bit.
+            _imp_green, _ = _d3_tee_to_green(db, row, float(_imp) / tfps,
+                                             delta)
             _lo = _imp_green + FLIGHT_LO_SEC
             _hi = _imp_green + FLIGHT_HI_SEC
             _best, _best_d = None, None
@@ -39114,6 +39125,57 @@ def _d3_first_frame_instants(db, row):
             log.debug("d3: mirrored stamps on upload %s unparseable: %s",
                       getattr(row, "id", None), exc)
     return None, None, None
+
+
+def _d3_gap_maps(db, row):
+    """(tee_gaps, green_gaps) for this upload — where each file's holes
+    are, measured by the Pi's ring at extraction.
+
+    Read from the same two places as the wall clocks above, and for
+    the same reason: the stamps live on CameraEvent, and an upload
+    with no event row carries them in `edit_metrics`.
+
+    None means nobody measured (an older clip, or the decode path,
+    which fills its own gaps as it encodes). [] means measured and
+    clean. Both leave the arithmetic exactly as it was; the pair is
+    kept distinct so a row can say which it is.
+    """
+    _t = _g = None
+    if getattr(row, "camera_event_id", None):
+        ev = db.get(CameraEvent, row.camera_event_id)
+        if ev is not None:
+            _t, _g = ev.tee_gaps, ev.green_gaps
+    if _t is None and _g is None:
+        _em = getattr(row, "edit_metrics", None) or {}
+        _t, _g = _em.get("source_tee_gaps"), _em.get("source_green_gaps")
+    return parse_gaps(_t), parse_gaps(_g)
+
+
+def _d3_tee_to_green(db, row, tee_sec: float, delta: "float | None" = None):
+    """A tee-file second as a GREEN-file second, through real time.
+
+    THE CONVERSION, IN ONE PLACE. `green = tee - delta` is right only
+    while both files' clocks run with wall time, and the stream-copy
+    ring breaks exactly that: it concatenates one-second segments, so
+    a segment it never wrote leaves no trace and the file runs
+    contiguously over the hole. Five seconds dropped from the tee
+    before the strike make every later tee-file second name an instant
+    five seconds later than the subtraction believes, and the green
+    cut lands five seconds early -- which is how a golfer came to be
+    hitting the ball 9 seconds into a 12-second green clip.
+
+    Returns `(green_sec, clamped)`. `clamped` is True when the instant
+    falls inside a hole in the GREEN file: that footage does not
+    exist, and the answer is the first frame after it.
+
+    With no holes on either camera this is `tee_sec - delta` to the
+    bit, so a healthy rig keeps precisely the behaviour it had.
+    """
+    if delta is None:
+        delta, _ = _d3_green_delta_sec(db, row)
+    _tg, _gg = _d3_gap_maps(db, row)
+    _sec, _clamped = map_across(float(tee_sec), float(delta or 0.0), _tg, _gg)
+    return max(0.0, _sec), _clamped
 
 
 def _d3_clock(db, row, role: str):

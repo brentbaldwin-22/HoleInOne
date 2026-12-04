@@ -819,6 +819,32 @@ class CameraEvent(Base):
     tee_clock_error_sec: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     green_clock_offset_sec: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     green_clock_error_sec: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    # WHERE EACH CLIP'S HOLES ARE: [[file_offset_sec, missing_sec], ...]
+    # as the Pi's stream-copy ring measured them at extraction.
+    #
+    # The ring records one-second segments and the extract concatenates
+    # them, so a segment the ring never wrote leaves NO trace in the
+    # file -- the timeline closes over it and runs contiguously. From
+    # the first hole onward, "t seconds into this file" is no longer
+    # "t seconds after it started"; it is t PLUS everything missing
+    # before t.
+    #
+    # Every dual-camera cut is placed by exactly that conversion
+    # (`green = tee - delta`), so a hole in one camera's file and not
+    # the other's walks the green cut off the strike by the
+    # difference. That is how a golfer came to be hitting the ball 9
+    # seconds into a 12-second green clip while the tee clip had the
+    # strike 4 seconds in, and nothing in the system could see it,
+    # because the count the Pi already computed was logged and thrown
+    # away rather than uploaded.
+    #
+    # NULL and [] ARE DIFFERENT ANSWERS. Null is "nobody measured" --
+    # an older clip, or the decode path, which fills its own gaps as
+    # it encodes and has none to report. [] is "measured, clean".
+    # Collapsing them would let an unmeasured clip read as a perfect
+    # one, which is the failure this column exists to end.
+    tee_gaps: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    green_gaps: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     # WHY THIS EVENT EXISTS, as the tee Pi saw it at the moment it
     # fired. The row has always recorded that an event happened and
     # never which mechanism produced it, so a dwell on somebody walking

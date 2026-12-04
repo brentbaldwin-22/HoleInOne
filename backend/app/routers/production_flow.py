@@ -1294,7 +1294,7 @@ def _green_window(db, row, a: float, b: float):
     still looks wrong says whether the offset was measured off two
     wall clocks or assumed to be zero.
     """
-    from .admin import _d3_green_delta_sec
+    from .admin import _d3_green_delta_sec, _d3_tee_to_green
 
     try:
         delta, src = _d3_green_delta_sec(db, row)
@@ -1306,8 +1306,38 @@ def _green_window(db, row, a: float, b: float):
                     "— cutting the green at the tee's own seconds",
                     row.id, exc)
         return a, b, "unreadable"
-    _d = float(delta or 0.0)
-    return max(0.0, a - _d), max(0.0, b - _d), src
+    # ── ...AND THROUGH REAL TIME, NOT STRAIGHT ACROSS ──────────────
+    #
+    # Subtracting the offset is right only while both files' clocks
+    # run with wall time. The stream-copy ring breaks exactly that: it
+    # concatenates one-second segments, so a segment it never wrote
+    # leaves no trace and the file runs contiguously over the hole.
+    # Five seconds dropped from the tee file before the strike make
+    # every later tee-file second name an instant five seconds later
+    # than this subtraction believes -- and the green cut lands five
+    # seconds early. On #2057 that put the golfer's strike 9 seconds
+    # into a 12-second green clip while the tee cut had it at 4, and
+    # it moved shot to shot with whatever the ring had dropped, which
+    # is what made it read as "the green cuts are inconsistent".
+    #
+    # With no holes on either camera this is the same subtraction to
+    # the bit, so a healthy rig is untouched.
+    try:
+        _ga, _clamped = _d3_tee_to_green(db, row, a, delta)
+        _gb, _ = _d3_tee_to_green(db, row, b, delta)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("flow: could not read the hole maps for %s (%s) — "
+                    "placing the green cut on the offset alone", row.id, exc)
+        _d = float(delta or 0.0)
+        return max(0.0, a - _d), max(0.0, b - _d), src
+    if _clamped:
+        # The instant exists; the GREEN footage of it does not. Worth
+        # saying out loud -- the cut still lands, on the first frame
+        # after the hole, which is the closest thing there is.
+        log.warning("flow: upload %s — the green camera was not recording "
+                    "at the start of this cut; entering at the first frame "
+                    "after the gap (%.2fs)", row.id, _ga)
+    return _ga, _gb, src
 
 
 def _mirror_cut(*names) -> None:

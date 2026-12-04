@@ -65,6 +65,7 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..services.timeline import parse_gaps
 from ..database import SessionLocal, get_db
 from ..models import (
     Camera,
@@ -408,6 +409,7 @@ def _record_event_clip(
     db: Session,
     clock_offset_sec: float | None = None,
     clock_error_sec: float | None = None,
+    gaps: str | None = None,
 ) -> dict:
     """Attach a stored clip to its event, advance the status, and kick
     off post-processing. Shared by the whole-file and resumable upload
@@ -424,6 +426,16 @@ def _record_event_clip(
     # ...and what that Pi's clock was worth when it stamped it. A rig
     # that could not reach an NTP server sends neither, which reads as
     # "no better information" and leaves the old behaviour intact.
+    # WHERE THIS CLIP'S HOLES ARE, as the Pi's ring measured them at
+    # extraction. The stream-copy engine concatenates one-second
+    # segments, so a segment it never wrote leaves no trace and the
+    # file runs contiguously over the gap -- which means a position in
+    # this file stops naming the instant the arithmetic thinks it
+    # does. The dual-camera cut is placed by exactly that conversion,
+    # so without this a hole on one camera walks the green cut off the
+    # strike. Refused whole if it is malformed: no map falls back to
+    # the old arithmetic, while a bad one would silently move cuts.
+    _gaps = parse_gaps(gaps)
     _off = _err = None
     if clock_offset_sec is not None:
         try:
@@ -438,6 +450,8 @@ def _record_event_clip(
         if _off is not None:
             event.tee_clock_offset_sec = _off
             event.tee_clock_error_sec = _err
+        if _gaps is not None:
+            event.tee_gaps = _gaps
     else:
         event.green_clip_filename = fname
         if started_dt is not None:
@@ -445,6 +459,8 @@ def _record_event_clip(
         if _off is not None:
             event.green_clock_offset_sec = _off
             event.green_clock_error_sec = _err
+        if _gaps is not None:
+            event.green_gaps = _gaps
 
     # Decide the new status + whether we're ready to process. A paired
     # event needs both clips; an unpaired tee event needs only its own.
@@ -2254,6 +2270,8 @@ def upload_event(
     recording_started_at: float | None = Form(None),
     clock_offset_sec: float | None = Form(None),
     clock_error_sec: float | None = Form(None),
+    # [[file_offset_sec, missing_sec], ...] as JSON; see timeline.py.
+    gaps: str | None = Form(None),
     video: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
@@ -2291,7 +2309,7 @@ def upload_event(
 
     fname = _save_event_clip(data, event.id, role, video.filename)
     return _record_event_clip(event, role, fname, recording_started_at, db,
-                              clock_offset_sec, clock_error_sec)
+                              clock_offset_sec, clock_error_sec, gaps)
 
 
 @router.get("/{token}/upload-status")
@@ -2400,6 +2418,8 @@ def upload_complete(
     recording_started_at: float | None = Form(None),
     clock_offset_sec: float | None = Form(None),
     clock_error_sec: float | None = Form(None),
+    # [[file_offset_sec, missing_sec], ...] as JSON; see timeline.py.
+    gaps: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     """Seal a fully-transferred clip and hand it to the normal pipeline.
@@ -2432,7 +2452,7 @@ def upload_complete(
         event.id, role, int(total_size) / (1024 * 1024),
     )
     return _record_event_clip(event, role, fname, recording_started_at, db,
-                              clock_offset_sec, clock_error_sec)
+                              clock_offset_sec, clock_error_sec, gaps)
 
 
 # ---------------------------------------------------------------------
