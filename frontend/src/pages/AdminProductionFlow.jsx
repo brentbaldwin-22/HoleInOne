@@ -1378,11 +1378,23 @@ export default function AdminProductionFlow() {
         <b>swing {k.idx + 1}</b>
         {/* WHICH CUTS BECAME CLIPS is the question this column
             exists to answer, and the row band answers "whose". */}
-        {k.produced
-          ? <span className="pill ok small"
-                  style={{ marginLeft: 6 }}>→ draft</span>
-          : <span className="pill small"
-                  style={{ marginLeft: 6 }}>no clip</span>}
+        {/* THREE STATES, NOT TWO. `produced` is a flag set when a
+            produce ran and never taken back, so a cut whose draft was
+            deleted went on showing "→ draft" with nothing under it --
+            and the delete button stayed disabled behind a tooltip
+            naming a draft that was not there. Saying the draft is gone
+            is both the truth and the explanation for why the button
+            below is live again. */}
+        {!k.produced
+          ? <span className="pill small"
+                  style={{ marginLeft: 6 }}>no clip</span>
+          : k.has_live_clip
+            ? <span className="pill ok small"
+                    style={{ marginLeft: 6 }}>→ draft</span>
+            : <span className="pill small" style={{ marginLeft: 6 }}
+                    title={"a draft was produced from this cut and has "
+                           + "since been deleted — the cut can go back "
+                           + "to the recording"}>draft deleted</span>}
       </div>
       <div className="tiny muted">
         {/* THE PEAK, NOT THE IMPACT. This said "impact at 33.48s",
@@ -1559,8 +1571,15 @@ export default function AdminProductionFlow() {
       </button>
       <button type="button" className="btn ghost small"
               style={{ marginTop: 5, width: "100%" }}
-              disabled={making || !!k.produced || acting === `cutdel-${k.id}`}
-              title={k.produced
+              // ON THE LIVE CLIP, NOT THE FLAG. `produced` is never
+              // unset, so a cut whose draft was deleted could never be
+              // removed -- the tooltip told the operator to send back a
+              // draft that no longer existed, and nothing on the page
+              // could get past it. The endpoint has always coped: it
+              // unpoints clips rather than deleting them.
+              disabled={making || !!k.has_live_clip
+                        || acting === `cutdel-${k.id}`}
+              title={k.has_live_clip
                 ? "this swing has a draft — send that back to Audio "
                   + "cuts first, then this can go back to the recording"
                 : "delete this cut and its two angle files; the "

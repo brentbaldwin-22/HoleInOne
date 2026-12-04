@@ -226,7 +226,7 @@ def _cut_why_no_file(k: AudioCut, which: str, has_green=None,
 
 
 def _cut_row(k: AudioCut, base: str, zone_label=None,
-             has_green=None, index=None) -> dict:
+             has_green=None, index=None, live_cuts=None) -> dict:
     def _u(fn):
         # ONLY WHERE THE FILE IS ACTUALLY THERE -- on disk OR in the
         # bucket. A URL built from a name whose file is nowhere is a
@@ -263,6 +263,23 @@ def _cut_row(k: AudioCut, base: str, zone_label=None,
         "green_why": _cut_why_no_file(k, "green", has_green, index),
         "duration_sec": k.duration_sec, "size_mb": k.size_mb,
         "produced": bool(k.produced), "produce_error": k.produce_error,
+        # ...AND WHETHER THAT CLIP IS STILL THERE, which is a
+        # different question and the one the delete button needs.
+        #
+        # `produced` is a plain boolean set when a produce ran. It is
+        # not a reference to anything, so nothing ever takes it back:
+        # delete the draft it made and the cut keeps claiming one
+        # forever. The card then shows a "→ draft" pill with no draft
+        # under it, and "back to Raw clips" stays disabled behind a
+        # tooltip telling the operator to send back a draft that does
+        # not exist. There is no way out of that from the page -- and
+        # the delete endpoint itself has never minded, since it
+        # unpoints clips rather than deleting them.
+        #
+        # So ask the clips. Absent the batched set, fall back to the
+        # flag, which is what every caller got before.
+        "has_live_clip": (bool(k.id in live_cuts) if live_cuts is not None
+                          else bool(k.produced)),
         "created_at": k.created_at.isoformat() if k.created_at else None,
         "expires_at": k.expires_at.isoformat() if k.expires_at else None,
     }
@@ -630,9 +647,25 @@ def flow_cuts(upload_id: int = 0, produced: str = "", limit: int = 80,
     # ONE SCAN AND ONE BUCKET LISTING FOR THE WHOLE PAGE. See
     # `_cut_has_file`: the alternative is two bucket questions per row.
     _index = _source_index()
+    # WHICH CUTS STILL HAVE A CLIP POINTING AT THEM. One query for the
+    # page rather than one per row; see `has_live_clip` in `_cut_row`
+    # for why the stored `produced` flag cannot answer this.
+    _live: set = set()
+    _ids = [k.id for k in rows]
+    if _ids:
+        try:
+            _live = {_c for (_c,) in db.query(VideoClip.audio_cut_id)
+                     .filter(VideoClip.audio_cut_id.in_(_ids)).all()
+                     if _c is not None}
+        except Exception as exc:  # noqa: BLE001
+            # Fall back to the flag rather than claim every cut is
+            # free to delete.
+            log.warning("flow: could not read which cuts still have "
+                        "clips (%s)", exc)
+            _live = None
     return {"offset": offset, "limit": limit,
             "cuts": [_cut_row(k, base, _labels.get(k.long_upload_id),
-                              _greens.get(k.long_upload_id), _index)
+                              _greens.get(k.long_upload_id), _index, _live)
                      for k in rows]}
 
 
