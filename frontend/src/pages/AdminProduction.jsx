@@ -1534,6 +1534,13 @@ function VideoTile({ label, thumb, durationSec, nbFrames, fps, sizeMb,
   // uploaded), every meta row renders blank — the labels stay so the
   // tiles in the row line up visually.
   const hasSource = !!(thumb || videoUrl || durationSec != null);
+  // THE STAMP THE SYNC IS RECKONED FROM. `recordingStartedAt` is this
+  // camera's own first frame, reported per camera by its Pi;
+  // `startsAt` is the upload's shared base capture time, which is the
+  // SAME value under both tiles however far apart the two recordings
+  // actually began.
+  const startedAt = recordingStartedAt || startsAt;
+  const startedApprox = !recordingStartedAt && !!startsAt;
   return (
     <div style={{ flex: "1 1 0", minWidth: 200, maxWidth: 340 }}>
       <div className="tiny upper muted" style={{ marginBottom: 4 }}>{label}</div>
@@ -1544,7 +1551,7 @@ function VideoTile({ label, thumb, durationSec, nbFrames, fps, sizeMb,
         placeholder={notUploaded ? "Not Uploaded" : "No preview"}
         onClick={videoUrl
           ? () => onOpenViewer(videoUrl, label,
-                               recordingStartedAt || startsAt, fps,
+                               startedAt, fps,
                                // TIME OF DAY ON EVERY RAW VIDEO, not just
                                // the ones whose Pi reported a first-frame
                                // stamp. Where it did not, the clip still
@@ -1555,7 +1562,7 @@ function VideoTile({ label, thumb, durationSec, nbFrames, fps, sizeMb,
                                // marked approximate so it is never
                                // mistaken for the measured one the
                                // camera sync is reckoned from.
-                               !recordingStartedAt && !!startsAt)
+                               startedApprox)
           : undefined}
       />
       {/* DIRECTLY UNDER THE PICTURE, above the meta rows. The control
@@ -1569,11 +1576,30 @@ function VideoTile({ label, thumb, durationSec, nbFrames, fps, sizeMb,
         <MetaRow k="Frames" v={nbFrames != null ? nbFrames : ""} />
         <MetaRow k="Frame rate" v={fps != null ? `${fps} fps` : ""} />
         <MetaRow k="Size" v={sizeMb != null ? `${sizeMb} MB` : ""} />
-        <MetaRow k="Starts" v={hasSource ? fmtDateTime(startsAt) : ""} />
+        {/* EACH CAMERA'S OWN FIRST FRAME, not the upload's shared base
+            capture time. Both tiles used to be handed
+            `row.base_captured_at`, so "Starts" printed the SAME second
+            under the tee and under the green however far apart the two
+            recordings began -- the one field an operator reads to
+            sanity-check sync was structurally incapable of showing a
+            sync problem, and two identical readings looked like proof
+            the cameras started together. On #2058 both read 1:20:36 PM
+            for that reason alone. Show the stamp the tee->green delta
+            is actually reckoned from, and where there is none fall
+            back to the shared time MARKED approximate rather than
+            passing it off as measured -- the same rule the clock
+            overlay above already follows. */}
+        <MetaRow
+          k="Starts"
+          v={hasSource && startedAt
+            ? fmtDateTime(startedAt) + (startedApprox ? " (approx)" : "")
+            : ""}
+        />
         <MetaRow
           k="Ends"
-          v={hasSource && durationSec != null
-            ? fmtDateTime(addSeconds(startsAt, durationSec))
+          v={hasSource && startedAt && durationSec != null
+            ? fmtDateTime(addSeconds(startedAt, durationSec))
+              + (startedApprox ? " (approx)" : "")
             : ""}
         />
       </div>
