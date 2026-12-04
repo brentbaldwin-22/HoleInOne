@@ -12006,8 +12006,31 @@ def _stamp_distance_plate(path: Path, display: str,
     return True
 
 
+def _plate_rest_at(landing, green_seg, tee_video_dur, g_start):
+    """When the ball comes to rest, on the FINISHED clip's clock.
+
+    The tee half, then however far into the green half the ball came
+    down: the plate is timed against the composite, not against either
+    source.
+
+    READ ONCE, CHECKED ONCE. The landing second is the only clock in
+    the produce that can legitimately be absent -- the tracer times to
+    the descent's first frame instead -- so it is never dereferenced
+    inline. `tools/descent_first_frame_test.py` enforces that, because
+    the two places that did it crashed on exactly the swing the change
+    was for.
+    """
+    _land = (landing or {}).get("sec")
+    if _land is None or not green_seg:
+        return None
+    try:
+        return float(tee_video_dur) + max(0.0, float(_land) - g_start)
+    except (TypeError, ValueError):
+        return None
+
+
 def _apply_distance_plate(db, row, clip, final, slot, rep=None,
-                          rest_at_sec=None):
+                          rest_at_sec=None, stamp=None):
     """Measure the shot and put the number on the clip, or say why not.
 
     Best-effort in every direction but one: it will not invent a
@@ -12120,7 +12143,17 @@ def _apply_distance_plate(db, row, clip, final, slot, rep=None,
         # WHEN THE BALL STOPS, not when the clip starts. The plate is a
         # caption on a moment, and a number sitting there through the
         # tee shot answers a question nobody has asked yet.
-        if not _stamp_distance_plate(
+        # ── MEASURE HERE, DRAW WHEREVER THE CALLER WANTS ───────────
+        #
+        # `stamp` lets the produce COLLECT the plate instead of burning
+        # it in on its own ffmpeg pass. Every reason string above is
+        # about the measurement and is unchanged; only the last step
+        # moves. The produce hands the text to the intro overlay so one
+        # encode draws both, which is what it always should have been:
+        # two full decodes and re-encodes of a 1080p60 clip to add two
+        # PNGs that could have gone on together.
+        _stamp = stamp or _stamp_distance_plate
+        if not _stamp(
                 final, _text,
                 rest_at_sec=(float(rest_at_sec)
                              if rest_at_sec is not None else None)):
@@ -12243,6 +12276,7 @@ def _saved_green_track(row, slot: int, fps: float | None = None):
         return None
 
 def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
+                        green_sec=None,
                         saved_track=None):
     """Draw the ball's descent on the cut green segment, if it is there.
 
@@ -12339,7 +12373,18 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
         except Exception as exc:  # noqa: BLE001
             # A flourish on a flourish. Never let it cost the comet.
             log.debug("d3 produce: swing %s lead-in skipped: %s", idx, exc)
-        if not gf.render_comet(green_seg, green_seg, pts, _first):
+        # ── READ THE RECORDING, NOT A CUT OF IT ────────────────────
+        #
+        # `_first` is already the green frame this clip starts on, so
+        # it is both where to seek and where the points are numbered
+        # from. Reading the recording directly means the ffmpeg cut
+        # that used to make `green_seg` has nothing left to do: it
+        # changed no pixel this pass does not read anyway, and cost
+        # 18.2s of the 184s on swing 1001 of #2031.
+        _nf = (int(round(float(green_sec) * _gfps))
+               if green_sec and _gfps > 0 else None)
+        if not gf.render_comet(green_path, green_seg, pts, _first,
+                               seek_to=_first, n_frames=_nf):
             log.warning("d3 produce: swing %s green comet render failed", idx)
             return None
         log.info(
@@ -40724,16 +40769,7 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     # `cut_segment` has had the two-stage seek that
                     # fixes this for a while; the manual cutter passes
                     # it and the produce never did. Same frames out.
-                    if not cut_segment(
-                        green_path, green_seg, g0, g0 + _green_sec,
-                        seek_pad_sec=SEEK_PAD_SEC,
-                    ):
-                        log.warning(
-                            "d3 produce: green cut failed for swing %s "
-                            "— tee-only", i,
-                        )
-                        green_seg = None
-                    else:
+                    if green_seg is not None:
                         # THE BALL COMING DOWN, ON THE CAMERA THAT SEES
                         # IT. The tee tracer shows where the ball went;
                         # this shows it arriving.
@@ -40758,10 +40794,29 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                             green_path, green_seg, g0,
                             (landing or {}).get("sec"),
                             (landing or {}).get("xy"), i,
+                            green_sec=_green_sec,
                             saved_track=_saved_gt,
                         )
                         if _gcomet:
                             _green_track = _gcomet
+                        # ── AND THE PLAIN CUT ONLY IF NOTHING DREW ──
+                        #
+                        # The comet pass writes `green_seg` straight
+                        # out of the recording, so on a swing with a
+                        # descent there is nothing left for ffmpeg to
+                        # cut. On one without, this is the cut that
+                        # always ran -- it just no longer runs twice.
+                        if not green_seg.exists():
+                            if not cut_segment(
+                                green_path, green_seg, g0,
+                                g0 + _green_sec,
+                                seek_pad_sec=SEEK_PAD_SEC,
+                            ):
+                                log.warning(
+                                    "d3 produce: green cut failed for "
+                                    "swing %s — tee-only", i,
+                                )
+                                green_seg = None
                         # WHERE THE COMET CAME FROM, ON THE RECORD.
                         # "the descent is missing" has three different
                         # causes -- nothing was plotted, something was
@@ -40895,8 +40950,39 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     "d3 produce: clean-copy failed for %s: %s",
                     final.name, exc,
                 )
+            # ── THE PLATE IS MEASURED NOW AND DRAWN WITH THE INTRO ──
+            #
+            # It used to be stamped after, on its own full decode and
+            # re-encode of the finished 1080p60 clip, to add one PNG.
+            # Two overlay passes cost 43.6s on swing 1001 of #2031 for
+            # work that one encode does, and cost a quality generation
+            # besides. The measurement is unchanged and still runs
+            # here; only the drawing moves into the intro's pass.
+            #
+            # Everything it needs is already known: `tee_video_dur` and
+            # the landing settle `_rest_at`, and neither depends on the
+            # intro having run.
+            _plate_spec = {}
+
+            def _collect_plate(_path, _text, rest_at_sec=None):
+                _plate_spec["text"] = _text
+                _plate_spec["rest_at_sec"] = rest_at_sec
+                return True
+
+            _rest_at = _plate_rest_at(landing, green_seg, tee_video_dur,
+                                      _g_start)
+            _dist_why = _apply_distance_plate(db, row, clip, final, _slot,
+                                              rep=out, rest_at_sec=_rest_at,
+                                              stamp=_collect_plate)
+            if _dist_why:
+                log.info("d3 produce: swing %s no distance plate — %s",
+                         i, _dist_why)
+                out.setdefault("distance_notes", []).append(
+                    {"swing": int(_slot), "reason": _dist_why})
             _intro_ok = apply_intro_overlay_inplace(
                 final,
+                plate_text=_plate_spec.get("text"),
+                plate_rest_at_sec=_plate_spec.get("rest_at_sec"),
                 player_name=(
                     participant.name if participant
                     # Seeded on the output filename: unique per swing,
@@ -40937,29 +41023,6 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # half, then however far into the green half the ball came
             # down. The plate has to be timed against the composite, not
             # against either source.
-            _rest_at = None
-            # READ ONCE, CHECKED ONCE. The landing second is the only
-            # clock in this function that can legitimately be absent --
-            # the tracer times to the descent's first frame instead --
-            # so it is never dereferenced inline. `tools/
-            # descent_first_frame_test.py` enforces that, because the
-            # two places that did it crashed on exactly the swing the
-            # change was for.
-            _land_sec_g = (landing or {}).get("sec")
-            if _land_sec_g is not None and green_seg:
-                try:
-                    _rest_at = (float(tee_video_dur)
-                                + max(0.0, float(_land_sec_g) - _g_start))
-                except (TypeError, ValueError):
-                    _rest_at = None
-            _dist_why = _apply_distance_plate(db, row, clip, final, _slot,
-                                              rep=out, rest_at_sec=_rest_at)
-            if _dist_why:
-                log.info("d3 produce: swing %s no distance plate — %s",
-                         i, _dist_why)
-                out.setdefault("distance_notes", []).append(
-                    {"swing": int(_slot), "reason": _dist_why})
-
             # Thumbnail AFTER the overlay so the card's still frame
             # matches the clip that ships.
             thumb = extract_thumbnail(final)

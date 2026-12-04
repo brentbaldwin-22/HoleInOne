@@ -503,9 +503,21 @@ def apply_intro_overlay(
     par: int | None,
     yardage: int | None,
     target_xy: tuple[int, int] | None = None,
+    plate_text: str | None = None,
+    plate_label: str = "DISTANCE TO PIN",
+    plate_rest_at_sec: float | None = None,
+    plate_tail_sec: float | None = None,
 ) -> bool:
     """Composite the slide-in/out intro panels onto input_video and
-    write the result to output_video. Returns True on success, False
+    write the result to output_video.
+
+    `plate_*` DRAWS THE DISTANCE PLATE IN THE SAME PASS. It used to be
+    its own `apply_distance_plate` call: a second full decode and
+    re-encode of a 1080p60 clip, to add one more PNG. On swing 1001 of
+    #2031 the two overlays cost 43.6s between them for work one encode
+    does. They are both overlay filters on a still image, so they
+    chain; the plate goes LAST so it is not painted over, which is the
+    order the two separate calls had. Returns True on success, False
     on any failure (PIL missing, ffmpeg missing, panel render failure,
     ffmpeg failure). Leaves input_video untouched on failure.
 
@@ -582,13 +594,50 @@ def apply_intro_overlay(
             f"[0:v][1:v]overlay=x='{left_x_expr}':y={pad}:eval=frame[v1];"
             f"[v1][2:v]overlay=x='{right_x_expr}':y={pad}:eval=frame"
         )
+        _n = 3   # next free input index
         if target_png is not None and target_anchor_y is not None:
             inputs += ["-i", str(target_png)]
             target_y_expr = _y_expr_target(target_anchor_y)
             filter_complex += (
-                f"[v2];[v2][3:v]overlay="
+                f"[v2];[v2][{_n}:v]overlay="
                 f"x={target_anchor_x}:y='{target_y_expr}':eval=frame"
             )
+            _n += 1
+        # ── AND THE DISTANCE PLATE, ON THE SAME PASS ───────────────
+        _plate_img = None
+        if plate_text:
+            try:
+                _plate_img = render_distance_panel(plate_text, plate_label)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("intro_overlay: distance panel failed: %s", exc)
+                _plate_img = None
+        if _plate_img is not None:
+            _pp = td_path / "distance_plate.png"
+            _plate_img.save(_pp)
+            _dur = _probe_seconds(input_video) or 0.0
+            _tail = (DIST_TAIL_SEC if plate_tail_sec is None
+                     else max(0.0, float(plate_tail_sec)))
+            _out_dur = _dur + _tail
+            if (plate_rest_at_sec is not None
+                    and 0 <= plate_rest_at_sec < _dur):
+                _start_t = min(float(plate_rest_at_sec) + DIST_REST_LEAD_SEC,
+                               max(0.0, _out_dur - DIST_DROP_SEC - 0.4))
+            else:
+                _start_t = max(0.0, _out_dur - DIST_LEAD_SEC)
+            # The tail has to exist before anything is scheduled against
+            # it, so it is prepended to the chain rather than appended.
+            if _tail > 0:
+                filter_complex = (
+                    f"[0:v]tpad=stop_mode=clone:stop_duration={_tail}[tp];"
+                    + filter_complex.replace("[0:v]", "[tp]", 1)
+                )
+            inputs += ["-i", str(_pp)]
+            _py = _y_expr_distance(28, _start_t)
+            filter_complex += (
+                f"[vp];[vp][{_n}:v]overlay="
+                f"x=(W-w)/2:y='{_py}':eval=frame"
+            )
+            _n += 1
         cmd = [
             "ffmpeg", "-y", "-loglevel", "error",
             *inputs,

@@ -204,12 +204,28 @@ _REST_LIFE_FRAMES = 10
 
 
 def render_comet(src: Path, out: Path, points, first_frame: int,
-                 tail_frames: int = 15) -> bool:
+                 tail_frames: int = 15, n_frames: int | None = None,
+                 seek_to: int | None = None) -> bool:
     """Draw a comet along `points` onto `src`, writing `out`.
 
     `points` are in the SOURCE's frame numbering; `first_frame` is the
     source frame the cut segment starts on, so the two can be lined up
     without the caller renumbering anything.
+
+    `seek_to` AND `n_frames` LET THIS READ THE WHOLE RECORDING and
+    write only the window, instead of being handed a cut of it. The
+    green half was encoded THREE times for one clip: an ffmpeg cut out
+    of the recording, this comet pass over that cut, and the composite
+    over the result. The first was pure format-shifting -- it changed
+    no pixel this pass does not read anyway -- and cost 18.2s of the
+    184s on swing 1001 of #2031.
+
+    THE SEEK IS CONFIRMED, NOT TRUSTED. A capture that lands a few
+    frames from where it was asked draws the descent at the wrong
+    moments, which is worse than being slow -- so when it will not
+    confirm, this walks from zero with `grab()`, which demuxes and
+    decodes without building a frame nothing looks at. Same pattern,
+    and the same reason, as the tracer renderer's own skip.
 
     A comet, not a persistent line: the ball is in view for well under a
     second here and what the eye wants is the motion. The head sits on
@@ -284,6 +300,15 @@ def render_comet(src: Path, out: Path, points, first_frame: int,
     # plotted point. Everything after that frame gets the resting glow.
     _last_f = max(by_frame)
     _rest_xy = by_frame[_last_f]
+    # ── START WHERE THE CLIP DOES ──────────────────────────────────
+    _skip = int(seek_to) if seek_to else 0
+    if _skip > 0:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, float(_skip))
+        if int(cap.get(cv2.CAP_PROP_POS_FRAMES) or -1) != _skip:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0.0)
+            _walked = 0
+            while _walked < _skip and cap.grab():
+                _walked += 1
     idx = 0
     try:
         while True:
@@ -292,6 +317,10 @@ def render_comet(src: Path, out: Path, points, first_frame: int,
                 break
             f = first_frame + idx
             idx += 1
+            # Only the window: the rest of the recording is not this
+            # clip and writing it would be the cut all over again.
+            if n_frames is not None and idx > int(n_frames):
+                break
             # The tail is the ball's own recent positions, so it curves
             # with the flight instead of being a straight streak.
             trail = [by_frame[g] for g in range(f - tail_frames, f + 1)
