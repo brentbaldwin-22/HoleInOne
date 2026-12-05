@@ -166,9 +166,16 @@ def main() -> int:
 
     cap = (ROOT / "pi-agent" / "agent" / "copycap.py").read_text()
     check("staging links rather than copies", "os.link(p, dst)" in cap, True)
+    # ...AND IN SEGMENTS OF THE REAL LENGTH. This pinned
+    # `len(parts) * self.segment_seconds`, which is the CONFIGURED
+    # length -- and `-segment_time` is only a lower bound under
+    # `-c:v copy`, so a camera whose GOV is longer produces longer
+    # segments and the count came out short. On #2074's green, a 2s
+    # GOV against a 1s setting, by half.
     check("extract reports what the clip HOLDS, not the span it covers",
-          '"seconds": round(len(parts) * self.segment_seconds, 3)' in cap,
-          True)
+          '"seconds": round(len(parts) * _unit, 3)' in cap, True)
+    check("...measured off the segments rather than the setting",
+          "_unit = segment_unit(kept, self.segment_seconds)" in cap, True)
     check("extract reports the gap", '"missing_seconds": missing' in cap, True)
 
     # ---- the regression that cost green 269MB clips all day ------

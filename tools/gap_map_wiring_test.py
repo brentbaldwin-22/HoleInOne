@@ -38,7 +38,8 @@ sys.path.insert(0, str(ROOT / "pi-agent"))
 sys.path.insert(0, str(ROOT / "backend"))
 
 from agent import common                                      # noqa: E402
-from agent.copycap import gap_map, slice_gaps, wall_offset    # noqa: E402
+from agent.copycap import (gap_map, segment_unit, slice_gaps,
+                           wall_offset)    # noqa: E402
 
 FAIL: list[str] = []
 
@@ -85,6 +86,32 @@ def main() -> int:
     # jitter up into one would shift every later frame by that much.
     check("write jitter is not mistaken for a hole",
           gap_map([100.0, 101.02, 102.05, 103.01], 1.0), [])
+
+    print("\n1b. a camera whose GOV is longer than the setting")
+    # `-segment_time` IS A LOWER BOUND under `-c:v copy`: ffmpeg cannot
+    # cut mid-GOP, so a 2s GOV gives 2s segments whatever
+    # `copy_segment_seconds` says -- and the config file says as much,
+    # "match the camera's GOV", which makes it a thing kept in step by
+    # hand and silently wrong when it is not.
+    #
+    # Measuring spacing against the SETTING made every boundary look
+    # like a one-second hole. #2074's green card read "77s in 77" --
+    # 77 gaps of exactly 1.000s -- for a recording that had lost
+    # nothing at all, and those phantom gaps feed the tee->green
+    # conversion, so they would have walked every green cut on that
+    # camera. Real loss is uneven: the same card's tee read "7s in 5".
+    _gov2 = [100.0 + 2.0 * i for i in range(78)]
+    check("the real segment length is measured, not assumed",
+          segment_unit(_gov2, 1.0), 2.0)
+    check("...so a clean 2s-GOV recording reports no holes at all",
+          gap_map(_gov2, 1.0), [])
+    # ...AND REAL LOSS IS STILL CAUGHT on such a camera.
+    _drop = ([100.0 + 2.0 * i for i in range(10)]
+             + [124.0 + 2.0 * i for i in range(10)])
+    check("a genuine drop on a 2s camera is still found",
+          gap_map(_drop, 1.0), [[20.0, 4.0]])
+    check("...with the offset counted in REAL segments",
+          gap_map(_drop, 1.0)[0][0], 20.0)
 
     print("\n2. ...and what that does to the file's own clock")
     G = [[10.0, 5.0]]

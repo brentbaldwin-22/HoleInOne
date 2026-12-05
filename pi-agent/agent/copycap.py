@@ -98,6 +98,36 @@ def _seg_start(path: Path) -> Optional[float]:
     return dt.replace(tzinfo=None).timestamp()
 
 
+def segment_unit(starts: "list[float]", configured: float) -> float:
+    """How long the segments ACTUALLY are, measured not configured.
+
+    `-segment_time` is a LOWER BOUND under `-c:v copy`: ffmpeg cannot
+    cut mid-GOP, so it closes each segment at the first keyframe at or
+    after that time. A camera whose GOV is 2s therefore produces 2s
+    segments however `copy_segment_seconds` is set, and the config
+    file says as much -- "match the camera's GOV" -- which makes the
+    setting a thing that has to be kept in step by hand, per camera,
+    and silently wrong when it is not.
+
+    Everything downstream assumed the configured value. On #2074 the
+    green camera's GOV is 2s against a 1s setting, so every boundary
+    looked like a one-second hole: the card reported "green 77s in 77"
+    -- 77 gaps of exactly 1.000s -- for a recording that had lost
+    nothing at all. Real loss does not look like that; the same card's
+    tee read "7s in 5", uneven, which is what dropped segments are.
+
+    A hole can only make the spacing between two segments LARGER, so
+    the smallest spacing observed is the segment length. That needs no
+    configuration to be right, and it is right per recording rather
+    than per deployment.
+    """
+    steps = [starts[i] - starts[i - 1] for i in range(1, len(starts))]
+    steps = [s for s in steps if s > 0]
+    if not steps:
+        return float(configured)
+    return min(steps)
+
+
 def gap_map(starts: "list[float]", segment_seconds: float) -> list:
     """Where the holes are in a clip concatenated from `starts`.
 
@@ -116,14 +146,19 @@ def gap_map(starts: "list[float]", segment_seconds: float) -> list:
     Returns [] for a clean run, which is the common case: a caller
     must not be able to tell "no holes" from "nobody looked".
     """
+    # MEASURED, NOT CONFIGURED -- see `segment_unit`. Using the
+    # setting here turned a camera whose GOV did not match it into a
+    # recording that looked a third missing.
+    unit = segment_unit(starts, segment_seconds)
     out: list[list[float]] = []
     for i in range(1, len(starts)):
-        miss = (starts[i] - starts[i - 1]) - segment_seconds
+        miss = (starts[i] - starts[i - 1]) - unit
         # Half a segment of tolerance. The ring's writes jitter by
         # milliseconds; rounding that up into a "hole" would shift
         # every later frame by the jitter.
-        if miss > segment_seconds * 0.5:
-            out.append([round(i * segment_seconds, 3), round(miss, 3)])
+        if miss > unit * 0.5:
+            # The file offset is in SEGMENTS of the real length too.
+            out.append([round(i * unit, 3), round(miss, 3)])
     return out
 
 
@@ -672,6 +707,7 @@ class SegmentRing:
             # first frame after it. Segment i lands at i *
             # segment_seconds in the output because the concat lays
             # them end to end.
+            _unit = segment_unit(kept, self.segment_seconds)
             gaps = gap_map(kept, self.segment_seconds)
             # DERIVED FROM THE MAP, so the number and the map cannot
             # disagree. This is the same quantity the old
@@ -695,7 +731,7 @@ class SegmentRing:
                 "start": actual_start,
                 "end": actual_end,
                 # What the clip actually holds.
-                "seconds": round(len(parts) * self.segment_seconds, 3),
+                "seconds": round(len(parts) * _unit, 3),
                 # The wall-clock window it was cut from, and the gap
                 # between the two.
                 "span_seconds": round(span, 3),
