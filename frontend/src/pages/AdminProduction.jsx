@@ -3636,6 +3636,99 @@ export function ClickToPlotModal({
   // whose table time is five seconds was drawn up and down inside
   // one: the arc is paced by the frames it covers, so the duration IS
   // the speed.
+  // ── DECLARED BEFORE THE ARC, BECAUSE THE ARC READS THEM ───────
+  //
+  // These sat ~600 lines further down, after the panel that displays
+  // them, which was fine while nothing above used them. The tracer
+  // now does: `buildArc` sizes itself off `flightParts`, and the
+  // effect that rebuilds it lists `flightParts?.total` among its
+  // dependencies -- and a dependency array is evaluated DURING
+  // RENDER, at its own line. With the const still hundreds of lines
+  // below, that read hit the temporal dead zone and click-to-plot
+  // opened on "Cannot access 'Yt' before initialization".
+  //
+  // A function body may reference a const declared later, because it
+  // runs after; an expression in the render path may not.
+  const measuredDelta = (() => {
+    if (impactFrame == null || greenImpactFrame == null) return null;
+    const tf = Number(row.tee_fps) || 0;
+    const gf = Number(row.green_fps) || 0;
+    if (tf <= 0 || gf <= 0) return null;
+    return (Number(impactFrame) / tf) - (Number(greenImpactFrame) / gf);
+  })();
+  // What a flight time works out to with it, because that is the number
+  // an operator can sanity-check against the shot they watched. A
+  // towering iron is six seconds and change; eight is a tell.
+  // THE GAP THE PREDICTED TRACER HAS TO CROSS, which is what paces it.
+  //
+  // This used to be impact -> landing, and that is a different
+  // quantity: the whole flight, most of which both cameras can see and
+  // neither needs predicted. What the tracer actually invents is the
+  // span between the LAST point the tee camera still has the ball and
+  // the FIRST point the green camera picks it up again -- so that is
+  // the span whose duration decides whether the invented arc arrives
+  // early, late or right.
+  //
+  // Measured across the two clocks: the tee frame in tee seconds, the
+  // green frame in green seconds, with the sync delta between them.
+  const lastAscentFrame = (() => {
+    const fs = Object.keys(marks).map(Number).filter((n) => Number.isFinite(n));
+    return fs.length ? Math.max(...fs) : null;
+  })();
+  const firstDescentFrame = cometPoints.length ? cometPoints[0].frame : null;
+  const measuredFlight = (() => {
+    if (measuredDelta == null) return null;
+    if (lastAscentFrame == null || firstDescentFrame == null) return null;
+    const tf = Number(row.tee_fps) || 0;
+    const gf = Number(row.green_fps) || 0;
+    if (tf <= 0 || gf <= 0) return null;
+    return ((Number(firstDescentFrame) / gf) + measuredDelta)
+      - (Number(lastAscentFrame) / tf);
+  })();
+
+  // ── THE WHOLE FLIGHT, OUT OF THE TWO CHAINS ───────────────────
+  //
+  // With an ascent chain on the tee and a descent chain on the green
+  // there is nothing left to guess. Two stretches were watched and
+  // one was not, and the one that was not is exactly the gap between
+  // the last frame the tee still has the ball and the first the
+  // green picks it up again:
+  //
+  //   ascent   = (last plotted tee frame  − impact frame) / tee fps
+  //   between  = (first green frame + delta) − last tee frame / fps
+  //   descent  = (last plotted green frame − first)        / green fps
+  //   total    = ascent + between + descent
+  //
+  // `between` has to cross the two cameras' clocks, which is what the
+  // delta is for -- the frames either side of it are counted on
+  // different cameras and subtracting them directly is meaningless.
+  //
+  // THE DRAWN ARC DOES NOT ENTER THIS. The arc is a picture of the
+  // gap, paced to fill it; letting it feed the number it is paced by
+  // would make the measurement follow the drawing. So an operator can
+  // redraw the arc as often as they like and this does not move.
+  const lastDescentFrame = cometPoints.length
+    ? cometPoints[cometPoints.length - 1].frame : null;
+  // The operator's own two marks when both are set, the cameras'
+  // stamps otherwise -- the panel says which was used, because
+  // "measured" and "assumed" are not the same claim about a number
+  // nothing else checks.
+  const flightDelta = measuredDelta != null
+    ? measuredDelta
+    : (rawDelta?.sec != null ? Number(rawDelta.sec) : null);
+  const flightParts = (() => {
+    const _p = flightFromChains({
+      impactFrame, lastAscentFrame, firstDescentFrame, lastDescentFrame,
+      teeFps: row.tee_fps, greenFps: row.green_fps, delta: flightDelta,
+    });
+    return _p && {
+      ..._p,
+      deltaFrom: measuredDelta != null
+        ? "your two impact marks" : "the cameras' clocks",
+    };
+  })();
+  const greenCutSec = greenCutFromDescent(firstDescentFrame, row.green_fps);
+
   const arcFps = Number(row.tee_fps) || 30;
   const arcSec = (arcFlight != null && arcFlight > 0) ? arcFlight
     : (flightSec != null && flightSec > 0 ? flightSec : null);
@@ -4317,85 +4410,6 @@ export function ClickToPlotModal({
   // T sits at T - delta on the green clock. Both marks are the SAME
   // instant, so the difference of their positions in the two files is
   // exactly that offset.
-  const measuredDelta = (() => {
-    if (impactFrame == null || greenImpactFrame == null) return null;
-    const tf = Number(row.tee_fps) || 0;
-    const gf = Number(row.green_fps) || 0;
-    if (tf <= 0 || gf <= 0) return null;
-    return (Number(impactFrame) / tf) - (Number(greenImpactFrame) / gf);
-  })();
-  // What a flight time works out to with it, because that is the number
-  // an operator can sanity-check against the shot they watched. A
-  // towering iron is six seconds and change; eight is a tell.
-  // THE GAP THE PREDICTED TRACER HAS TO CROSS, which is what paces it.
-  //
-  // This used to be impact -> landing, and that is a different
-  // quantity: the whole flight, most of which both cameras can see and
-  // neither needs predicted. What the tracer actually invents is the
-  // span between the LAST point the tee camera still has the ball and
-  // the FIRST point the green camera picks it up again -- so that is
-  // the span whose duration decides whether the invented arc arrives
-  // early, late or right.
-  //
-  // Measured across the two clocks: the tee frame in tee seconds, the
-  // green frame in green seconds, with the sync delta between them.
-  const lastAscentFrame = (() => {
-    const fs = Object.keys(marks).map(Number).filter((n) => Number.isFinite(n));
-    return fs.length ? Math.max(...fs) : null;
-  })();
-  const firstDescentFrame = cometPoints.length ? cometPoints[0].frame : null;
-  const measuredFlight = (() => {
-    if (measuredDelta == null) return null;
-    if (lastAscentFrame == null || firstDescentFrame == null) return null;
-    const tf = Number(row.tee_fps) || 0;
-    const gf = Number(row.green_fps) || 0;
-    if (tf <= 0 || gf <= 0) return null;
-    return ((Number(firstDescentFrame) / gf) + measuredDelta)
-      - (Number(lastAscentFrame) / tf);
-  })();
-
-  // ── THE WHOLE FLIGHT, OUT OF THE TWO CHAINS ───────────────────
-  //
-  // With an ascent chain on the tee and a descent chain on the green
-  // there is nothing left to guess. Two stretches were watched and
-  // one was not, and the one that was not is exactly the gap between
-  // the last frame the tee still has the ball and the first the
-  // green picks it up again:
-  //
-  //   ascent   = (last plotted tee frame  − impact frame) / tee fps
-  //   between  = (first green frame + delta) − last tee frame / fps
-  //   descent  = (last plotted green frame − first)        / green fps
-  //   total    = ascent + between + descent
-  //
-  // `between` has to cross the two cameras' clocks, which is what the
-  // delta is for -- the frames either side of it are counted on
-  // different cameras and subtracting them directly is meaningless.
-  //
-  // THE DRAWN ARC DOES NOT ENTER THIS. The arc is a picture of the
-  // gap, paced to fill it; letting it feed the number it is paced by
-  // would make the measurement follow the drawing. So an operator can
-  // redraw the arc as often as they like and this does not move.
-  const lastDescentFrame = cometPoints.length
-    ? cometPoints[cometPoints.length - 1].frame : null;
-  // The operator's own two marks when both are set, the cameras'
-  // stamps otherwise -- the panel says which was used, because
-  // "measured" and "assumed" are not the same claim about a number
-  // nothing else checks.
-  const flightDelta = measuredDelta != null
-    ? measuredDelta
-    : (rawDelta?.sec != null ? Number(rawDelta.sec) : null);
-  const flightParts = (() => {
-    const _p = flightFromChains({
-      impactFrame, lastAscentFrame, firstDescentFrame, lastDescentFrame,
-      teeFps: row.tee_fps, greenFps: row.green_fps, delta: flightDelta,
-    });
-    return _p && {
-      ..._p,
-      deltaFrom: measuredDelta != null
-        ? "your two impact marks" : "the cameras' clocks",
-    };
-  })();
-  const greenCutSec = greenCutFromDescent(firstDescentFrame, row.green_fps);
 
   const syncMoved = (
     (row.edit_metrics?.green_impact_frame ?? null)

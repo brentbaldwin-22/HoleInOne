@@ -182,5 +182,42 @@ check("...and not from the span it happens to be drawn over",
 check("the drawn span is the tee half, not the whole flight",
       /Math\.round\(drawSec \* arcFps\)/.test(src));
 
+console.log("\n9. nothing in the render path is read before it exists");
+// "Cannot access 'Yt' before initialization" -- click-to-plot would
+// not open at all. A function body MAY reference a const declared
+// later, because it runs afterwards; an expression evaluated during
+// render may not, and a useEffect dependency array is evaluated
+// during render, at its own line. `flightParts?.total` was listed in
+// one about 500 lines above the const, and the whole dialog died.
+//
+// esbuild cannot see this -- the temporal dead zone is a runtime
+// rule -- so it is checked here.
+const bare = src
+  .replace(/\/\*[\s\S]*?\*\//g, " ")     // block comments
+  .replace(/^\s*\/\/.*$/gm, " ")           // whole-line comments
+  .replace(/\/\/[^\n]*/g, " ");            // trailing comments
+// FROM THE COMPONENT BODY ONLY. Several of these names are also
+// PARAMETERS of the module-level helpers above -- a different scope
+// entirely -- and counting those as early reads flagged three
+// declarations that were in the right place. The component starts at
+// its first piece of state.
+const bodyAt = bare.indexOf("const [impactFrame, setImpactFrame]");
+check("the component body was located", bodyAt > 0);
+const body = bare.slice(bodyAt);
+for (const name of ["flightParts", "greenCutSec", "measuredDelta",
+                    "lastAscentFrame", "firstDescentFrame",
+                    "lastDescentFrame", "flightDelta"]) {
+  const decl = body.indexOf(`const ${name} =`);
+  const first = body.indexOf(name);
+  check(`${name} is declared before anything reads it`,
+        decl >= 0 && first >= decl);
+}
+// And the dependency array that caused it, specifically.
+const depLine = bare.indexOf("}, [arcSec, flightParts");
+check("the arc's rebuild deps are below the const they name",
+      depLine > bare.indexOf("const flightParts ="));
+check("...and buildArc is too",
+      bare.indexOf("function buildArc") > bare.indexOf("const flightParts ="));
+
 console.log(failed.length ? `\n${failed.length} FAILED` : "\nall ok");
 process.exit(failed.length ? 1 : 0);
