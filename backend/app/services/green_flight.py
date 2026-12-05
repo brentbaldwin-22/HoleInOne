@@ -682,11 +682,35 @@ def lead_in(points, cut_frame: int, fps: float, frame_w: int, frame_h: int,
     # Backwards from just before the first plotted point, so the moment
     # it leaves the frame we can stop: everything earlier is further
     # out still.
+    # ...AND NOT PAST THE TOP OF THE FIT. Walking back, the ball must
+    # get HIGHER every frame; the moment the extrapolated y stops
+    # falling, the quadratic has turned over and everything beyond is
+    # an ascent it invented.
+    #
+    # The plotted points are a DESCENT. They say nothing about where
+    # the ball was before its apex, and the vertex of a quadratic
+    # fitted to twenty frames of a steep fall is an artefact of the
+    # fit, nowhere near the real apex. Run past it and the comet
+    # enters low, climbs to that false apex, turns over and falls
+    # again -- on #2076 it came in near the bottom of the frame at
+    # y=1047, rose to y=241, and only then started down. Reported as
+    # "what is happening with the descent tracer?", and the little
+    # hook at the top of the climb is the vertex itself.
+    #
+    # Stopping here also makes the frame-edge break mean what it says:
+    # it was reporting "capped by the frame edge" for a lead-in that
+    # had left through the BOTTOM of the picture, flying upwards.
+    _capped_at_apex = False
+    _prev_y = _evaluate(cy, 0.0)
     for f in range(f0 - 1, start - 1, -1):
         t = (f - f0) / fps
         x, y = _evaluate(cx, t), _evaluate(cy, t)
+        if y >= _prev_y:
+            _capped_at_apex = True
+            break
         if not (0 <= x < frame_w and 0 <= y < frame_h):
             break
+        _prev_y = y
         out.append({"frame": f, "x": x, "y": y, "lead_in": True})
     out.reverse()
     if debug is not None:
@@ -695,7 +719,9 @@ def lead_in(points, cut_frame: int, fps: float, frame_w: int, frame_h: int,
             "dropped_frame": dropped,
             "from_frame": out[0]["frame"] if out else None,
             "to_frame": f0,
-            "capped_by": ("the frame edge"
+            "capped_by": ("the top of the fitted flight"
+                          if _capped_at_apex
+                          else "the frame edge"
                           if out and out[0]["frame"] > start
                           else ("the cut" if start == int(cut_frame)
                                 else f"{max_sec}s")),
