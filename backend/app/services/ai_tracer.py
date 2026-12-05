@@ -5283,7 +5283,46 @@ def _tip_reveal_schedule(
     # tail past the final anchor's projection appears with it).
     counts.append(len(samples))
     _p = TRACER_PACE if pace is None else float(pace)
-    return first_f, last_f, _ease_reveal(counts, samples, _p)
+    eased = _ease_reveal(counts, samples, _p)
+    # ── A GAP RESETS THE TIP, IT DOES NOT JUST PAUSE IT ───────────
+    #
+    # TRACER_PACE deliberately runs the tip ahead of the ball, which is
+    # right while there is line to run along. Across a hole in the
+    # samples there is none -- the renderer breaks the polyline there
+    # (`_groups`), so nothing joins the two sides.
+    #
+    # Holding the count across the gap is not enough on its own. The
+    # easing above has already spent those frames, so the moment the
+    # hold lifts the tip reappears wherever the budget had got to --
+    # measured on the synthetic re-entry case, 499px down the descent
+    # in a single frame, which is worse than the artefact it was meant
+    # to fix.
+    #
+    # So on the far side the tip is re-derived from the samples' own
+    # frames: it may show a sample once that sample's frame has
+    # arrived, and no sooner. The descent then re-enters at the top
+    # edge and falls at the ball's real pace. The run-ahead is given
+    # up for the rest of the flight, which is the honest trade -- a
+    # tip cannot run ahead of a ball it has only just re-acquired
+    # without putting the jump straight back.
+    _gaps = [j for j in range(1, len(samples))
+             if samples[j][0] - samples[j - 1][0] > 2]
+    if _gaps:
+        # samples_by_frame[f - first_f] = how many samples have arrived
+        _arrived, _k = [], 0
+        for i in range(len(eased)):
+            _f = first_f + i
+            while _k < len(samples) and int(samples[_k][0]) <= _f:
+                _k += 1
+            _arrived.append(_k)
+        for j in _gaps:
+            _until = int(samples[j][0])
+            for i in range(len(eased)):
+                if first_f + i < _until:
+                    eased[i] = min(eased[i], j)      # hold at the exit
+                else:
+                    eased[i] = min(eased[i], _arrived[i])
+    return first_f, last_f, eased
 
 
 # THE SLOWEST THE DRAWN TIP MAY CRAWL, in pixels per source frame.
@@ -5328,6 +5367,22 @@ def _ease_reveal(counts: list, samples: list,
     try:
         cum = [0.0]
         for j in range(1, len(samples)):
+            # A GAP IS NOT LENGTH. When the ball leaves the top of the
+            # frame there are no samples until it returns, and the two
+            # either side of the hole can be a long way apart across
+            # the top -- 154px on the clip this was measured from. The
+            # renderer never draws that: `_groups` breaks the polyline
+            # wherever the frames jump, precisely so the clipped apex
+            # does not become a flat bar along the top edge.
+            #
+            # Billing those pixels as curve length spent the tip's
+            # whole budget on a stretch nothing draws. The tip crossed
+            # the hole 36 frames before the ball did, then dumped the
+            # change into the descent -- 170px in a single frame, which
+            # is the re-entry "jumping down too far" an operator sees.
+            if samples[j][0] - samples[j - 1][0] > 2:
+                cum.append(cum[-1])
+                continue
             cum.append(cum[-1] + math.hypot(
                 float(samples[j][1]) - float(samples[j - 1][1]),
                 float(samples[j][2]) - float(samples[j - 1][2])))
