@@ -88,6 +88,12 @@ class Fake:
         # policy, which reads as the policy being broken.
         self._last_height = 0.0
         self.body_frac = 0.0
+        # The keep-alive asks the detector at the LENIENT threshold --
+        # a golfer bent over the ball is the shape YOLO scores lowest
+        # on, and asking at trigger confidence ends the clip mid-swing.
+        # The real runner always carries this; a Fake without it fails
+        # as an AttributeError inside the policy.
+        self.keepalive_conf = 0.2
         self._zone_of = tee_mod.TeeAgent._zone_of.__get__(self)
         self._note_sighting = tee_mod.TeeAgent._note_sighting.__get__(self)
         self._det = Detector(centroid)

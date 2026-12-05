@@ -2303,7 +2303,26 @@ class TeeAgent:
                 # No frames is not "nobody is there" — it is a camera
                 # problem, and ending the clip early would hide it.
                 return None
-            stance = detector.detect(snap[-1][1])
+            # LENIENT, AS THE DECODE LOOP'S KEEP-ALIVE ALREADY IS.
+            # Starting the clip was gated by the STRICT trigger
+            # confidence; keeping it running must not be, because the
+            # shape a golfer makes over the ball -- bent at the waist,
+            # arms down, half the silhouette a standing person gives --
+            # is the one YOLO scores lowest on. Asking at trigger
+            # confidence drops him at address, and `no_person_timeout`
+            # then ends the clip mid-swing with the golfer plainly in
+            # frame. #2086 stopped 29s in, on the downswing.
+            #
+            # The decode loop has guarded this since keepalive_conf was
+            # added; the copy engine never passed it, so on a copy rig
+            # -- which is every rig here -- the guard was not running at
+            # all. Same TypeError fallback, for detectors that do not
+            # take the override.
+            try:
+                stance = detector.detect(
+                    snap[-1][1], conf_override=self.keepalive_conf)
+            except TypeError:
+                stance = detector.detect(snap[-1][1])
             self._last_height = float(
                 getattr(detector, "last_height", 0.0) or 0.0)
             with self._roi_lock:
