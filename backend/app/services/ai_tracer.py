@@ -5352,6 +5352,38 @@ def _tip_reveal_schedule(
 TIP_MIN_ADVANCE_PX = 2.5
 
 
+# ── A BEAT ON THE WAY UP ────────────────────────────────────────
+#
+# How much the tip eases off as it comes up to the apex, and over how
+# much of the climb. 1.0 disables it.
+#
+# A PRESENTATION CHOICE, like TRACER_PACE and TIP_MIN_ADVANCE_PX, and
+# it pulls against the second of those on purpose. That floor exists
+# because the apex ALREADY crawls -- a ball flying away from the lens
+# genuinely slows to about a pixel a frame up there, which read as
+# the tracer stopping. So this slows the APPROACH, where the tip is
+# still moving 30-40px a frame and has speed to give up, and leaves
+# the crest itself to the floor. Applied before the floor, so an
+# eased frame can never drop below the visible minimum.
+#
+# Zero-sum, like the rest of `_ease_reveal`: what the climb gives up
+# is handed back to every other frame in proportion, so the flight
+# still takes exactly as long.
+# MEASURED, NOT GUESSED. The useful number is how far the eased tip
+# falls behind the un-eased one and how long it takes to level up
+# again, because px/frame near the crest is dominated by integer
+# sample quantisation and says almost nothing:
+#
+#   0.70 / 0.22  ->  28px behind, level again 15 frames later
+#   0.55 / 0.28  ->  44px behind, level again 26 frames later
+#   0.40 / 0.35  ->  69px behind
+#
+# The first of those is about 1.5% of an 1807px line, which is below
+# noticing. The second reads as a beat without reading as a stall.
+TIP_APEX_EASE = 0.55          # share of normal speed at the apex
+TIP_APEX_EASE_SPAN = 0.28     # of the climb's length, before the apex
+
+
 def _ease_reveal(counts: list, samples: list,
                  pace: float = 1.0) -> list:
     """Redistribute the reveal so the apex does not stand still.
@@ -5393,13 +5425,35 @@ def _ease_reveal(counts: list, samples: list,
         def _len_at(c):
             return cum[min(max(int(c) - 1, 0), len(cum) - 1)]
 
+        # THE TOP OF THE DRAWN LINE, which is the smallest y -- and on
+        # a shot that climbs out of the frame that is the top edge,
+        # where the line stops, which is the right place to ease into
+        # either way.
+        _apex_j = min(range(len(samples)), key=lambda k: samples[k][2])
+        _apex_len = cum[_apex_j]
+        _ease_from = _apex_len * (1.0 - TIP_APEX_EASE_SPAN)
+
+        def _apex_factor(_at):
+            """How much of normal speed the tip gets at `_at` px along."""
+            if TIP_APEX_EASE >= 1.0 or _apex_len <= 1.0:
+                return 1.0
+            if _at < _ease_from or _at > _apex_len:
+                return 1.0
+            _u = (_at - _ease_from) / max(1e-6, _apex_len - _ease_from)
+            # Smoothstep in, so the beat arrives rather than switches
+            # on -- a step change in pace reads as a stutter, which is
+            # the thing this is supposed to replace.
+            return 1.0 - (1.0 - TIP_APEX_EASE) * (_u * _u * (3.0 - 2.0 * _u))
+
         w = []
         for i in range(len(counts)):
             _d = _len_at(counts[i]) - (_len_at(counts[i - 1]) if i else 0.0)
+            _d *= _apex_factor(_len_at(counts[i]))
             # ONLY THE CRAWLING FRAMES ARE LIFTED. Everything already
             # moving keeps its own share, so the strike off the tee
             # stays a strike and the descent is not inflated to pay
-            # for the apex.
+            # for the apex. The floor is applied AFTER the beat above,
+            # so easing can slow the climb but never stall it.
             w.append(max(_d, TIP_MIN_ADVANCE_PX))
         _sw = sum(w) or 1.0
         out, acc = [], 0.0
