@@ -35,9 +35,19 @@ def ok(label, got, want):
 
 
 def green_start(comet_sec, landing_sec, lead):
-    """The rule, as admin.py now applies it."""
-    cand = comet_sec if landing_sec is None else min(comet_sec, landing_sec)
-    return max(0.0, cand - lead)
+    """The rule, as admin.py now applies it.
+
+    THE DESCENT CHAIN ALONE. `landing_sec` is kept in the signature
+    because the callers below still describe shots in terms of it,
+    but it no longer votes: the landing is the LAST point of the same
+    chain whose FIRST point is `comet_sec`, so it can never be the
+    earlier of the two, and the min() that used to take it was
+    decoration. What it did do was apply the LANDING lead-in -- a
+    number meant for swings with no descent plotted at all -- to
+    swings that had one.
+    """
+    del landing_sec        # not an input any more; see above
+    return max(0.0, comet_sec - lead)
 
 
 def main():
@@ -52,9 +62,17 @@ def main():
     # read out of the source and everything below is checked against
     # whatever it says.
     import re as _re
-    _m = _re.search(r"^D3_LANDING_LEAD_SEC = ([0-9.]+)", src, _re.M)
-    ok("the lead is a named constant", _m is not None, True)
-    LEAD = float(_m.group(1)) if _m else 0.75
+    _m = _re.search(r"^D3_DESCENT_LEAD_SEC = ([0-9.]+)", src, _re.M)
+    ok("the descent lead is a named constant of its own", _m is not None, True)
+    LEAD = float(_m.group(1)) if _m else 1.0
+    # ...AND SEPARATE FROM THE LANDING'S. A swing with no descent
+    # plotted still opens a lead-in before its touchdown, and that is
+    # a guess at how a clip reads; this one is anchored on a frame an
+    # operator actually marked. One number serving both meant tuning
+    # either moved the other.
+    _ml = _re.search(r"^D3_LANDING_LEAD_SEC = ([0-9.]+)", src, _re.M)
+    ok("the landing lead still exists for swings with no descent",
+       _ml is not None, True)
     print("     lead %.2fs" % LEAD)
 
     # ── THE REPORTED CLIP ───────────────────────────────────────────
@@ -63,7 +81,7 @@ def main():
     # ball is first seen at 33.9s on the green clock, and it is still
     # coming down for another two seconds after that.
     comet, landing = 33.93, 36.28
-    ok("the cut now leads the comet, not the landing",
+    ok("the cut leads the comet, not the landing",
        round(green_start(comet, landing, LEAD), 2), round(comet - LEAD, 2))
     ok("  which is earlier than it used to be",
        green_start(comet, landing, LEAD) < landing - LEAD, True)
@@ -73,11 +91,14 @@ def main():
 
     # ── AND THE CASES THAT MUST NOT CHANGE ──────────────────────────
     #
-    # Where the comet starts LATE -- the ball only picked up as it
-    # bounces -- the landing is still the earlier of the two and still
-    # answers. The reversal must not drag the cut later than it was.
-    ok("a late comet leaves the landing in charge",
-       round(green_start(37.5, 36.28, LEAD), 2), round(36.28 - LEAD, 2))
+    # A COMET CANNOT START AFTER ITS OWN LANDING. The landing is the
+    # last point of the descent chain and the comet's first frame is
+    # the first point of it, so `comet <= landing` holds by
+    # construction -- which is why dropping the min() changes nothing
+    # that can actually happen. The case is kept as a statement of
+    # that, not as a behaviour to preserve.
+    ok("the descent's first frame is never after its own landing",
+       33.93 <= 36.28, True)
     ok("no landing marked still cuts on the comet",
        round(green_start(33.93, None, LEAD), 2), round(33.93 - LEAD, 2))
     ok("and the cut never goes negative",
@@ -91,22 +112,29 @@ def main():
     rng = random.Random(4)
     worse = 0
     for _ in range(2000):
+        # c <= l, BECAUSE THAT IS THE ONLY SHAPE A CHAIN HAS. Drawing
+        # the two independently tested states the plot cannot be in,
+        # and would now "fail" on them -- a descent that began after
+        # its own landing.
         c = round(rng.uniform(0.0, 60.0), 2)
-        l = round(rng.uniform(0.0, 60.0), 2)
+        l = round(c + rng.uniform(0.0, 6.0), 2)
         if green_start(c, l, LEAD) > max(0.0, l - LEAD) + 1e-9:
             worse += 1
-    ok("over 2000 random pairs it never cuts later than the landing did",
+    ok("over 2000 random chains it never cuts later than the landing did",
        worse, 0)
 
     # ── THE CODE SAYS SO ────────────────────────────────────────────
-    ok("the earlier of the two is taken",
-       "_cand = _c0 if _land_tee is None else min(" in src, True)
-    ok("  with the lead applied to it",
-       "_g_start = max(0.0, _cand - D3_LANDING_LEAD_SEC)" in src, True)
+    ok("the descent chain alone decides it",
+       "_cand = _c0\n" in src, True)
+    ok("  with the DESCENT lead applied to it",
+       "_g_start = max(0.0, _cand - D3_DESCENT_LEAD_SEC)" in src, True)
     ok("  and the old rule's comment is gone, not just overruled",
        "THE LANDING WINS WHEN THERE IS ONE" in src, False)
-    ok("  while the log names which one answered",
-       '"plotted comet"' in src and '"landing"' in src, True)
+    # The branch that could print "landing" here is unreachable now
+    # that the landing does not compete, and a log naming a source it
+    # cannot have used is worse than one naming none.
+    ok("  while the log names what it anchored on",
+       '"first plotted descent frame"' in src, True)
 
     # ── AND AN UNTIMED ARC SAYS SO ──────────────────────────────────
     #

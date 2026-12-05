@@ -39049,6 +39049,14 @@ D3_MAX_EXTRA_TEE_SEC = 8.0   # ...but never hold on the tee this much longer
 # it was made by the person watching them: the cut to the green felt
 # late. Turning it back is one number.
 D3_LANDING_LEAD_SEC = 2.25   # green starts this far before the touchdown
+# ...AND THIS FAR BEFORE THE DESCENT CHAIN, which is a different
+# anchor and deserves its own number. The landing lead is a guess at
+# how long before a touchdown the green half should open; the descent
+# chain is not a guess at all -- its first frame is the moment an
+# operator saw the ball enter that camera. A second ahead of it is
+# enough for the viewer to catch the arrival rather than find it
+# already made, and more than that is empty grass.
+D3_DESCENT_LEAD_SEC = 1.0
 # Green-side coverage after the cutover. 6s rather than 4: at 4 the ball
 # had barely settled before the clip ended, and the landing is the payoff
 # — the tee half is the swing, the green half is the result. One constant
@@ -40364,18 +40372,27 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     # watches it arrive instead of finding it arrived.
                     # Where the comet starts late, or there is none, the
                     # landing still answers and nothing changes.
-                    _cand = _c0 if _land_tee is None else min(
-                        _c0, float(_hold_sec))
-                    _g_start = max(0.0, _cand - D3_LANDING_LEAD_SEC)
+                    # OFF THE PLOTTED DESCENT, FULL STOP. `_c0` is
+                    # the first frame an operator marked the ball on
+                    # the green, so it IS when that camera can see it;
+                    # the landing is the end of the same chain and
+                    # therefore never earlier. Taking min() of the two
+                    # only ever returned `_c0` on a sane plot, so the
+                    # choice was decoration -- and reading the landing
+                    # lead-in here applied a number meant for swings
+                    # with no descent at all.
+                    _cand = _c0
+                    _g_start = max(0.0, _cand - D3_DESCENT_LEAD_SEC)
                     if abs(_g_start - _g_was) > 0.05:
                         log.info(
                             "d3 produce: swing %s green half starts %.2fs "
                             "-> %.2fs (green clock), a %.1fs lead-in before "
                             "the %s at %.2fs — %.2fs of green %s",
-                            i, _g_was, _g_start, D3_LANDING_LEAD_SEC,
-                            ("plotted comet"
-                             if _land_tee is None or _c0 <= float(_hold_sec)
-                             else "landing"),
+                            i, _g_was, _g_start, D3_DESCENT_LEAD_SEC,
+                            # Always the chain now, so the branch that
+                            # could say "landing" is gone rather than
+                            # left in to print a name it cannot reach.
+                            "first plotted descent frame",
                             _cand, abs(_g_start - _g_was),
                             "trimmed" if _g_start > _g_was else "added",
                         )

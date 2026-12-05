@@ -1,0 +1,134 @@
+/**
+ * With both chains plotted, the flight time is counted, not guessed.
+ *
+ * An ascent chain on the tee and a descent chain on the green leave
+ * exactly one unwatched stretch: the gap between the last frame the
+ * tee still has the ball and the first the green picks it up again.
+ * Everything else was seen.
+ *
+ *   ascent  = (last plotted tee frame  − impact frame) / tee fps
+ *   between = (first green frame / green fps + delta)
+ *               − last tee frame / tee fps
+ *   descent = (last plotted green frame − first) / green fps
+ *   total   = ascent + between + descent
+ *
+ * `between` crosses the two cameras' clocks, which is the whole job
+ * of the delta -- the frames either side of it are counted on
+ * different cameras, so subtracting them directly means nothing.
+ *
+ * THE DRAWN ARC IS NOT AN INPUT. It is a picture of the gap, paced to
+ * fill it. Letting it feed the duration it is paced by would make the
+ * measurement follow the drawing, so the function cannot see it: the
+ * signature is pinned below.
+ *
+ * node tools/flight_from_chains_test.mjs
+ */
+import { readFileSync } from "node:fs";
+
+let failed = [];
+const near = (label, got, want, tol = 1e-6) => {
+  const ok = got != null && Math.abs(got - want) <= tol;
+  console.log("  " + label.padEnd(58)
+              + (ok ? "ok" : `FAIL got ${JSON.stringify(got)} want ${want}`));
+  if (!ok) failed.push(label);
+};
+const check = (label, got, want = true) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log("  " + label.padEnd(58) + (ok ? "ok" : `FAIL got ${JSON.stringify(got)}`));
+  if (!ok) failed.push(label);
+};
+
+const src = readFileSync("frontend/src/pages/AdminProduction.jsx", "utf8");
+
+// Pull the real functions out and run them, rather than restating the
+// arithmetic here -- a test that re-implements the thing it checks
+// passes against the bug it was written to catch.
+function grab(name) {
+  const i = src.indexOf(`function ${name}(`);
+  if (i < 0) return null;
+  const j = src.indexOf("\n}\n", i);
+  return j < 0 ? null : src.slice(i, j + 2);
+}
+const fSrc = grab("flightFromChains");
+const gSrc = grab("greenCutFromDescent");
+const lead = (src.match(/const GREEN_CUT_LEAD_SEC = ([\d.]+);/) || [])[1];
+
+console.log("With both chains plotted, the flight time is counted, not guessed.");
+
+console.log("\n0. the functions are there to run");
+check("flightFromChains is defined", !!fSrc);
+check("greenCutFromDescent is defined", !!gSrc);
+check("the green cut lead is a named constant", !!lead);
+
+const scope = new Function(
+  `${fSrc}\n${gSrc}\nconst GREEN_CUT_LEAD_SEC = ${lead};\n`
+  + "return { flightFromChains, greenCutFromDescent, GREEN_CUT_LEAD_SEC };")();
+const { flightFromChains: flight, greenCutFromDescent: cut } = scope;
+
+console.log("\n1. a worked shot");
+// impact f654; tee loses it at f714; green picks it up at f200 and
+// holds it to f240; both cameras 60fps; green rolled 11.08s later.
+const W = {
+  impactFrame: 654, lastAscentFrame: 714,
+  firstDescentFrame: 200, lastDescentFrame: 240,
+  teeFps: 60, greenFps: 60, delta: 11.08,
+};
+const r = flight(W);
+near("ascent is 60 tee frames", r.ascent, 1.0);
+near("descent is 40 green frames", r.descent, 40 / 60);
+// (200/60 + 11.08) - 714/60 = 14.41333 - 11.9
+near("between crosses the two clocks", r.between, (200 / 60 + 11.08) - 714 / 60);
+near("and the total is their sum",
+     r.total, 1.0 + ((200 / 60 + 11.08) - 714 / 60) + 40 / 60);
+near("which is 4.18s on these numbers", r.total, 4.18, 5e-3);
+
+console.log("\n2. the two cameras may not share a frame rate");
+// The delta is in SECONDS for exactly this reason.
+const r2 = flight({ ...W, teeFps: 60, greenFps: 30, lastDescentFrame: 220 });
+near("descent counts green frames at the green's rate",
+     r2.descent, (220 - 200) / 30);
+near("...and between uses the green rate too",
+     r2.between, (200 / 30 + 11.08) - 714 / 60);
+
+console.log("\n3. the arc is not an input");
+// THE REGRESSION GUARD. Any flight/arc argument creeping into this
+// signature is the drawing reaching the measurement.
+// THE PARAMETER LIST, not the signature line: the function's own
+// NAME contains "flight", so matching the whole line reported the
+// guard as tripped by the thing it was guarding.
+const _p0 = fSrc.indexOf("(") + 1;
+const params = fSrc.slice(_p0, fSrc.indexOf(") {", _p0));
+check("the parameter list was found", params.includes("impactFrame"));
+check("no flight or arc argument", /flight|arc/i.test(params), false);
+check("...and it names the seven it does take",
+      ["impactFrame", "lastAscentFrame", "firstDescentFrame",
+       "lastDescentFrame", "teeFps", "greenFps", "delta"]
+        .every((k) => fSrc.includes(k)));
+
+console.log("\n4. it refuses rather than inventing");
+check("no ascent chain", flight({ ...W, lastAscentFrame: null }), null);
+check("no descent chain", flight({ ...W, firstDescentFrame: null }), null);
+check("no impact frame", flight({ ...W, impactFrame: null }), null);
+check("no delta to cross the gap with", flight({ ...W, delta: null }), null);
+check("a delta that is not a number", flight({ ...W, delta: NaN }), null);
+check("no frame rate", flight({ ...W, greenFps: 0 }), null);
+// AN IMPACT AFTER THE ASCENT is inputs disagreeing, not a ball flying
+// backwards. A total built on a negative stretch still looks like a
+// measurement, which is the one thing it must not do.
+check("an impact frame past the ascent chain",
+      flight({ ...W, impactFrame: 800 }), null);
+check("a descent chain running backwards",
+      flight({ ...W, lastDescentFrame: 150 }), null);
+
+console.log("\n5. the cut to green comes off the descent, not the flight");
+near("one second before the first plotted green frame",
+     cut(200, 60), 200 / 60 - 1.0);
+near("...at the green's own frame rate", cut(200, 30), 200 / 30 - 1.0);
+check("a descent that starts inside the first second clamps to zero",
+      cut(30, 60), 0);
+check("nothing plotted on the green, nothing to anchor on",
+      cut(null, 60), null);
+check("the lead is one second", Number(lead), 1);
+
+console.log(failed.length ? `\n${failed.length} FAILED` : "\nall ok");
+process.exit(failed.length ? 1 : 0);

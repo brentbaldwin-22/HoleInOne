@@ -2325,6 +2325,68 @@ const PRODUCE_PREVIEW_RENDER = false;
 // a model of a struck carry and this is the number an operator wants
 // to start from and nudge.
 const FLIGHT_DEFAULT_SEC = 5.5;
+// HOW FAR BEFORE THE BALL IS PICKED UP ON THE GREEN THE CLIP CUTS
+// THERE. Reckoned from the first plotted descent frame -- the moment
+// the ball becomes visible to that camera -- and not from a flight
+// time, so a drawn arc cannot move it. Backend: D3_DESCENT_LEAD_SEC.
+const GREEN_CUT_LEAD_SEC = 1.0;
+
+// ── THE WHOLE FLIGHT, OUT OF THE TWO CHAINS ─────────────────────
+//
+// With an ascent chain on the tee and a descent chain on the green
+// there is nothing left to guess. Two stretches were watched and one
+// was not, and the one that was not is exactly the gap between the
+// last frame the tee still has the ball and the first the green picks
+// it up again:
+//
+//   ascent  = (last plotted tee frame  − impact frame) / tee fps
+//   between = (first green frame / green fps + delta)
+//               − last tee frame / tee fps
+//   descent = (last plotted green frame − first) / green fps
+//   total   = ascent + between + descent
+//
+// `between` has to cross the two cameras' clocks, which is the whole
+// job of the delta: the frames either side of it are counted on
+// different cameras, and subtracting them directly is meaningless.
+//
+// A FUNCTION, NOT A BLOCK INSIDE THE PANEL, so it can be run against
+// worked numbers instead of read and believed.
+//
+// Returns null rather than a number whenever an input is missing or
+// the pieces disagree -- a negative ascent or descent means the impact
+// frame sits after the chain, or the delta puts the green pickup
+// before the tee lost the ball. A total built out of a negative
+// stretch still looks like a measurement, which is the one thing it
+// must not do.
+function flightFromChains({
+  impactFrame, lastAscentFrame, firstDescentFrame, lastDescentFrame,
+  teeFps, greenFps, delta,
+}) {
+  const tf = Number(teeFps) || 0;
+  const gf = Number(greenFps) || 0;
+  if (tf <= 0 || gf <= 0) return null;
+  if (impactFrame == null || lastAscentFrame == null) return null;
+  if (firstDescentFrame == null || lastDescentFrame == null) return null;
+  if (delta == null || !Number.isFinite(Number(delta))) return null;
+  const ascent = (Number(lastAscentFrame) - Number(impactFrame)) / tf;
+  const between = ((Number(firstDescentFrame) / gf) + Number(delta))
+    - (Number(lastAscentFrame) / tf);
+  const descent = (Number(lastDescentFrame) - Number(firstDescentFrame)) / gf;
+  const total = ascent + between + descent;
+  if (!(ascent >= 0) || !(descent >= 0) || !(total > 0)) return null;
+  return { ascent, between, descent, total };
+}
+
+// WHERE THE CLIP CHANGES CAMERA, off the descent chain rather than
+// off a flight time. The first plotted green frame is the moment that
+// camera can see the ball; opening a second before it means the
+// viewer watches it arrive instead of finding it arrived. A drawn arc
+// cannot move this. Backend: D3_DESCENT_LEAD_SEC.
+function greenCutFromDescent(firstDescentFrame, greenFps) {
+  const gf = Number(greenFps) || 0;
+  if (firstDescentFrame == null || gf <= 0) return null;
+  return Math.max(0, (Number(firstDescentFrame) / gf) - GREEN_CUT_LEAD_SEC);
+}
 
 
 export function ClickToPlotModal({
@@ -4121,13 +4183,21 @@ export function ClickToPlotModal({
       await api.wizardProduce(adminPassword, row.id, {
         // See `claimForFlow`.
         claim_for_flow: !!claimForFlow,
-        // HOW LONG THE BALL IS IN THE AIR, which is what the cut to
-        // the green is reckoned from: the clip changes to the green
-        // camera 1.5s before the ball arrives. Sent always, never
-        // null -- the default is a stated number and the panel shows
-        // it, so the clip's shape is never decided by whichever
-        // branch of the renderer happened to have an opinion.
-        flight_sec: flightUsed,
+        // HOW LONG THE BALL IS IN THE AIR. Sent always, never null --
+        // the default is a stated number and the panel shows it, so
+        // the clip's shape is never decided by whichever branch of
+        // the renderer happened to have an opinion.
+        //
+        // COUNTED WHERE IT CAN BE. With an ascent chain and a descent
+        // chain the whole flight is measured: two watched stretches
+        // and the gap between them, which the delta crosses. Only
+        // where a chain is missing does this fall back to the arc's
+        // pacing value, which is a guess the operator nudged.
+        //
+        // The arc never decides it. `flightUsed` paces the drawing;
+        // letting the drawing set the duration it is drawn to fill
+        // would make the measurement follow the picture.
+        flight_sec: flightParts ? flightParts.total : flightUsed,
         // NO BALL AT REST IS NORMAL HERE. Click-to-plot is often used on
         // exactly the swings where the rest ball was never found -- the
         // operator plots the flight off the motion map instead. The
@@ -4240,6 +4310,49 @@ export function ClickToPlotModal({
     return ((Number(firstDescentFrame) / gf) + measuredDelta)
       - (Number(lastAscentFrame) / tf);
   })();
+
+  // ── THE WHOLE FLIGHT, OUT OF THE TWO CHAINS ───────────────────
+  //
+  // With an ascent chain on the tee and a descent chain on the green
+  // there is nothing left to guess. Two stretches were watched and
+  // one was not, and the one that was not is exactly the gap between
+  // the last frame the tee still has the ball and the first the
+  // green picks it up again:
+  //
+  //   ascent   = (last plotted tee frame  − impact frame) / tee fps
+  //   between  = (first green frame + delta) − last tee frame / fps
+  //   descent  = (last plotted green frame − first)        / green fps
+  //   total    = ascent + between + descent
+  //
+  // `between` has to cross the two cameras' clocks, which is what the
+  // delta is for -- the frames either side of it are counted on
+  // different cameras and subtracting them directly is meaningless.
+  //
+  // THE DRAWN ARC DOES NOT ENTER THIS. The arc is a picture of the
+  // gap, paced to fill it; letting it feed the number it is paced by
+  // would make the measurement follow the drawing. So an operator can
+  // redraw the arc as often as they like and this does not move.
+  const lastDescentFrame = cometPoints.length
+    ? cometPoints[cometPoints.length - 1].frame : null;
+  // The operator's own two marks when both are set, the cameras'
+  // stamps otherwise -- the panel says which was used, because
+  // "measured" and "assumed" are not the same claim about a number
+  // nothing else checks.
+  const flightDelta = measuredDelta != null
+    ? measuredDelta
+    : (rawDelta?.sec != null ? Number(rawDelta.sec) : null);
+  const flightParts = (() => {
+    const _p = flightFromChains({
+      impactFrame, lastAscentFrame, firstDescentFrame, lastDescentFrame,
+      teeFps: row.tee_fps, greenFps: row.green_fps, delta: flightDelta,
+    });
+    return _p && {
+      ..._p,
+      deltaFrom: measuredDelta != null
+        ? "your two impact marks" : "the cameras' clocks",
+    };
+  })();
+  const greenCutSec = greenCutFromDescent(firstDescentFrame, row.green_fps);
 
   const syncMoved = (
     (row.edit_metrics?.green_impact_frame ?? null)
@@ -5294,17 +5407,53 @@ export function ClickToPlotModal({
               is the other number this screen exists to set. */}
           <PlotField
             label="Flight time" icon="⏱"
-            value={`${flightUsed.toFixed(2)}s`}
-            hint={arcFlightFrom === "you"
-              ? "Set here. The arc is paced by it, and the clip cuts "
-                + "to the green 1.5s before the ball lands."
-              : (arcFlightFrom
-                ? `From ${arcFlightFrom}.`
-                : (arcSec == null
-                  ? "Nothing has measured this shot, so this is the "
-                    + "default. Nudge it to match what you can see."
-                  : "Measured for this swing."))}
+            value={`${(flightParts ? flightParts.total : flightUsed).toFixed(2)}s`}
+            accent={flightParts ? "#3ee37a" : undefined}
+            hint={flightParts
+              ? "Counted off the two chains, so there is nothing here to "
+                + "nudge. Drawing or redrawing the flight arc does not "
+                + "change it — the arc is a picture of the gap, not a "
+                + "measurement of it."
+              : (arcFlightFrom === "you"
+                ? "Set here. The arc is paced by it, and the clip cuts "
+                  + "to the green 1.5s before the ball lands."
+                : (arcFlightFrom
+                  ? `From ${arcFlightFrom}.`
+                  : (arcSec == null
+                    ? "Nothing has measured this shot, so this is the "
+                      + "default. Plot an ascent and a descent chain and "
+                      + "it is measured instead of guessed."
+                    : "Measured for this swing.")))}
           >
+            {/* ── NOTHING TO ADJUST WHEN NOTHING IS GUESSED ────────
+                Two chains and an impact frame leave exactly one
+                unwatched stretch, and the delta measures that. Offering
+                ± a quarter second against a counted number invites an
+                operator to overwrite a measurement with an impression,
+                and the drawn arc cannot reach it either. */}
+            {flightParts ? (
+              <div className="tiny muted" style={{ lineHeight: 1.6 }}>
+                <div>
+                  ascent <b>{flightParts.ascent.toFixed(2)}s</b>
+                  {" + "}between <b>{flightParts.between.toFixed(2)}s</b>
+                  {" + "}descent <b>{flightParts.descent.toFixed(2)}s</b>
+                </div>
+                <div>
+                  f{impactFrame}→f{lastAscentFrame} on the tee,
+                  {" "}f{firstDescentFrame}→f{lastDescentFrame} on the green
+                </div>
+                <div>
+                  the gap between them crossed with {flightParts.deltaFrom}
+                </div>
+                {greenCutSec != null && (
+                  <div>
+                    cut to green at <b>{greenCutSec.toFixed(2)}s</b> —
+                    {" "}{GREEN_CUT_LEAD_SEC.toFixed(2)}s before f
+                    {firstDescentFrame}, where the green first sees it
+                  </div>
+                )}
+              </div>
+            ) : (
             <div style={{ display: "flex", gap: 6, alignItems: "center",
                           justifyContent: "space-between" }}>
               <button type="button" className="ghost small"
@@ -5315,7 +5464,10 @@ export function ClickToPlotModal({
                         setArcFlight(v); setArcFlightFrom("you");
                       }}>− 0.25s</button>
               <span className="tiny muted">
-                cut to green at {Math.max(0, flightUsed - 1.5).toFixed(2)}s
+                cut to green at{" "}
+                {(greenCutSec != null
+                  ? greenCutSec
+                  : Math.max(0, flightUsed - 1.5)).toFixed(2)}s
               </span>
               <button type="button" className="ghost small"
                       style={{ width: "auto", padding: "0 10px" }}
@@ -5325,6 +5477,7 @@ export function ClickToPlotModal({
                         setArcFlight(v); setArcFlightFrom("you");
                       }}>+ 0.25s</button>
             </div>
+            )}
           </PlotField>
 
           <PlotField

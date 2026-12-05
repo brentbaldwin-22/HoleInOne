@@ -183,11 +183,26 @@ check("...outside the arc block, so it is always there",
       _page.index('label="Flight time"') < _page.index("{arcEnd && ("),
       False)
 check("...and the panel says where the cut lands",
-      "cut to green at {Math.max(0, flightUsed - 1.5).toFixed(2)}s"
-      in _page)
+      "cut to green at" in _page)
+# OFF THE DESCENT CHAIN WHERE THERE IS ONE. The cut used to be
+# reckoned back from the flight time, so a nudge to a guessed duration
+# moved the camera change; it is now anchored on the first frame an
+# operator marked the ball on the green, which is the moment that
+# camera can actually see it.
+check("...anchored on the plotted descent, not on a duration",
+      "greenCutFromDescent(firstDescentFrame, row.green_fps)" in _page)
+check("...a second before it", "const GREEN_CUT_LEAD_SEC = 1.0;" in _page)
 # AND IT REACHES THE PRODUCE. Setting a number that only paced an arc
 # would be the same silence in a nicer box.
-check("the produce is told", "flight_sec: flightUsed," in _page)
+#
+# COUNTED WHERE IT CAN BE. With an ascent chain and a descent chain
+# the flight is measured rather than guessed, and the measurement is
+# what the produce is told; only a swing missing a chain falls back to
+# the arc's pacing value. The arc itself never decides it -- letting
+# the drawing set the duration it is drawn to fill would make the
+# measurement follow the picture.
+check("the produce is told",
+      "flight_sec: flightParts ? flightParts.total : flightUsed," in _page)
 _admin = (ROOT / "backend/app/routers/admin.py").read_text()
 check("...the endpoint reads it", 'payload.get("flight_sec")' in _admin)
 check("...and refuses a nonsense one",
