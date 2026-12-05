@@ -14599,10 +14599,15 @@ def _green_scan_window(db, row, green_path, impact_frame, green_total, pad_sec):
         gfps = float(probe_fps(green_path) or 0.0)
         tee_path = _local_tee(row)
         tee_fps = float(probe_fps(tee_path) or 0.0) if tee_path else 0.0
-        delta, _ = _d3_green_delta_sec(db, row)
-        _start = int(round(
-            ((float(impact_frame) / tee_fps) - float(delta)) * gfps
-        )) if (gfps > 0 and tee_fps > 0) else 0
+        # THROUGH THE ONE HELPER, not a second copy of the subtraction.
+        # This did `(impact / tee_fps) - delta` inline, which is right
+        # only while both files' clocks run with wall time -- a
+        # stream-copied clip with a dropped segment runs contiguously
+        # over the hole, and the helper carries the gap maps that say
+        # so. Identical arithmetic on a clean pair.
+        _start = (int(round(_d3_tee_to_green(
+            db, row, float(impact_frame) / tee_fps)[0] * gfps))
+            if (gfps > 0 and tee_fps > 0) else 0)
     except Exception as exc:  # noqa: BLE001
         log.debug("green scan window for %s failed: %s",
                   getattr(row, "id", None), exc)
@@ -14754,6 +14759,27 @@ def scan_plot_region(
             end = min(end, nb - 1)
         end = min(end, start + 900)
         if end <= start:
+            # ── SAY WHICH EMPTY WINDOW THIS IS ────────────────────
+            #
+            # "empty frame window" is true of every way this can
+            # happen and useful for none of them. The common one by
+            # far: the green camera stopped recording before the
+            # swing. The two recordings are not the same length --
+            # measured on #2058, a 233s tee against a 154s green --
+            # so a shot late in the tee file has no green footage at
+            # all, and the window starts past the end of the file.
+            #
+            # On #2074 that put the start at green frame 11347 of a
+            # file ending at 9359, and the operator was told nothing
+            # except a 400.
+            if _green and nb > 0 and start > nb - 1:
+                _gfps_e = float(probe_fps(src) or 0.0) or 60.0
+                raise HTTPException(400, (
+                    "the green recording ends before this swing. It runs "
+                    "%.1fs (%d frames) and this strike is %.1fs in on the "
+                    "green clock — the green camera had already stopped, "
+                    "so there is no footage of this ball to plot."
+                    % (nb / _gfps_e, nb, start / _gfps_e)))
             raise HTTPException(400, "empty frame window")
 
         # (frame-diff threshold, max blobs kept per frame, biggest blob
