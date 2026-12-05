@@ -174,8 +174,14 @@ def main() -> int:
     # GOV against a 1s setting, by half.
     check("extract reports what the clip HOLDS, not the span it covers",
           '"seconds": round(len(parts) * _unit, 3)' in cap, True)
+    # Measured off the WHOLE RING, before any segment is chosen --
+    # the coverage test needs it too, and a window holding two
+    # segments with a hole between them is a poor sample of how long
+    # a segment is.
     check("...measured off the segments rather than the setting",
-          "_unit = segment_unit(kept, self.segment_seconds)" in cap, True)
+          "_unit = self._measure(segs)" in cap, True)
+    check("...and the coverage test uses it",
+          "e = s + _unit" in cap, True)
     check("extract reports the gap", '"missing_seconds": missing' in cap, True)
 
     # ---- the regression that cost green 269MB clips all day ------

@@ -128,7 +128,8 @@ def segment_unit(starts: "list[float]", configured: float) -> float:
     return min(steps)
 
 
-def gap_map(starts: "list[float]", segment_seconds: float) -> list:
+def gap_map(starts: "list[float]", segment_seconds: float,
+            unit: "float | None" = None) -> list:
     """Where the holes are in a clip concatenated from `starts`.
 
     Each entry is `[file_offset_sec, missing_sec]`: `missing_sec` of
@@ -149,7 +150,14 @@ def gap_map(starts: "list[float]", segment_seconds: float) -> list:
     # MEASURED, NOT CONFIGURED -- see `segment_unit`. Using the
     # setting here turned a camera whose GOV did not match it into a
     # recording that looked a third missing.
-    unit = segment_unit(starts, segment_seconds)
+    #
+    # `unit` is passed in where the caller has a better sample than
+    # this window does: two segments with a hole between them are two
+    # starts 2 units apart, and measuring THAT gives the hole's width
+    # as the segment length and reports no hole at all. The ring's
+    # whole listing does not have that problem.
+    if unit is None:
+        unit = segment_unit(starts, segment_seconds)
     out: list[list[float]] = []
     for i in range(1, len(starts)):
         miss = (starts[i] - starts[i - 1]) - unit
@@ -220,6 +228,15 @@ class SegmentRing:
         self.source = source
         self.dir = Path(work_dir)
         self.segment_seconds = max(0.5, float(segment_seconds))
+        # WHAT THE SEGMENTS ACTUALLY ARE, kept alongside what was
+        # asked for. `-segment_time` is a lower bound under
+        # `-c:v copy` (see `segment_unit`), so these two differ on any
+        # camera whose GOV does not match the setting -- and the
+        # setting is per-rig, hand-maintained, and silently wrong when
+        # it drifts. Everything that reasons about how long a segment
+        # is reads this; only the ffmpeg command asks for the
+        # configured value, which is the one thing it means.
+        self._seg_len = self.segment_seconds
         # The window has to hold the pre-roll AND the longest clip, or
         # the oldest part of a swing is swept while it is being written.
         self.window_seconds = max(10.0, float(window_seconds))
@@ -366,8 +383,12 @@ class SegmentRing:
 
     def _watch_until_dead(self) -> None:
         """Sweep the window and notice when the stream stops arriving."""
+        # ON THE MEASURED LENGTH. A 2s camera under a 1s setting got
+        # the 6s floor -- three real segments -- where four was
+        # intended, so a link hiccup read as a dead stream sooner than
+        # anywhere else on the rig.
         stall_after = max(_STALL_FLOOR,
-                          _STALL_FACTOR * self.segment_seconds)
+                          _STALL_FACTOR * self._seg_len)
         while not self._stop.is_set():
             p = self._proc
             if p is None or p.poll() is not None:
@@ -414,9 +435,17 @@ class SegmentRing:
                 return
             time.sleep(min(1.0, self.segment_seconds / 2.0))
 
+    def _measure(self, segs) -> float:
+        """Update and return the measured segment length."""
+        _st = [t for t in (_seg_start(q) for q in segs) if t is not None]
+        if len(_st) >= 2:
+            self._seg_len = segment_unit(_st, self.segment_seconds)
+        return self._seg_len
+
     def _sweep(self) -> None:
         """Drop segments that have aged out; note the newest arrival."""
         segs = self.segments(include_current=True)
+        self._measure(segs)
         if segs:
             newest = segs[-1]
             if newest.name != self._last_seen_name:
@@ -540,7 +569,7 @@ class SegmentRing:
         last = _seg_start(segs[-1])
         if first is None or last is None:
             return (None, None)
-        return (first, last + self.segment_seconds)
+        return (first, last + self._measure(segs))
 
     def healthy(self) -> bool:
         p = self._proc
@@ -550,9 +579,9 @@ class SegmentRing:
             # Give a freshly started ring one window to produce its
             # first segment before calling it sick.
             return time.time() - self._started_at < max(
-                _STALL_FLOOR, 4.0 * self.segment_seconds)
+                _STALL_FLOOR, 4.0 * self._seg_len)
         return (time.time() - self._last_seen_at
-                <= max(_STALL_FLOOR, _STALL_FACTOR * self.segment_seconds))
+                <= max(_STALL_FLOOR, _STALL_FACTOR * self._seg_len))
 
     def status(self) -> dict:
         first, last = self.span()
@@ -568,6 +597,9 @@ class SegmentRing:
             "bytes_held": bytes_held,
             "restarts": self._restarts,
             "segment_seconds": self.segment_seconds,
+            # Both, because a gap between them is the rig telling you
+            # its `copy_segment_seconds` no longer matches its camera.
+            "segment_seconds_measured": round(self._seg_len, 3),
             "window_seconds": self.window_seconds,
             "evicted_for_space": self.evicted_for_space,
             "free_mb": (round(fb / 1e6) if (fb := self._free_bytes())
@@ -583,10 +615,16 @@ class SegmentRing:
         ROUNDED OUTWARD, and the result says by how much. A copy cannot
         cut inside a GOP, so the clip begins at the start of the segment
         containing `start_ts` and ends at the end of the one containing
-        `end_ts`. With one-second segments that is at most a second of
-        extra footage at each end — which for a golf swing is a better
-        trade than a re-encode, and the caller gets `start`/`end` back
-        so nothing downstream has to assume it got what it asked for.
+        `end_ts`. That is at most ONE SEGMENT of extra footage at each
+        end — a second on a camera whose GOV is a second, two on one
+        whose GOV is two, which is a better trade than a re-encode
+        either way. The caller gets `start`/`end` back so nothing
+        downstream has to assume it got what it asked for.
+
+        The segment length is measured here rather than read from
+        `copy_segment_seconds`: `-segment_time` is a lower bound under
+        `-c:v copy`, so the setting is a request and the camera's GOV
+        is the answer. See `segment_unit`.
         """
         out_path = Path(out_path)
         if end_ts < start_ts:
@@ -594,6 +632,14 @@ class SegmentRing:
         segs = self.segments()
         if not segs:
             return {"ok": False, "why": "ring is empty"}
+        # MEASURED OFF THE WHOLE RING, before anything is chosen. The
+        # coverage test below needs to know how much ground a segment
+        # covers, and getting that from the SETTING is how a 2s camera
+        # under a 1s config lost footage: a segment beginning at `s`
+        # really holds [s, s+2), the test asked [s, s+1), and a cut
+        # starting in the second half matched nothing and quietly
+        # began at the next segment instead.
+        _unit = self._measure(segs)
 
         # KEEP EACH SEGMENT'S WALL CLOCK, not just its path. The concat
         # below lays the segments end to end, so a segment the ring
@@ -608,7 +654,7 @@ class SegmentRing:
             s = _seg_start(p)
             if s is None:
                 continue
-            e = s + self.segment_seconds
+            e = s + _unit
             if e > start_ts and s < end_ts:
                 chosen.append((p, s))
         if not chosen:
@@ -659,7 +705,7 @@ class SegmentRing:
             # the last CHOSEN segment's clock would claim footage the
             # concat does not contain.
             actual_start = kept[0]
-            actual_end = kept[-1] + self.segment_seconds
+            actual_end = kept[-1] + _unit
 
             listing = staging / "list.txt"
             listing.write_text(
@@ -707,8 +753,9 @@ class SegmentRing:
             # first frame after it. Segment i lands at i *
             # segment_seconds in the output because the concat lays
             # them end to end.
-            _unit = segment_unit(kept, self.segment_seconds)
-            gaps = gap_map(kept, self.segment_seconds)
+            # The ring-wide measurement, not one taken from the few
+            # segments this window happens to hold.
+            gaps = gap_map(kept, self.segment_seconds, unit=_unit)
             # DERIVED FROM THE MAP, so the number and the map cannot
             # disagree. This is the same quantity the old
             # `expected - len(parts)` counted -- the sum of the jumps
