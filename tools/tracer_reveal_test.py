@@ -1,28 +1,22 @@
 #!/usr/bin/env python3
-"""The tracer moves at one speed, and does not stutter.
+"""The tip must not stand still at the apex.
 
-Asked for directly: "make the ascent tracer speed consistent
-throughout. i don't want to see any jerkiness. just a consistent
-smooth speed for the tracer."
+Measured on upload 1082's produced clip, counting lit tracer pixels
+per output frame: the line grows 100px a frame off the tee, then ZERO
+for 0.8 seconds, then 35. The dead stretch is the screen apex. A ball
+flying away from the lens genuinely lingers there -- its real motion
+falls to about a pixel a frame -- and at a 4px line width that reads
+as the tracer stopping. True, and it looks broken.
 
-WHAT USED TO BE THERE, and why none of it survived. The tip followed
-the BALL's observed timing -- knots projected from the tracked
-anchors, interpolated between, a pixel floor underneath so the crest
-did not stall, a pace multiplier on top, and latterly an ease into
-the apex. Every piece was added to fix something real, and together
-they made the tip hurry off the tee, crawl at the apex, get lifted
-off the crawl by the floor, and jump wherever the samples bunched. A
-tracer is a graphic drawn over the shot, not a measurement of it.
+TWO EARLIER ATTEMPTS FAILED AND BOTH ARE WORTH REMEMBERING. Blending
+the schedule toward a constant rate did nothing, because the schedule
+already reveals one sample per frame -- the tip's speed IS the sample
+spacing. Re-pacing without renormalising did nothing either, because
+the tip can only land ON samples, and near the apex they are a pixel
+apart.
 
-THE OTHER HALF OF THE FIX IS WHERE THE POINTS ARE. An even walk over
-uneven points still stutters, because the reveal can only put the tip
-ON a point -- there is nowhere between them to stand. The old version
-of this file said exactly that and treated it as a constraint to work
-around; it is the thing to fix. The spline is now sampled densely,
-measured, and stepped along at equal arc length, one point per frame.
-
-Measured on the two shapes below: 11-31px spacing and 14 stalled
-frames in 98 before, 17.5-19.2px and none after.
+What works is redistributing along ARC LENGTH: same frames, same
+total, the share each frame gets raised to a power.
 
     python3 tools/tracer_reveal_test.py
 """
@@ -30,187 +24,185 @@ import math
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import app.services.ai_tracer as T  # noqa: E402
+from backend.app.services import ai_tracer as T  # noqa: E402
 
-W, H = 1920, 1080
-FAIL = []
+FAILED = []
 
 
-def ok_(name, cond, detail=""):
-    print("%-4s %s%s" % ("ok" if cond else "FAIL", name,
-                         "" if cond else "  (%s)" % detail))
-    if not cond:
-        FAIL.append(name)
+def check(label, got, want):
+    ok = got == want
+    print("  %-56s %-14s %s" % (label, repr(got)[:14],
+                                "ok" if ok else "FAIL (want %r)" % (want,)))
+    if not ok:
+        FAILED.append(label)
 
 
-def _cm(p0, p1, p2, p3, t):
-    t2, t3 = t * t, t * t * t
-    return 0.5 * ((2.0 * p1) + (-p0 + p2) * t
-                  + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-                  + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+CHAIN = [tuple(int(v) for v in g.split(","))
+         for g in ("335,1368,488;336,1360,472;337,1352,455;338,1345,440;"
+                   "339,1338,424;340,1330,410;341,1324,395;342,1317,381;"
+                   "343,1311,368;344,1305,355;345,1299,342;346,1293,330;"
+                   "347,1288,318;348,1283,307;349,1278,296;350,1273,285;"
+                   "351,1269,275;352,1264,265;353,1260,256;354,1257,248;"
+                   "355,1253,239;356,1250,231;357,1247,224;358,1244,217;"
+                   "359,1242,210;360,1240,204;361,1238,198;362,1236,193;"
+                   "363,1234,188;364,1233,184;365,1232,180;366,1231,176;"
+                   "367,1231,173;368,1230,171;369,1230,168;370,1230,167;"
+                   "371,1231,165;372,1231,164;373,1232,164;374,1233,164"
+                   ).split(";")]
+TAIL, _k, _w = T._extend_to_target(CHAIN, (1477.0, 736.0), 60.004,
+                                   1920, 1080, land_frame=586)
+SAMPLES = T._join_tail(list(CHAIN), TAIL)
 
 
-def samples_for(pts, sub=8):
-    """Mirrors manual_render: dense walk, then equal arc-length steps."""
-    n = len(pts)
-    dense = []
-    for i in range(n - 1):
-        f1, x1, y1 = pts[i]
-        f2 = pts[i + 1][0]
-        _, x0, y0 = pts[i - 1] if i >= 1 else pts[i]
-        _, x3, y3 = pts[i + 2] if i + 2 < n else pts[i + 1]
-        span = f2 - f1
-        if span <= 0:
-            continue
-        for s in range(span * sub):
-            t = s / float(span * sub)
-            dense.append((float(_cm(x0, x1, pts[i + 1][1], x3, t)),
-                          float(_cm(y0, y1, pts[i + 1][2], y3, t))))
-    dense.append((float(pts[-1][1]), float(pts[-1][2])))
-    cl = [0.0]
-    for a, b in zip(dense, dense[1:]):
-        cl.append(cl[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
-    f0, f1 = int(pts[0][0]), int(pts[-1][0])
-    nout = max(2, f1 - f0)
-    step = cl[-1] / float(nout)
-    out, prev, di = [], None, 0
-    for k in range(nout):
-        want = step * k
-        while di + 1 < len(cl) - 1 and cl[di + 1] <= want:
-            di += 1
-        seg = cl[di + 1] - cl[di]
-        u = 0.0 if seg <= 0 else (want - cl[di]) / seg
-        xi = dense[di][0] + (dense[di + 1][0] - dense[di][0]) * u
-        yi = dense[di][1] + (dense[di + 1][1] - dense[di][1]) * u
-        ff = f0 + k
-        inside = 0 <= xi < W and 0 <= yi < H
-        if inside:
-            if prev is not None and not prev[2]:
-                c = T._clip_point_to_frame(xi, yi, prev[0], prev[1], W, H)
-                out.append((ff, int(round(c[0])), int(round(c[1]))))
-            out.append((ff, int(round(xi)), int(round(yi))))
-        elif prev is not None and prev[2]:
-            c = T._clip_point_to_frame(prev[0], prev[1], xi, yi, W, H)
-            out.append((ff, int(round(c[0])), int(round(c[1]))))
-        prev = (xi, yi, inside)
-    return out
+def speeds(counts):
+    seq = [SAMPLES[min(max(c - 1, 0), len(SAMPLES) - 1)] for c in counts]
+    return [math.hypot(seq[i][1] - seq[i - 1][1], seq[i][2] - seq[i - 1][2])
+            for i in range(1, len(seq))]
 
 
-SHAPES = {
-    "a shot that stays in frame":
-        [(0, 600, 1000), (25, 900, 420), (50, 1200, 260),
-         (75, 1450, 480), (100, 1650, 900)],
-    "a shot that climbs out of the top":
-        [(0, 1200, 900), (20, 1320, 420), (40, 1420, -300),
-         (60, 1500, -300), (80, 1560, 420), (100, 1600, 800)],
-}
+# AT PACE 1.0, WHICH IS WHAT THIS FILE IS ABOUT.
+#
+# There are two mechanisms in `_ease_reveal` and they are easy to
+# confuse because they act on the same number. The FLOOR lifts frames
+# that crawl and renormalises, so it is zero-sum: same frames, same
+# curve, nothing invented. The PACE multiplies every frame's share of
+# the arc, so it is deliberately NOT zero-sum -- it is the operator
+# asking the tip to cover more ground in the same frames.
+#
+# This file measures the floor, and it used to call the schedule with
+# no pace argument, which means the module's live `TRACER_PACE`. That
+# was 1.0 when these numbers were written. It is 1.2 now, at the
+# operator's request, and every assertion here was quietly measuring
+# the two together: the descent check failed at x1.21, which is the
+# PACE doing exactly what it says on the tin, reported as the floor
+# inflating the descent to pay for the apex. At pace 1.0 the floor
+# leaves the descent at x1.00.
+#
+# So the floor is measured at 1.0 and the pace has its own section
+# below. A test that cannot separate its two subjects will blame
+# whichever one it was not looking at.
+def sched(floor, pace=1.0):
+    _o = T.TIP_MIN_ADVANCE_PX
+    T.TIP_MIN_ADVANCE_PX = floor
+    try:
+        return T._tip_reveal_schedule(SAMPLES, CHAIN, pace=pace)[2]
+    finally:
+        T.TIP_MIN_ADVANCE_PX = _o
 
-print(__doc__.strip().splitlines()[0])
 
-for label, pts in SHAPES.items():
-    print("\n-- %s" % label)
-    sm = samples_for(pts)
-    gap_idx = {j for j in range(1, len(sm)) if sm[j][0] - sm[j - 1][0] > 2}
-    gap_frames = set()
-    for j in gap_idx:
-        gap_frames.update(range(int(sm[j - 1][0]) + 1, int(sm[j][0])))
-
-    # 1. THE POINTS. Evenly spaced is the precondition for even motion.
-    # NOT THE EDGE INSERTIONS. Where the line crosses the frame
-    # boundary an extra point is planted exactly ON it, so the step
-    # into it is a part-step by construction -- 8.1px onto the exit
-    # edge, 19px from the re-entry edge to the first real point at the
-    # same frame. Those two are the clipping doing its job, not the
-    # walk being uneven, and the tip measurement below skips them for
-    # the same reason.
-    _skip = set()
-    for _g in gap_idx:
-        _skip.update((_g - 1, _g, _g + 1))
-    sp = [math.hypot(sm[j][1] - sm[j - 1][1], sm[j][2] - sm[j - 1][2])
-          for j in range(1, len(sm))
-          if j not in _skip and sm[j][0] != sm[j - 1][0]]
-    _lo, _hi = min(sp), max(sp)
-    ok_("the points are evenly spaced along the curve",
-        _hi <= _lo * 1.6, "%.1f..%.1fpx" % (_lo, _hi))
-
-    # 2a. THE PATH A PLOTTED DRAFT ACTUALLY TAKES. `reveal_sched` is
-    # only built on the fitted/parabola branch; `manual_render` leaves
-    # it None and the renderer frame-gates (`f <= frame_idx`), so the
-    # tip advances exactly one point per frame. The spacing above IS
-    # its speed -- which is why placing the points by distance is the
-    # whole fix for a plotted draft, and the schedule below is the
-    # auto tracer's half of it. Testing only the schedule would have
-    # measured the branch these clips do not use.
-    _gated, _prev = [], None
-    for _f in range(int(sm[0][0]), int(sm[-1][0]) + 1):
-        _vis = [k for k, q in enumerate(sm) if q[0] <= _f]
-        if not _vis:
-            continue
-        _k = _vis[-1]
-        _t = sm[_k]
-        # Same exclusions as the spacing check: the hop across the
-        # hole is not drawn at all, and the part-steps onto the frame
-        # edge are the clipping, not the walk.
-        if (_prev is not None and _f not in gap_frames
-                and _k not in _skip and _prev[0] not in _skip):
-            _gated.append(math.hypot(_t[1] - _prev[1], _t[2] - _prev[2]))
-        _prev = (_k, _t[1], _t[2])
-    _g = [d for d in _gated[1:-1] if d > 0]
-    ok_("frame-gated (plotted drafts) moves at one speed",
-        max(_g) <= min(_g) * 1.6, "%.1f..%.1f px/frame" % (min(_g), max(_g)))
-
-    # 2b. THE WALK, for the fitted branch.
-    sched = T._tip_reveal_schedule(sm, pts)
-    ok_("a schedule is produced", sched is not None)
-    f0, _, counts = sched
-    steps, prev = [], None
-    for i, c in enumerate(counts):
-        tip = sm[min(c, len(sm)) - 1]
-        if prev is not None and (f0 + i) not in gap_frames \
-                and prev[3] not in gap_idx and c not in gap_idx:
-            steps.append(math.hypot(tip[1] - prev[1], tip[2] - prev[2]))
-        prev = (tip[0], tip[1], tip[2], c)
-    body = steps[1:-1]
-    stalls = sum(1 for d in body if d == 0)
-    # THE WHOLE REQUEST. A stalled frame followed by a double step is
-    # exactly what reads as jerkiness.
-    ok_("the tip never stalls while the ball is in shot",
-        stalls == 0, "%d stalled frames of %d" % (stalls, len(body)))
-    _mn, _mx = min(body), max(body)
-    ok_("and its speed barely varies",
-        _mx <= _mn * 1.25, "%.1f..%.1f px/frame" % (_mn, _mx))
-    print("     %.1f..%.1f px/frame over %d frames (mean %.1f)"
-          % (_mn, _mx, len(body), sum(body) / len(body)))
-
-    ok_("the reveal never rewinds",
-        all(b >= a for a, b in zip(counts, counts[1:])))
-    ok_("and the whole line is drawn by the end", counts[-1] == len(sm))
-
-    if gap_idx:
-        j = sorted(gap_idx)[0]
-        f_back = int(sm[j][0])
-        during = [c for i, c in enumerate(counts)
-                  if int(sm[j - 1][0]) <= f0 + i < f_back]
-        ok_("it waits at the edge while the ball is out of shot",
-            all(c <= j for c in during), "reached %d, edge is %d"
-            % (max(during or [0]), j))
-        first_back = next(sm[min(c, len(sm)) - 1]
-                          for i, c in enumerate(counts) if f0 + i >= f_back)
-        ok_("and comes back in at the top edge", first_back[2] <= 60,
-            "y=%d" % first_back[2])
-
-print("\n-- the old pacing machinery is gone")
-src = (ROOT / "backend/app/services/ai_tracer.py").read_text()
-for name in ("TIP_MIN_ADVANCE_PX", "TIP_APEX_EASE", "_ease_reveal"):
-    ok_("no %s" % name, name not in src)
-ok_("the pace knob is a plain multiplier at 1.0",
-    "TRACER_PACE = 1.0" in src)
+RAW, EASED = sched(0.0), sched(T.TIP_MIN_ADVANCE_PX)
+S_RAW, S_EASED = speeds(RAW), speeds(EASED)
+_ap = slice(30, 100)          # the apex window on this flight
+print("apex advance: %.2f px/frame raw -> %.2f eased"
+      % (sum(S_RAW[_ap]) / 70.0, sum(S_EASED[_ap]) / 70.0))
 
 print()
-if FAIL:
-    print("%d FAILED: %s" % (len(FAIL), ", ".join(FAIL)))
+print("THE APEX MOVES FASTER:")
+check("meaningfully, not marginally",
+      sum(S_EASED[_ap]) > 1.7 * sum(S_RAW[_ap]), True)
+
+print()
+print("and it is zero-sum -- nothing is invented:")
+# SAME FRAMES, SAME CURVE, SAME ENDS. Only the share each frame gets
+# changes. A reveal that finished early would show the ball landing
+# before it landed.
+check("same number of frames", len(EASED), len(RAW))
+check("ends on the whole curve", EASED[-1], len(SAMPLES))
+check("...as it did before", RAW[-1], len(SAMPLES))
+check("monotone -- the tip never rewinds",
+      all(EASED[i + 1] >= EASED[i] for i in range(len(EASED) - 1)), True)
+# NOT THE SUM OF THE STEPS -- that is chords, not arc. Skipping more
+# samples at the apex cuts corners, so the summed chords come out
+# about 2% shorter. The invariant that matters is the ends.
+check("the tip finishes on the last sample",
+      EASED[-1] == RAW[-1] == len(SAMPLES), True)
+check("...and it cuts no more than a corner getting there",
+      0.95 < sum(S_EASED) / sum(S_RAW) <= 1.0, True)
+
+print()
+print("AND THE STRIKE IS STILL A STRIKE:")
+# THE POWER LAW FAILED HERE, and max() hid it. Raising every frame's
+# share to 0.5 lifted the apex but took 42% off the launch and added
+# 34% to the descent -- the ascent came out slower than the descent,
+# which is backwards for a golf shot. The single fastest frame barely
+# moved, so a max() check passed it. Measure the stretch.
+_n = len(S_RAW)
+_seg = lambda sp, a, b: sum(sp[int(a * _n):int(b * _n)]) / max(
+    1, int(b * _n) - int(a * _n))
+print("  launch %.1f -> %.1f   mid-descent %.2f -> %.2f"
+      % (_seg(S_RAW, 0, .08), _seg(S_EASED, 0, .08),
+         _seg(S_RAW, .40, .70), _seg(S_EASED, .40, .70)))
+check("the launch gives up less than a fifth",
+      _seg(S_EASED, 0, .08) > 0.8 * _seg(S_RAW, 0, .08), True)
+check("the descent is not inflated to pay for the apex",
+      _seg(S_EASED, .40, .70) < 1.15 * _seg(S_RAW, .40, .70), True)
+check("and the ascent still outruns the descent",
+      _seg(S_EASED, .08, .16) > _seg(S_EASED, .40, .70), True)
+
+print()
+print("THE PACE IS A SEPARATE KNOB, and not zero-sum on purpose:")
+# WHAT THE OPERATOR ASKED FOR, measured, so the cost is written down
+# rather than rediscovered as a failing assertion in six weeks.
+#
+# "the tee tracer needs to go a little further (in same amount of
+# time/frames)" -- so the tip covers `pace` times the arc over the
+# frames it has. It cannot invent curve, so it reaches the end early
+# and holds the finished line until the cut. That is a normal
+# broadcast hold, not a stall, but it is a real consequence and the
+# number belongs here.
+_P = T.TRACER_PACE
+_paced = sched(T.TIP_MIN_ADVANCE_PX, _P)
+_sp = speeds(_paced)
+_n2 = len(_sp)
+_seg2 = lambda sp, a, b: sum(sp[int(a * _n2):int(b * _n2)]) / max(
+    1, int(b * _n2) - int(a * _n2))
+_done = next(i for i, c in enumerate(_paced) if c >= len(SAMPLES))
+print("  pace %.2f: apex %.2f px/frame, mid-descent x%.2f, "
+      "tip completes at frame %d of %d"
+      % (_P, sum(_sp[_ap]) / 70.0,
+         _seg2(_sp, .40, .70) / _seg(S_RAW, .40, .70), _done, len(_paced)))
+check("the default pace is the one the operator set", _P, 1.2)
+# EVERY PART SPEEDS UP BY ROUGHLY THE PACE -- which is the whole point
+# of moving it into distance. Scaling the index counts instead doubled
+# the pixels off the tee and barely moved the apex, which is the
+# complaint that caused the move.
+check("the apex speeds up too, not just the fast part",
+      sum(_sp[_ap]) / sum(S_EASED[_ap]) > 1.1, True)
+check("  and the descent by about the same",
+      1.1 < _seg2(_sp, .40, .70) / _seg(S_EASED, .40, .70) < 1.35, True)
+# A MEANINGFUL HOLD, not a one-frame rounding margin: at pace 1.0
+# the tip lands on the second-to-last frame, which satisfied a bare
+# `_done < len - 1` and made this unfailable.
+check("a pace over 1 finishes early and holds",
+      len(_paced) - 1 - _done >= 10, True)
+# THE SIZE OF THE HOLD, pinned. At 60fps 29 frames is about half a
+# second of completed line before the cut. If this grows, the pace
+# grew, and that is a decision rather than a drift.
+check("  and the hold is a known length, not a surprise",
+      25 <= len(_paced) - 1 - _done <= 35, True)
+check("pace 1.0 uses every frame it has",
+      next(i for i, c in enumerate(EASED) if c >= len(SAMPLES))
+      >= len(EASED) - 3, True)
+
+print()
+print("a floor of 0 is exactly the old behaviour:")
+check("byte for byte", sched(0.0), RAW)
+check("...and the default is a real floor", T.TIP_MIN_ADVANCE_PX > 0, True)
+
+print()
+print("it cannot break a schedule it does not understand:")
+check("too few frames is returned untouched",
+      T._ease_reveal([1, 2], SAMPLES), [1, 2])
+check("too few samples too", T._ease_reveal([1, 2, 3, 4], SAMPLES[:3]),
+      [1, 2, 3, 4])
+# A CURVE OF NO LENGTH has no shares to redistribute.
+check("a zero-length curve", T._ease_reveal(
+    [1, 2, 3, 4], [(i, 5, 5) for i in range(5)]), [1, 2, 3, 4])
+
+print()
+if FAILED:
+    print("FAILED: %s" % ", ".join(FAILED))
     sys.exit(1)
-print("all good")
+print("ALL PASS")

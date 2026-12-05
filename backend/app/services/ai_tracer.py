@@ -5198,109 +5198,245 @@ def _clip_point_to_frame(ax, ay, bx, by, w, h):
     return ax + (bx - ax) * t_min, ay + (by - ay) * t_min
 
 
-# ── HOW THE TIP MOVES ALONG THE LINE ────────────────────────────
+# HOW FAR AHEAD OF THE BALL THE DRAWN TIP RUNS, as a multiple of its
+# observed progress. 1.0 is the ball's own pace.
 #
-# ONE CONSTANT SPEED, measured in pixels of drawn line per frame.
+# THE TIP IS NOT THE BALL. The flight is timed to the other camera's
+# clock and the tee half is cut where the green half begins, so on a
+# long shot the cut arrives with the arc only part drawn -- the line
+# stops in mid-air, which reads as the tracer being too slow, because
+# next to it the real ball has already gone. Running the tip ahead
+# covers more of the arc in the SAME frames: the geometry, the
+# duration and the cut are all untouched, only how much of the line is
+# uncovered on each one.
 #
-# This used to follow the BALL's observed timing: knots projected from
-# the tracked anchors, interpolated between, with a pixel floor
-# underneath so the crest did not stall and a pace multiplier on top.
-# Every one of those pieces was added to fix something real, and
-# together they made the tip hurry off the tee, crawl at the apex, get
-# lifted off the crawl by the floor, and jump wherever the samples
-# bunched -- which is the jerkiness an operator sees. A tracer is a
-# graphic drawn over the shot, not a measurement of it, and the thing
-# it has to do is move evenly.
-#
-# So the line is walked at a constant rate: total drawn length divided
-# by the frames available to draw it. No floor is needed, because
-# nothing crawls; no easing is needed, because nothing surges.
-#
-# A GAP COSTS NEITHER LENGTH NOR SPEED. When the ball climbs out of
-# the top of the frame the renderer breaks the line (`_groups`) and
-# draws nothing across the hole, so those pixels are not in the total
-# -- and the frames the ball spends out of shot are not in the divisor
-# either. The tip simply waits at the edge and resumes at the same
-# speed when the ball comes back, which is what it looks like from the
-# outside: the line stops at the top, then carries on.
-#
-# `pace` scales the whole walk, so it is still one constant speed.
-# 1.0 covers the drawn line exactly once over the frames it has.
-TRACER_PACE = 1.0
+# Raise it to have the tracer reach further before the cut; 1.0 puts
+# it back on the ball's own pace.
+TRACER_PACE = 1.2
 
 
 def _tip_reveal_schedule(
     samples: list[tuple[int, int, int]],
-    anchors: list[tuple[int, int, int]] = None,
+    anchors: list[tuple[int, int, int]],
     pace: float = None,
-) -> "tuple[int, int, list[int]] | None":
-    """Per-frame reveal counts at a constant speed along the line.
+) -> tuple[int, int, list[int]] | None:
+    """Per-frame reveal counts so the drawn tip follows the ball's
+    OBSERVED progress along the smooth curve.
 
-    Returns (first_frame, last_frame, counts) where counts[i] is how
-    many samples are visible at frame first_frame+i. None when there
-    is not enough line to walk.
+    The parametric render samples the fitted parabola once per integer
+    frame with a linear x(f) — i.e. constant apparent speed for the
+    whole flight. A real shot is heavily front-loaded on screen (huge
+    px/frame right after impact, tiny near the apex from distance +
+    perspective), so a constant-rate tip visibly LAGS the ball early
+    and catches up late. The anchors carry the true timing: project
+    each one onto the sampled curve and reveal samples piecewise-
+    linearly between those (frame → curve index) knots — geometry stays
+    the smooth parabola, timing follows the ball.
 
-    `anchors` is accepted and ignored: the tip no longer follows the
-    ball's observed pace. Kept so the callers -- and the tests that
-    drive this with a plotted chain -- read unchanged.
-    """
-    if len(samples) < 3:
+    Returns (first_frame, last_frame, counts) where counts[i] is the
+    number of samples visible at frame first_frame+i; before
+    first_frame nothing shows, from last_frame on everything shows.
+    None = not enough signal, caller keeps the constant-rate timing."""
+    if len(samples) < 3 or len(anchors) < 2:
         return None
-    first_f, last_f = int(samples[0][0]), int(samples[-1][0])
-    if last_f <= first_f:
+    xs = [p[1] for p in samples]
+    ys = [p[2] for p in samples]
+
+    def _proj(x: float, y: float) -> int:
+        best, best_d = 0, None
+        for j in range(len(samples)):
+            d = (xs[j] - x) ** 2 + (ys[j] - y) ** 2
+            if best_d is None or d < best_d:
+                best_d, best = d, j
+        return best
+
+    # Knots: (source frame, curve sample index), strictly increasing in
+    # both. Start at the first sample (the launch/rest point); anchors
+    # whose projection runs backward (jitter, near-apex cluster) are
+    # skipped rather than allowed to rewind the tip.
+    knots: list[tuple[int, int]] = [(int(samples[0][0]), 0)]
+    for fa, xa, ya in sorted(anchors, key=lambda a: a[0]):
+        j = _proj(float(xa), float(ya))
+        if int(fa) > knots[-1][0] and j > knots[-1][1]:
+            knots.append((int(fa), j))
+    # PAST THE LAST ANCHOR, THE SAMPLES ARE THEIR OWN TIMING. The
+    # continuation to the landing is emitted one point per frame of the
+    # real flight, so it already knows when each point happens -- but
+    # the knots above come only from TRACKED points, so the schedule
+    # ended where the blob detector did and every remaining sample was
+    # revealed on that one frame. The tip jumped to the green instead
+    # of flying there, which reads as the tracer sprinting.
+    for j in range(knots[-1][1] + 1, len(samples)):
+        fj = int(samples[j][0])
+        if fj > knots[-1][0]:
+            knots.append((fj, j))
+    if len(knots) < 2:
         return None
-
-    # Cumulative DRAWN length, and which frames the ball is out of shot.
-    cum = [0.0]
-    gap_at: set = set()
-    gap_frames: set = set()
-    for j in range(1, len(samples)):
-        if samples[j][0] - samples[j - 1][0] > 2:
-            cum.append(cum[-1])
-            gap_at.add(j)
-            gap_frames.update(
-                range(int(samples[j - 1][0]) + 1, int(samples[j][0])))
-            continue
-        cum.append(cum[-1] + math.hypot(
-            float(samples[j][1]) - float(samples[j - 1][1]),
-            float(samples[j][2]) - float(samples[j - 1][2])))
-    total = cum[-1]
-    if total <= 1.0:
-        return None
-
-    n_frames = last_f - first_f + 1
-    n_draw = max(1, n_frames - len(gap_frames))
-    step = (total / float(n_draw)) * (
-        TRACER_PACE if pace is None else float(pace))
-
+    first_f = knots[0][0]
+    last_f = knots[-1][0]
     counts: list[int] = []
-    walked, k = 0.0, 1
-    for f in range(first_f, last_f + 1):
-        _held = k
-        if f not in gap_frames:
-            walked += step
-        while k < len(samples) and cum[k] <= walked:
-            # NOT ACROSS THE HOLE BEFORE THE BALL IS BACK. A gap adds
-            # no length, so the walk would otherwise step over it for
-            # free and start the descent while the ball is still out
-            # of shot.
-            if k in gap_at and f < int(samples[k][0]):
-                break
-            k += 1
-        # AT LEAST ONE POINT A FRAME while the ball is in shot. The
-        # points are now placed by distance, so one of them IS the
-        # even step -- but `walked` and the spacing are two float
-        # accumulations of the same quantity and drift against each
-        # other, which left the odd frame advancing none and the next
-        # advancing two. That reads as exactly the stutter this is
-        # here to remove: measured 3 frames in 98 before this line.
-        if f not in gap_frames and k == _held and k < len(samples):
-            if not (k in gap_at and f < int(samples[k][0])):
-                k += 1
-                walked = max(walked, cum[k - 1])
-        counts.append(min(k, len(samples)))
-    counts[-1] = len(samples)
-    return first_f, last_f, counts
+    for (f1, j1), (f2, j2) in zip(knots, knots[1:]):
+        for f in range(f1, f2):
+            t = (f - f1) / float(f2 - f1)
+            counts.append(int(round(j1 + t * (j2 - j1))) + 1)
+    # From the last knot's frame on, the whole curve is visible (any
+    # tail past the final anchor's projection appears with it).
+    counts.append(len(samples))
+    _p = TRACER_PACE if pace is None else float(pace)
+    eased = _ease_reveal(counts, samples, _p)
+    # ── A GAP RESETS THE TIP, IT DOES NOT JUST PAUSE IT ───────────
+    #
+    # TRACER_PACE deliberately runs the tip ahead of the ball, which is
+    # right while there is line to run along. Across a hole in the
+    # samples there is none -- the renderer breaks the polyline there
+    # (`_groups`), so nothing joins the two sides.
+    #
+    # Holding the count across the gap is not enough on its own. The
+    # easing above has already spent those frames, so the moment the
+    # hold lifts the tip reappears wherever the budget had got to --
+    # measured on the synthetic re-entry case, 499px down the descent
+    # in a single frame, which is worse than the artefact it was meant
+    # to fix.
+    #
+    # So on the far side the tip is re-derived from the samples' own
+    # frames: it may show a sample once that sample's frame has
+    # arrived, and no sooner. The descent then re-enters at the top
+    # edge and falls at the ball's real pace. The run-ahead is given
+    # up for the rest of the flight, which is the honest trade -- a
+    # tip cannot run ahead of a ball it has only just re-acquired
+    # without putting the jump straight back.
+    _gaps = [j for j in range(1, len(samples))
+             if samples[j][0] - samples[j - 1][0] > 2]
+    if _gaps:
+        # samples_by_frame[f - first_f] = how many samples have arrived
+        _arrived, _k = [], 0
+        for i in range(len(eased)):
+            _f = first_f + i
+            while _k < len(samples) and int(samples[_k][0]) <= _f:
+                _k += 1
+            _arrived.append(_k)
+        for j in _gaps:
+            _until = int(samples[j][0])
+            for i in range(len(eased)):
+                if first_f + i < _until:
+                    eased[i] = min(eased[i], j)      # hold at the exit
+                else:
+                    eased[i] = min(eased[i], _arrived[i])
+    return first_f, last_f, eased
+
+
+# THE SLOWEST THE DRAWN TIP MAY CRAWL, in pixels per source frame.
+#
+# WHY IT IS NEEDED. Measured on upload 1082's produced clip, counting
+# lit tracer pixels per output frame: the line grows 100px a frame off
+# the tee, then ZERO for 0.8 SECONDS, then 35. The dead stretch is the
+# screen apex. A ball flying away from the lens genuinely lingers
+# there -- its real motion falls to about a pixel a frame -- and at a
+# 4px line width that reads as the tracer stopping. True, and it looks
+# broken.
+#
+# A FLOOR, NOT A POWER, and the difference is the whole lesson. The
+# first version raised every frame's share to 0.5, which lifted the
+# apex from 1.00px a frame to 1.97 -- but it took 42% off the LAUNCH
+# (13.7 to 7.9) and added 34% to the descent (2.68 to 3.58). The
+# ascent came out slower than the descent, which is backwards for a
+# golf shot and exactly what the operator saw.
+#
+# Lifting only the frames below the floor costs a third as much: at
+# 2.5 the apex reaches 2.13, the launch gives up 13% (13.7 to 11.9)
+# and the descent is left alone (2.68 to 2.75).
+#
+# IT IS A PRESENTATION CHOICE AND NOT A MEASUREMENT. The ball's
+# timing still shapes the curve and still comes from the clocks; this
+# is only how fast the line is uncovered along it. 0 disables.
+TIP_MIN_ADVANCE_PX = 2.5
+
+
+def _ease_reveal(counts: list, samples: list,
+                 pace: float = 1.0) -> list:
+    """Redistribute the reveal so the apex does not stand still.
+
+    Zero-sum by construction: same frames, same curve, same first and
+    last count. Only the share each frame gets changes -- a frame
+    crawling at a pixel is lifted to the floor, and the renormalising
+    takes that back from every frame in proportion, which is a few
+    percent each rather than a third off the strike.
+    """
+    if TIP_MIN_ADVANCE_PX <= 0 or len(counts) < 4 or len(samples) < 4:
+        return counts
+    try:
+        cum = [0.0]
+        for j in range(1, len(samples)):
+            # A GAP IS NOT LENGTH. When the ball leaves the top of the
+            # frame there are no samples until it returns, and the two
+            # either side of the hole can be a long way apart across
+            # the top -- 154px on the clip this was measured from. The
+            # renderer never draws that: `_groups` breaks the polyline
+            # wherever the frames jump, precisely so the clipped apex
+            # does not become a flat bar along the top edge.
+            #
+            # Billing those pixels as curve length spent the tip's
+            # whole budget on a stretch nothing draws. The tip crossed
+            # the hole 36 frames before the ball did, then dumped the
+            # change into the descent -- 170px in a single frame, which
+            # is the re-entry "jumping down too far" an operator sees.
+            if samples[j][0] - samples[j - 1][0] > 2:
+                cum.append(cum[-1])
+                continue
+            cum.append(cum[-1] + math.hypot(
+                float(samples[j][1]) - float(samples[j - 1][1]),
+                float(samples[j][2]) - float(samples[j - 1][2])))
+        total = cum[-1]
+        if total <= 1.0:
+            return counts
+
+        def _len_at(c):
+            return cum[min(max(int(c) - 1, 0), len(cum) - 1)]
+
+        w = []
+        for i in range(len(counts)):
+            _d = _len_at(counts[i]) - (_len_at(counts[i - 1]) if i else 0.0)
+            # ONLY THE CRAWLING FRAMES ARE LIFTED. Everything already
+            # moving keeps its own share, so the strike off the tee
+            # stays a strike and the descent is not inflated to pay
+            # for the apex.
+            w.append(max(_d, TIP_MIN_ADVANCE_PX))
+        _sw = sum(w) or 1.0
+        out, acc = [], 0.0
+        for i in range(len(counts)):
+            acc += w[i]
+            # THE PACE BELONGS HERE, IN DISTANCE, not on the index
+            # counts afterwards.
+            #
+            # Scaling the finished counts was the first attempt and it
+            # made the complaint worse. Index and distance are not
+            # proportional -- the samples bunch up at the crest, where
+            # the ball crawls -- so doubling the INDEX advance doubles
+            # the pixels off the tee and barely moves the tip at the
+            # apex. The fast part got faster, the crawl stayed a crawl,
+            # and the unevenness that was already there was amplified.
+            #
+            # Here every frame's share of the ARC is multiplied, so the
+            # tip speeds up by the same percentage everywhere, crest
+            # included. Clamped at the full length: a pace that would
+            # run past the end finishes early and holds, which is the
+            # honest consequence of asking for it.
+            _want = min(total, float(pace) * total * acc / _sw)
+            lo, hi = 0, len(cum) - 1
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if cum[mid] < _want:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            out.append(max(1, min(lo + 1, len(samples))))
+        # Monotone, and the last frame still shows the whole curve.
+        for i in range(1, len(out)):
+            out[i] = max(out[i], out[i - 1])
+        out[-1] = len(samples)
+        return out
+    except Exception:  # noqa: BLE001
+        return counts
 
 
 def render_tracer_video(
@@ -5827,23 +5963,6 @@ def render_tracer_video(
                 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
             )
 
-        # ── ONE POINT PER FRAME, EVENLY SPACED ALONG THE CURVE ────
-        #
-        # Walking the spline at uniform t put the points wherever the
-        # parameter happened to land -- 11px apart at the crest, 31px
-        # off the tee on the clip this was measured from. The reveal
-        # can only put the tip ON a point, so an even walk over uneven
-        # points still stutters: measured 14 frames in 98 where the
-        # tip did not move at all, each followed by a 31px jump. That
-        # is the jerkiness, and no amount of work in the schedule can
-        # take it out -- there is nowhere between the points to stand.
-        #
-        # So the points are placed by DISTANCE instead. Sample the
-        # spline densely, measure it, then step along that at equal
-        # arc length, one point per frame. Even points plus an even
-        # walk is an even line.
-        _SUB = 8
-        _dense: list = []
         for i in range(n - 1):
             f1, x1, y1 = pts[i]
             f2, x2, y2 = pts[i + 1]
@@ -5852,31 +5971,10 @@ def render_tracer_video(
             span = f2 - f1
             if span <= 0:
                 continue
-            for _s in range(span * _SUB):
-                t = _s / float(span * _SUB)
-                _dense.append((float(_catmull(x0, x1, x2, x3, t)),
-                               float(_catmull(y0, y1, y2, y3, t))))
-        _dense.append((float(pts[-1][1]), float(pts[-1][2])))
-        if len(_dense) >= 2:
-            _cl = [0.0]
-            for _a, _b in zip(_dense, _dense[1:]):
-                _cl.append(_cl[-1] + math.hypot(_b[0] - _a[0], _b[1] - _a[1]))
-            _total = _cl[-1]
-            _f0, _f1 = int(pts[0][0]), int(pts[-1][0])
-            _nout = max(2, _f1 - _f0)
-            _step = _total / float(_nout)
-            _di = 0
-            for _n in range(_nout):
-                _want = _step * _n
-                while _di + 1 < len(_cl) - 1 and _cl[_di + 1] <= _want:
-                    _di += 1
-                # Interpolate inside the dense segment, so the spacing
-                # is exact rather than rounded to the dense step.
-                _seg = _cl[_di + 1] - _cl[_di]
-                _u = 0.0 if _seg <= 0 else (_want - _cl[_di]) / _seg
-                xi = _dense[_di][0] + (_dense[_di + 1][0] - _dense[_di][0]) * _u
-                yi = _dense[_di][1] + (_dense[_di + 1][1] - _dense[_di][1]) * _u
-                ff = _f0 + _n
+            for ff in range(f1, f2):
+                t = (ff - f1) / float(span)
+                xi = float(_catmull(x0, x1, x2, x3, t))
+                yi = float(_catmull(y0, y1, y2, y3, t))
                 inside = 0 <= xi < width and 0 <= yi < height
                 if inside:
                     if _mprev is not None and not _mprev[2]:
