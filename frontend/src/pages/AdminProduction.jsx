@@ -2377,6 +2377,35 @@ function flightFromChains({
   return { ascent, between, descent, total };
 }
 
+// ── HOW MUCH OF THE FLIGHT THE TEE HALF SHOWS ──────────────────
+//
+// The tee tracer used to draw the WHOLE flight, every time, however
+// long the tee half ran: the Bezier's parameter reached 1 on the last
+// frame drawn, so a four-second tee half meant a four-second flight.
+// On #2087 the ball completed its arc and landed on the tee view, and
+// then the green half opened with it descending again -- the ball
+// landed twice, which is the plainest continuity error there is.
+//
+// The tee half ends when the camera changes, which is a lead-in
+// before the green picks the ball up:
+//
+//   drawn = ascent + between - GREEN_CUT_LEAD_SEC
+//
+// and the ball is simply still in the air at that point. It goes
+// unseen for the lead-in second while the green half is already up
+// and waiting for it, which is what a cutaway is.
+//
+// Returns the fallback untouched when there are no chains to measure:
+// a swing with nothing plotted keeps the behaviour it always had.
+function tracerDrawSeconds(parts, fallbackSec, leadSec) {
+  if (!parts) return fallbackSec;
+  const cut = parts.ascent + parts.between - leadSec;
+  // Never past the landing, and never so short there is no tracer at
+  // all -- a descent plotted almost on top of the ascent would
+  // otherwise draw nothing.
+  return Math.max(0.2, Math.min(parts.total, cut));
+}
+
 // WHERE THE CLIP CHANGES CAMERA, off the descent chain rather than
 // off a flight time. The first plotted green frame is the moment that
 // camera can see the ball; opening a second before it means the
@@ -3664,7 +3693,15 @@ export function ClickToPlotModal({
     // past it). The window is not: it is widened to hold the flight
     // where it has to be, below, where the clip is rendered.
     const lastF = row.tee_nb_frames ? row.tee_nb_frames - 1 : null;
-    const want = f0 + arcSpan;
+    // ── TWO DIFFERENT DURATIONS, AND THEY ARE NOT THE SAME ────────
+    //
+    // `totalSec` is how long the ball is in the air. `drawSec` is how
+    // much of that the TEE half gets to show before the camera
+    // changes. Collapsing them is what made the ball land twice.
+    const totalSec = flightParts ? flightParts.total : flightUsed;
+    const drawSec = tracerDrawSeconds(
+      flightParts, flightUsed, GREEN_CUT_LEAD_SEC);
+    const want = f0 + Math.max(2, Math.round(drawSec * arcFps));
     const f1 = lastF == null ? want
       : Math.min(want, Math.max(f0 + 2, lastF));
     const next = {};
@@ -3673,7 +3710,13 @@ export function ClickToPlotModal({
     // track says it is on that frame, so a sparse arc is a dotted
     // line with gaps rather than a flight.
     for (let f = f0 + 1; f <= f1; f += 1) {
-      const t = (f - f0) / (f1 - f0);
+      // OFF THE CLOCK, NOT OFF THE FRAME COUNT. Dividing by
+      // `(f1 - f0)` made the curve finish on the last frame drawn
+      // whatever that was -- so clamping to the clip's final frame,
+      // just above, squeezed the entire flight into the frames that
+      // were left. The ball's position is a function of how long it
+      // has been in the air, so that is what this asks.
+      const t = Math.min(1, ((f - f0) / arcFps) / Math.max(0.01, totalSec));
       const q = arcAt(from, end, peak, t);
       next[f] = { x: Math.round(q.x), y: Math.round(q.y) };
       owned.push(f);
@@ -3716,7 +3759,7 @@ export function ClickToPlotModal({
     if (!arcEnd || !arcFrames.length) return;
     buildArc(arcEnd, arcApex);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [arcSec]);
+  }, [arcSec, flightParts?.total, flightParts?.ascent, flightParts?.between]);
 
   const arcOwned = new Set(arcFrames);
   // THE CHIPS BELOW THE MAP, and how many of them there may be. An

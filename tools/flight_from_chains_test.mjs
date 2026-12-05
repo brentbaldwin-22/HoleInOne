@@ -130,5 +130,57 @@ check("nothing plotted on the green, nothing to anchor on",
       cut(null, 60), null);
 check("the lead is one second", Number(lead), 1);
 
+console.log("\n6. the tee tracer stops where the camera changes");
+// #2087: the tee tracer drew the WHOLE flight and the ball landed on
+// the tee view, then the green half opened with it descending again.
+// The ball landed twice. The tee half ends at the cutover and the
+// ball is simply still in the air there.
+const dSrc = grab("tracerDrawSeconds");
+check("tracerDrawSeconds is defined", !!dSrc);
+// Guarded: without the function every check below would throw a
+// ReferenceError and hide the rest of the file.
+const draw = dSrc
+  ? new Function(`${dSrc}\nreturn tracerDrawSeconds;`)()
+  : () => null;
+const LEAD = Number(lead);
+
+near("it draws ascent + between, less the lead-in",
+     draw(r, 99, LEAD), r.ascent + r.between - LEAD);
+// On the worked shot that is 2.51s of a 4.18s flight: the ball is
+// past the apex and coming down when the camera changes, which is
+// where the operator put the mark.
+near("which on the worked shot is 2.51s", draw(r, 99, LEAD), 2.513333, 1e-5);
+const frac = draw(r, 99, LEAD) / r.total;
+// `frac > 0` matters: without the function `draw` returns null and
+// null/total is 0, which would slip past a bare "< 1".
+check("...so the tee half stops short of the landing",
+      frac > 0 && frac < 1);
+check("...and past the apex, with the ball coming down", frac > 0.5);
+
+console.log("\n7. and it refuses to overreach or vanish");
+// NEVER PAST THE LANDING: a descent plotted late would otherwise ask
+// for more flight than there is.
+near("clamped to the landing",
+     draw({ ascent: 4, between: 9, total: 5 }, 99, LEAD), 5);
+// NEVER NOTHING: a descent almost on top of the ascent would draw an
+// empty tracer, which reads as a broken render rather than a short one.
+check("never shorter than a visible tracer",
+      draw({ ascent: 0.1, between: 0.1, total: 6 }, 99, LEAD) > 0);
+// NO CHAINS, NO CHANGE. A swing with nothing plotted keeps exactly
+// the behaviour it had.
+check("without chains it hands back the fallback untouched",
+      draw(null, 5.5, LEAD), 5.5);
+
+console.log("\n8. the curve is paced by the clock, not the frame count");
+// Dividing by (f1 - f0) made the flight finish on the last frame
+// DRAWN -- so clamping to the clip's final frame squeezed the whole
+// flight into whatever frames were left.
+check("t comes from elapsed time over the total flight",
+      /\(\(f - f0\) \/ arcFps\) \/ Math\.max\(0\.01, totalSec\)/.test(src));
+check("...and not from the span it happens to be drawn over",
+      /const t = \(f - f0\) \/ \(f1 - f0\);/.test(src), false);
+check("the drawn span is the tee half, not the whole flight",
+      /Math\.round\(drawSec \* arcFps\)/.test(src));
+
 console.log(failed.length ? `\n${failed.length} FAILED` : "\nall ok");
 process.exit(failed.length ? 1 : 0);
