@@ -27,6 +27,7 @@ straight back. Every shot that stays in frame keeps it.
 
     python3 tools/tracer_reentry_test.py
 """
+import math
 import sys
 from pathlib import Path
 
@@ -62,29 +63,56 @@ def _catmull(p0, p1, p2, p3, t):
                   + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 
 
-def samples_for(pts):
-    """The same walk `manual_render` does, edge clipping included."""
-    out, prev = [], None
+def samples_for(pts, sub=8):
+    """Mirrors manual_render: dense walk, then equal arc-length steps.
+
+    It used to step the spline at uniform t, which is what production
+    did at the time. Production now places the points by DISTANCE --
+    an even walk over uneven points still stutters, because the reveal
+    can only put the tip ON a point. Mirroring the old walk here would
+    test a shape the renderer no longer makes.
+    """
     n = len(pts)
+    dense = []
     for i in range(n - 1):
         f1, x1, y1 = pts[i]
-        f2, x2, y2 = pts[i + 1]
+        f2 = pts[i + 1][0]
         _, x0, y0 = pts[i - 1] if i >= 1 else pts[i]
         _, x3, y3 = pts[i + 2] if i + 2 < n else pts[i + 1]
-        for ff in range(f1, f2):
-            t = (ff - f1) / float(f2 - f1)
-            xi = _catmull(x0, x1, x2, x3, t)
-            yi = _catmull(y0, y1, y2, y3, t)
-            inside = 0 <= xi < W and 0 <= yi < H
-            if inside:
-                if prev is not None and not prev[2]:
-                    c = _clip_point_to_frame(xi, yi, prev[0], prev[1], W, H)
-                    out.append((ff, int(round(c[0])), int(round(c[1]))))
-                out.append((ff, int(round(xi)), int(round(yi))))
-            elif prev is not None and prev[2]:
-                c = _clip_point_to_frame(prev[0], prev[1], xi, yi, W, H)
+        span = f2 - f1
+        if span <= 0:
+            continue
+        for sidx in range(span * sub):
+            t = sidx / float(span * sub)
+            dense.append((float(_catmull(x0, x1, pts[i + 1][1], x3, t)),
+                          float(_catmull(y0, y1, pts[i + 1][2], y3, t))))
+    dense.append((float(pts[-1][1]), float(pts[-1][2])))
+    cl = [0.0]
+    for a, b in zip(dense, dense[1:]):
+        cl.append(cl[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    f0, f1 = int(pts[0][0]), int(pts[-1][0])
+    nout = max(2, f1 - f0)
+    step = cl[-1] / float(nout)
+    out, prev, di = [], None, 0
+    for k in range(nout):
+        want = step * k
+        while di + 1 < len(cl) - 1 and cl[di + 1] <= want:
+            di += 1
+        seg = cl[di + 1] - cl[di]
+        u = 0.0 if seg <= 0 else (want - cl[di]) / seg
+        xi = dense[di][0] + (dense[di + 1][0] - dense[di][0]) * u
+        yi = dense[di][1] + (dense[di + 1][1] - dense[di][1]) * u
+        ff = f0 + k
+        inside = 0 <= xi < W and 0 <= yi < H
+        if inside:
+            if prev is not None and not prev[2]:
+                c = _clip_point_to_frame(xi, yi, prev[0], prev[1], W, H)
                 out.append((ff, int(round(c[0])), int(round(c[1]))))
-            prev = (xi, yi, inside)
+            out.append((ff, int(round(xi)), int(round(yi))))
+        elif prev is not None and prev[2]:
+            c = _clip_point_to_frame(prev[0], prev[1], xi, yi, W, H)
+            out.append((ff, int(round(c[0])), int(round(c[1]))))
+        prev = (xi, yi, inside)
     return out
 
 
@@ -152,25 +180,27 @@ print("     largest step: ascent %dpx, descent %dpx" % (_max_asc, _max_desc))
 
 print("\n4. a shot that stays in frame is untouched")
 # THE NON-REGRESSION, and it matters more than the fix: almost every
-# shot stays in frame, and TRACER_PACE runs the tip AHEAD of the ball
-# on those. The gap handling must not quietly clamp them to the
-# ball's own pace.
+# shot stays in frame, and the gap handling must not disturb them.
 IN = [(0, 600, 1000), (25, 900, 420), (50, 1200, 260),
       (75, 1450, 480), (100, 1650, 900)]
 sm2 = samples_for(IN)
 ok_("this one never leaves the frame",
     not [j for j in range(1, len(sm2)) if sm2[j][0] - sm2[j - 1][0] > 2])
 f0b, _, counts2 = _tip_reveal_schedule(sm2, IN)
-arrived = []
-k = 0
-for i in range(len(counts2)):
-    while k < len(sm2) and int(sm2[k][0]) <= f0b + i:
-        k += 1
-    arrived.append(k)
-ok_("the tip still runs ahead of the ball somewhere",
-    any(c > a for c, a in zip(counts2, arrived)),
-    "never exceeded the arrived count — run-ahead was clamped")
-ok_("and the reveal only ever moves forward",
+_sp, _prev = [], None
+for i, c in enumerate(counts2):
+    t = sm2[min(c, len(sm2)) - 1]
+    if _prev is not None:
+        _sp.append(math.hypot(t[1] - _prev[1], t[2] - _prev[2]))
+    _prev = t
+_body = _sp[1:-1]
+# ONE SPEED, which is the whole point of the rewrite this test now
+# sits beside: no stalled frame, no surge.
+ok_("it moves at one speed throughout",
+    max(_body) <= min(_body) * 1.25,
+    "%.1f..%.1f px/frame" % (min(_body), max(_body)))
+ok_("and never stalls", all(d > 0 for d in _body))
+ok_("the reveal only ever moves forward",
     all(b >= a for a, b in zip(counts2, counts2[1:])))
 
 print()
