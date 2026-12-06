@@ -13063,6 +13063,7 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
     tee tracer is the product, this is the flourish.
     """
     from ..services import green_flight as gf
+    from ..services import tracer_style as _ts_mod
 
     try:
         _gfps = float(probe_fps(green_path) or 0.0)
@@ -13099,7 +13100,8 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
         if _sz and _nf:
             with _pt("green_comet"):
                 _layer = gf.render_comet_layer(
-                    Path(str(green_seg) + ".comet"), pts, _first, _sz, _nf)
+                    Path(str(green_seg) + ".comet"), pts, _first, _sz, _nf,
+                    style=_ts_mod.current())
             if _layer.get("ok"):
                 _layer["fps"] = _gfps
                 log.info("d3 produce: swing %s green comet — %d frames as "
@@ -13111,7 +13113,8 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
                      _layer.get("why") or "no frames")
         with _pt("green_comet"):
             _ok_comet = gf.render_comet(green_path, green_seg, pts, _first,
-                                        seek_to=_first, n_frames=_nf)
+                                        seek_to=_first, n_frames=_nf,
+                                        style=_ts_mod.current())
         if not _ok_comet:
             log.warning("d3 produce: swing %s green comet render failed", idx)
             return None

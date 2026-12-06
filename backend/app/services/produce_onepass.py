@@ -174,8 +174,15 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
     if comet_points and _green_frames:
         from .green_flight import comet_layer_frames
 
+        # THE SAME STYLE THE TEE HALF IS DRAWN IN. It is one shot: a
+        # blue halo falling onto the green after an orange ribbon
+        # left the tee is two graphics for one ball, and the cut
+        # between cameras is exactly where that gets noticed. The
+        # tracer render reports which style it resolved, so the comet
+        # does not resolve its own and risk disagreeing.
         _cm = comet_layer_frames(comet_points, int(comet_first_frame),
-                                 (width, height), _green_frames)
+                                 (width, height), _green_frames,
+                                 style=(tracer or {}).get("style"))
         if _cm.get("ok"):
             _zz = _zero(_cm["w"] * _cm["h"] * 4)
 

@@ -203,7 +203,8 @@ _REST_HOLD_FRAMES = 4
 _REST_LIFE_FRAMES = 10
 
 
-def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r):
+def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r,
+                 style=None):
     """The comet's OWN pixels for frame `f`, and nothing of the frame.
 
     Returns `(x0, y0, x1, y1, a, col)` -- the rectangle it touches, its
@@ -223,6 +224,7 @@ def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r):
     import cv2  # type: ignore
     import numpy as np  # type: ignore
 
+    from . import tracer_style as _ts
     from .ai_tracer import TRACER_CORE_BGR, TRACER_INNER_BGR
 
     # The stroke is walked at this many steps per frame-gap: the ball
@@ -230,8 +232,26 @@ def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r):
     # is what makes the width and brightness change SMOOTHLY down the
     # tail instead of in visible bands.
     _SUB = 8
-    _CORE = np.array(TRACER_CORE_BGR, dtype=np.float32)
-    _HOT = np.array(TRACER_INNER_BGR, dtype=np.float32)
+    # ── THE COMET WEARS THE SAME CLOTHES AS THE TRACER ────────────
+    #
+    # It is the same shot. A blue halo falling onto the green after an
+    # orange ribbon left the tee is two different graphics for one
+    # ball, and the moment the clip cuts between cameras is exactly
+    # where that gets noticed.
+    #
+    # BROADCAST DROPS TWO THINGS AND KEEPS THE REST. No Gaussian --
+    # the trail is already drawn with LINE_AA, so what goes is the
+    # halo and not the smooth edge -- and no hot core, so the ramp to
+    # a pale inner highlight goes with it and the colour is flat. The
+    # tapered tail, the per-frame fade and the resting dot are what
+    # make it a comet and none of them are touched.
+    _st = style if isinstance(style, dict) else (
+        _ts.get(style) if style else _ts.current())
+    _flat = _st.get("kind") == "broadcast"
+    _opacity = float(_st.get("opacity", 1.0)) if _flat else 1.0
+    _CORE = np.array(_st.get("bgr", TRACER_CORE_BGR) if _flat
+                     else TRACER_CORE_BGR, dtype=np.float32)
+    _HOT = _CORE if _flat else np.array(TRACER_INNER_BGR, dtype=np.float32)
 
     trail = [by_frame[g] for g in range(f - tail_frames, f + 1)
              if g in by_frame]
@@ -254,7 +274,8 @@ def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r):
                          w * 2, cv2.LINE_AA)
                 px, py = cx, cy
         _k = max(3, (_r | 1))
-        mask = cv2.GaussianBlur(mask, (_k, _k), 0)
+        if not _flat:
+            mask = cv2.GaussianBlur(mask, (_k, _k), 0)
         _pad = 3 * _r + _k
         x0 = max(0, int(min(p[0] for p in trail)) - _pad)
         x1b = min(W, int(max(p[0] for p in trail)) + _pad)
@@ -263,6 +284,11 @@ def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r):
         if x1b <= x0 or y1b <= y0:
             return None
         a = (mask[y0:y1b, x0:x1b].astype(np.float32) / 255.0)[:, :, None]
+        if _flat:
+            a = a * _opacity
+        # `_HOT` IS `_CORE` WHEN FLAT, so this is the same expression
+        # for both looks and resolves to the plain colour rather than
+        # to a second branch that could drift from the first.
         col = _CORE + (_HOT - _CORE) * (a ** 2)
         return (x0, y0, x1b, y1b, a, col)
     if rest_xy is not None and f > last_f:
@@ -286,15 +312,19 @@ def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r):
         cv2.circle(m2, (int(round(_rx)), int(round(_ry))),
                    max(2, int(round(_r * 0.55))), 255, -1, cv2.LINE_AA)
         _k2 = max(3, ((_r * 2) | 1))
-        m2 = cv2.GaussianBlur(m2, (_k2, _k2), 0)
+        if not _flat:
+            m2 = cv2.GaussianBlur(m2, (_k2, _k2), 0)
         a2 = ((m2[y0:y1b, x0:x1b].astype(np.float32) / 255.0) * _in)[:, :, None]
+        if _flat:
+            a2 = a2 * _opacity
         col2 = _CORE + (_HOT - _CORE) * (a2 ** 2)
         return (x0, y0, x1b, y1b, a2, col2)
     return None
 
 
 def render_comet_layer(out_dir: Path, points, first_frame: int,
-                       size, n_frames: int, tail_frames: int = 15) -> dict:
+                       size, n_frames: int, tail_frames: int = 15,
+                       style=None) -> dict:
     """The comet as a transparent layer, without opening the video.
 
     WHY THIS IS NOT A VIDEO. Drawing the comet onto the green half
@@ -343,7 +373,7 @@ def render_comet_layer(out_dir: Path, points, first_frame: int,
         for i in range(int(n_frames)):
             f = first_frame + i
             if _comet_patch(f, by_frame, _last_f, _rest_xy, tail_frames,
-                            W, H, _r) is not None:
+                            W, H, _r, style) is not None:
                 hits.append(i)
         if not hits:
             out["why"] = "nothing drawn on any frame of this window"
@@ -354,7 +384,7 @@ def render_comet_layer(out_dir: Path, points, first_frame: int,
         for i in range(lo, hi + 1):
             rgba = np.zeros((H, W, 4), np.uint8)
             _p = _comet_patch(first_frame + i, by_frame, _last_f, _rest_xy,
-                              tail_frames, W, H, _r)
+                              tail_frames, W, H, _r, style)
             if _p is not None:
                 x0, y0, x1b, y1b, a, col = _p
                 rgba[y0:y1b, x0:x1b, :3] = np.clip(col, 0, 255).astype(np.uint8)
@@ -373,7 +403,7 @@ def render_comet_layer(out_dir: Path, points, first_frame: int,
 
 def render_comet(src: Path, out: Path, points, first_frame: int,
                  tail_frames: int = 15, n_frames: int | None = None,
-                 seek_to: int | None = None) -> bool:
+                 seek_to: int | None = None, style=None) -> bool:
     """Draw a comet along `points` onto `src`, writing `out`.
 
     `points` are in the SOURCE's frame numbering; `first_frame` is the
@@ -490,7 +520,7 @@ def render_comet(src: Path, out: Path, points, first_frame: int,
             if n_frames is not None and idx > int(n_frames):
                 break
             _p = _comet_patch(f, by_frame, _last_f, _rest_xy,
-                              tail_frames, W, H, _r)
+                              tail_frames, W, H, _r, style)
             if _p is not None:
                 x0, y0, x1b, y1b, a, col = _p
                 roi = frame[y0:y1b, x0:x1b]
@@ -730,7 +760,7 @@ def lead_in(points, cut_frame: int, fps: float, frame_w: int, frame_h: int,
 
 
 def comet_layer_frames(points, first_frame: int, size, n_frames: int,
-                       tail_frames: int = 15) -> dict:
+                       tail_frames: int = 15, style=None) -> dict:
     """The comet as frames on demand, cropped, with nothing on disk.
 
     THE SAME PICTURE `render_comet_layer` WRITES, from the same
@@ -777,7 +807,7 @@ def comet_layer_frames(points, first_frame: int, size, n_frames: int,
         first = last = None
         for i in range(int(n_frames)):
             _p = _comet_patch(first_frame + i, by_frame, _last_f, _rest_xy,
-                              tail_frames, W, H, _r)
+                              tail_frames, W, H, _r, style)
             if _p is None:
                 continue
             first = i if first is None else first
@@ -804,7 +834,7 @@ def comet_layer_frames(points, first_frame: int, size, n_frames: int,
             # of the tee tracer, whose line only grows.
             buf[:] = 0
             _p = _comet_patch(first_frame + i, by_frame, _last_f, _rest_xy,
-                              tail_frames, W, H, _r)
+                              tail_frames, W, H, _r, style)
             if _p is not None:
                 px0, py0, px1, py1, a, col = _p
                 # Into the box's own coordinates, clipped to it.
