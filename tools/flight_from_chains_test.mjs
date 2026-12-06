@@ -219,5 +219,51 @@ check("the arc's rebuild deps are below the const they name",
 check("...and buildArc is too",
       bare.indexOf("function buildArc") > bare.indexOf("const flightParts ="));
 
+console.log("\n6. #2074, where the arc got into the ascent");
+// THE PANEL, REPRODUCED FROM ITS OWN NUMBERS. Impact f8020, eight
+// plotted tee points ending at f8060, an arc drawn over 633 frames
+// to f8693, a descent plotted f8050->f8065 on the green, both
+// cameras at 60fps, +11.05s between their clocks.
+const N = {
+  impactFrame: 8020, firstDescentFrame: 8050, lastDescentFrame: 8065,
+  teeFps: 60, greenFps: 60, delta: 11.05,
+};
+const withArc = flight({ ...N, lastAscentFrame: 8693 });
+const plotted = flight({ ...N, lastAscentFrame: 8060 });
+near("the arc's end reports an 11.22s ascent", withArc.ascent, 11.22, 5e-3);
+near("...off a plotted ascent of 0.67s", plotted.ascent, 0.667, 5e-3);
+near("the screen's 11.80s is reproduced", withArc.total, 11.80, 5e-3);
+
+// THE PART THAT IS EASY TO GET WRONG. The ascent cancels out of the
+// total -- it is added in `ascent` and taken straight back out in
+// `between` -- so excluding the arc fixes the BREAKDOWN and moves
+// the total by nothing. Worth stating, because "the ascent is
+// wrong" and "the total is wrong" look like one bug and are two.
+near("...and excluding the arc does not change it",
+     plotted.total, withArc.total, 1e-9);
+near("it only moves which part the gap is counted in",
+     plotted.between - withArc.between,
+     withArc.ascent - plotted.ascent, 1e-9);
+// What actually decides the total: the descent's first frame, the
+// impact frame and the delta.
+near("the total is the green's first sight plus the descent",
+     withArc.total,
+     (8050 / 60 + 11.05 - 8020 / 60) + 15 / 60, 1e-9);
+
+console.log("\n7. the arc's frames are kept out, and 11.80s says so");
+const lastAsc = bare.slice(bare.indexOf("const lastAscentFrame ="),
+                           bare.indexOf("const firstDescentFrame ="));
+check("the last ascent frame skips the arc's own frames",
+      /new Set\(arcFrames\)/.test(lastAsc) && /!_arc\.has\(n\)/.test(lastAsc));
+check("a flight nothing can hang for is a named bound",
+      /const FLIGHT_IMPOSSIBLE_SEC = ([\d.]+);/.test(src));
+const imp = Number((src.match(/const FLIGHT_IMPOSSIBLE_SEC = ([\d.]+);/)
+                    || [])[1]);
+check("...past the longest the backend will search for", imp > 8.0);
+check("...and 11.80s trips it", withArc.total > imp);
+check("...while a real shot does not", r.total < imp);
+check("the panel says the ascent is not the culprit",
+      /it cancels out/.test(src) && /That is not a golf shot/.test(src));
+
 console.log(failed.length ? `\n${failed.length} FAILED` : "\nall ok");
 process.exit(failed.length ? 1 : 0);

@@ -2325,6 +2325,12 @@ const PRODUCE_PREVIEW_RENDER = false;
 // a model of a struck carry and this is the number an operator wants
 // to start from and nudge.
 const FLIGHT_DEFAULT_SEC = 5.5;
+// LONGER THAN ANY GOLF SHOT HANGS. A towering drive is seven
+// seconds in the air and a wedge is four; past this the number is
+// not a flight at all, it is two marks that are not the same shot.
+// The backend's own search band tops out at 8s (FLIGHT_HI_SEC), so
+// this is deliberately past the end of what it will look for.
+const FLIGHT_IMPOSSIBLE_SEC = 9.0;
 // HOW FAR BEFORE THE BALL IS PICKED UP ON THE GREEN THE CLIP CUTS
 // THERE. Reckoned from the first plotted descent frame -- the moment
 // the ball becomes visible to that camera -- and not from a flight
@@ -3696,7 +3702,24 @@ export function ClickToPlotModal({
   // Measured across the two clocks: the tee frame in tee seconds, the
   // green frame in green seconds, with the sync delta between them.
   const lastAscentFrame = (() => {
-    const fs = Object.keys(marks).map(Number).filter((n) => Number.isFinite(n));
+    // ── THE ARC'S OWN FRAMES ARE NOT MEASUREMENTS ────────────────
+    //
+    // `marks` holds everything drawn on the tee view, and "draw a
+    // flight arc" fills it with a point per frame along the curve --
+    // 633 of them on #2074. Taking the highest frame in `marks` took
+    // the END OF THE ARC as the last frame the tee camera still had
+    // the ball, so a swing with eight plotted points and an arc
+    // drawn past them reported an 11.22s ascent off a 0.67s one.
+    //
+    // The comment under `flightParts` has said "THE DRAWN ARC DOES
+    // NOT ENTER THIS" since the day that number was built, and it
+    // was describing an intention rather than the code. The arc is
+    // paced BY the flight time; letting it feed the flight time
+    // makes the measurement follow the drawing, which is the one
+    // thing the operator asked it never to do.
+    const _arc = new Set(arcFrames);
+    const fs = Object.keys(marks).map(Number)
+      .filter((n) => Number.isFinite(n) && !_arc.has(n));
     return fs.length ? Math.max(...fs) : null;
   })();
   const firstDescentFrame = cometPoints.length ? cometPoints[0].frame : null;
@@ -3752,6 +3775,33 @@ export function ClickToPlotModal({
     };
   })();
   const greenCutSec = greenCutFromDescent(firstDescentFrame, row.green_fps);
+  // ── A NUMBER NO GOLF SHOT CAN PRODUCE ──────────────────────────
+  //
+  // #2074 showed 11.80s in green type, stated as counted and not to
+  // be nudged. Nothing on screen said it was impossible, and the
+  // confidence was the point: it IS counted, off three inputs, and
+  // one of them is wrong.
+  //
+  // WHICH THREE, because the breakdown hides it. The ascent cancels:
+  //
+  //   total = ascent + between + descent
+  //         = (lastAscent − impact)/tf
+  //           + ((firstDescent/gf + delta) − lastAscent/tf)
+  //           + (lastDescent − firstDescent)/gf
+  //         = (firstDescent/gf + delta − impact/tf) + descent
+  //
+  // so where the ascent chain ends cannot move the total by a
+  // millisecond, and an operator reading "ascent 11.22s" naturally
+  // suspects the one part that is innocent. What decides it is the
+  // impact frame, the first plotted descent frame, and the delta —
+  // and on #2074 those three put the green's first sight of the ball
+  // 11.55s after the strike.
+  const flightImpossible = flightParts
+    && flightParts.total > FLIGHT_IMPOSSIBLE_SEC
+    ? ((Number(firstDescentFrame) / (Number(row.green_fps) || 1))
+       + Number(flightDelta) - (Number(impactFrame)
+                                / (Number(row.tee_fps) || 1)))
+    : null;
 
   const arcFps = Number(row.tee_fps) || 30;
   const arcSec = (arcFlight != null && arcFlight > 0) ? arcFlight
@@ -5531,6 +5581,25 @@ export function ClickToPlotModal({
                     cut to green at <b>{greenCutSec.toFixed(2)}s</b> —
                     {" "}{GREEN_CUT_LEAD_SEC.toFixed(2)}s before f
                     {firstDescentFrame}, where the green first sees it
+                  </div>
+                )}
+                {flightImpossible != null && (
+                  <div className="err-text" style={{ marginTop: 4 }}>
+                    <b>That is not a golf shot.</b> Nothing hangs for
+                    {" "}{flightParts.total.toFixed(2)}s, so one of the
+                    three numbers behind it is wrong — and the ascent is
+                    not one of them: it cancels out, so where the tee
+                    chain ends cannot move this total at all. What sets
+                    it is that the green first sees the ball
+                    {" "}<b>{flightImpossible.toFixed(2)}s</b> after the
+                    strike: f{firstDescentFrame} on the green against
+                    {" "}f{impactFrame} on the tee, with
+                    {" "}{Number(flightDelta).toFixed(2)}s between the
+                    cameras from {flightParts.deltaFrom}. Usually the
+                    descent is plotted on the ball at REST rather than
+                    arriving, or the two cameras' clocks are further
+                    apart than the stamps say — marking the strike on
+                    the green view settles which.
                   </div>
                 )}
               </div>
