@@ -82,6 +82,24 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         return rep
 
     _tee_frames = int(round(float(tee_dur) * float(fps)))
+    # ── WHERE THE TEE HALF STARTS IN THE RECORDING ────────────────
+    #
+    # `visible_count` is the frame loop's own rule, and the frame
+    # loop counts frames of the SOURCE: its points are source frame
+    # numbers and its reveal schedule is bounded by them. The layer
+    # closures below are called with the OUTPUT frame index, which
+    # starts at zero. Asking "how much of the line is up on frame 3"
+    # when frame 3 of the clip is frame 858 of the recording is a
+    # different question with a plausible-looking answer.
+    #
+    # WHAT IT LOOKED LIKE. On #2081 the clip starts at f12, so the
+    # tracer was twelve frames -- a fifth of a second -- late, and
+    # looked right. On #2076 the clip starts at f855 and the points
+    # run f990..f1196, so every output index fell below the first
+    # point and the tee tracer never appeared at all, on a clip whose
+    # green comet was perfectly placed: the comet's own closure does
+    # the offset, this one did not.
+    _tee_f0 = int(round(float(tee_start) * float(fps)))
     _green_frames = (int(round(float(green_dur) * float(fps)))
                      if green_dur else 0)
     _n = _tee_frames + _green_frames
@@ -118,20 +136,20 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         _zg, _zc = _zero(_lw * _lh * 3), _zero(_lw * _lh * 4)
         _cbuf = {}
 
-        def _glow(i, _L=L, _vc=vc, _z=_zg):
+        def _glow(i, _L=L, _vc=vc, _z=_zg, _f0=_tee_f0):
             # AFTER THE CUTOVER THERE IS NO TEE TRACER. The stream
             # still has to carry a frame -- a pipe has no gaps -- so
             # it carries an empty one rather than ffmpeg repeating
             # the last, which would freeze the line over the green.
             if i >= _tee_frames:
                 return _z
-            return _L.glow_bytes(_vc(i)) or _z
+            return _L.glow_bytes(_vc(_f0 + i)) or _z
 
-        def _core(i, _L=L, _vc=vc, _z=_zc):
+        def _core(i, _L=L, _vc=vc, _z=_zc, _f0=_tee_f0):
             if i >= _tee_frames:
                 return _z
             _b = _cbuf.get("b")
-            _a = _L.core_bytes(_vc(i), out=_b)
+            _a = _L.core_bytes(_vc(_f0 + i), out=_b)
             if _a is None:
                 return _z
             _cbuf["b"] = _a
@@ -140,6 +158,7 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         layers.append(onepass.Layer("screen", L.x0, L.y0, _lw, _lh, _glow))
         layers.append(onepass.Layer("over", L.x0, L.y0, _lw, _lh, _core))
         rep["tracer_box"] = [int(L.x0), int(L.y0), int(_lw), int(_lh)]
+        rep["tee_first_frame"] = _tee_f0
     if comet_points and _green_frames:
         from .green_flight import comet_layer_frames
 
