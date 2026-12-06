@@ -449,18 +449,27 @@ console.log("\n3i. the edit wizard opens ON this page, with no navigation");
         (page.match(/setEditing\(null\)/g) || []).length, 4);
 }
 
+// SERVED EITHER WAY. A field can be a key of the row's dict literal
+// or set on it afterwards -- `out["tee_missing_sec"] = ...`, which is
+// how a field that is only there when something was measured gets
+// there. This matched the literal form alone and called four served
+// fields missing: the page printed them, the endpoint served them,
+// and the test said they were not there, which is the one kind of
+// failure worse than the bug it was looking for.
+const serves = (k) => new RegExp(`"${k}":|\\["${k}"\\]`).test(flow);
+
 console.log("\n4. the cuts column prints fields the cut row serves");
 const cutKeys = new Set(
   [...page.matchAll(/\bk\.([a-z_]+)/g)].map((m) => m[1]));
 for (const k of cutKeys) {
-  check(`  ${k}`, new RegExp(`"${k}":`).test(flow));
+  check(`  ${k}`, serves(k));
 }
 
 console.log("\n5. the raw column prints fields the raw row serves");
 const rawKeys = new Set(
   [...page.matchAll(/\br\.([a-z_]+)/g)].map((m) => m[1]));
 for (const k of rawKeys) {
-  check(`  ${k}`, new RegExp(`"${k}":`).test(flow));
+  check(`  ${k}`, serves(k));
 }
 
 console.log("\n6. Production's own deep link still works on its own");
