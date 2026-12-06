@@ -3003,6 +3003,40 @@ def _overlaps(a, b):
     return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
 
 
+def _visible_count(frame_idx, smoothed_points, reveal_sched) -> int:
+    """How much of the line is shown on `frame_idx`.
+
+    ONE RULE, TWO CALLERS. The frame loop reads it to composite onto
+    the picture; the single pass reads it to draw the same prefix
+    onto a transparent layer. Two copies of "how far has the tip
+    got" is how an overlay and the clip it rides on come to disagree
+    about where the ball is.
+
+    With a reveal schedule the tip advances at the ball's own
+    observed pace; without one it is plain frame gating. Returns a
+    PREFIX LENGTH, because `visible` has always been a prefix of the
+    smoothed points -- the schedule slices it and the fallback
+    filters by a frame number that only ascends.
+    """
+    if not smoothed_points:
+        return 0
+    if reveal_sched is not None:
+        _first, _last, _counts = reveal_sched
+        if frame_idx < _first:
+            return 0
+        if frame_idx >= _last:
+            return len(smoothed_points)
+        return _counts[frame_idx - _first]
+    if frame_idx >= smoothed_points[0][0]:
+        n = 0
+        for f, _x, _y in smoothed_points:
+            if f > frame_idx:
+                break
+            n += 1
+        return n
+    return 0
+
+
 class _TracerLayers:
     """The tracer's picture, built once and extended a segment at a time.
 
@@ -5453,6 +5487,8 @@ def render_tracer_video(
     apex_lift: float = 0.0,
     apex_at: float = 0.5,
     projected_frames: set | None = None,
+    layers_only: bool = False,
+    size_hint: "tuple[int, int, float] | None" = None,
 ) -> dict:
     """Render an MP4 of the source video with a progressive dashed
     tracer line overlaid.
@@ -5515,13 +5551,37 @@ def render_tracer_video(
         info["error"] = "opencv not installed"
         return info
 
-    cap = cv2.VideoCapture(str(input_path))
-    if not cap.isOpened():
-        info["error"] = "could not open source video"
-        return info
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    # ── EVERYTHING ABOVE THE FRAME LOOP IS GEOMETRY ────────────────
+    #
+    # The ~1000 lines between here and the writer -- the fit, the
+    # outlier rejection, the apex, the reveal schedule, the clipping
+    # at the frame edges -- touch the video for exactly three
+    # numbers: its frame rate and its size. Nothing else in them
+    # reads a pixel.
+    #
+    # Which is what makes `layers_only` possible. The single-pass
+    # produce needs the tracer as an overlay to hand ffmpeg, not as a
+    # video: the same geometry, drawn onto transparency instead of
+    # onto frames this function would otherwise decode and encode on
+    # its own. Measured, that decode and encode is 16.6s of a 24.5s
+    # stage, for a line that takes under a second to draw.
+    #
+    # So with a size hint there is no capture at all, and the
+    # arithmetic below is unchanged and shared rather than copied --
+    # a second implementation of where a tracer goes is how the
+    # overlay and the clip come to disagree.
+    cap = None
+    if layers_only and size_hint is not None:
+        width, height, fps = (int(size_hint[0]), int(size_hint[1]),
+                              float(size_hint[2]) or 30.0)
+    else:
+        cap = cv2.VideoCapture(str(input_path))
+        if not cap.isOpened():
+            info["error"] = "could not open source video"
+            return info
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     info["fps"] = float(fps)
 
     # Build {frame_idx: (x, y, is_manual)} for every successfully-located
@@ -6570,6 +6630,41 @@ def render_tracer_video(
     # See `FrameWriter`: it falls back to the old cv2 writer when
     # ffmpeg is missing, and it is no slower -- a quarter of the bytes
     # reach the disk, which pays for the better encode.
+    # ── OR HAND THE LAYERS BACK AND ENCODE NOTHING ────────────────
+    #
+    # The geometry is finished; what follows is decoding the source,
+    # compositing onto each frame and encoding the result. The single
+    # pass does none of that -- ffmpeg overlays the layers while it
+    # encodes the clip it was going to encode anyway -- so this is
+    # where that caller gets off.
+    #
+    # `_visible_count` is the loop's own rule for how much of the
+    # line is shown on a given frame, lifted out so both callers read
+    # it from one place.
+    if layers_only:
+        _lay = (_TracerLayers(
+            height, width,
+            [(int(round(x)), int(round(y))) for _f, x, y in smoothed_points],
+            [f for f, _x, _y in smoothed_points],
+            len(smoothed_points), max(3.5, height * 0.008))
+            if smoothed_points else None)
+        info["layers"] = _lay if (_lay is not None and _lay.ok) else None
+        info["visible_count"] = (
+            lambda f: _visible_count(f, smoothed_points, reveal_sched))
+        info["points"] = len(smoothed_points)
+        info["ok"] = info["layers"] is not None
+        # `in` IS NOT THE TEST. `info` is seeded with "error": None at
+        # the top, so asking whether the key exists always said yes
+        # and a failure came back with no reason on it -- which is the
+        # one thing a caller cannot work from.
+        if not info["ok"] and not info.get("error"):
+            info["error"] = ("no tracer geometry to draw"
+                             if not smoothed_points
+                             else "the tracer layers could not be built")
+        if cap is not None:
+            cap.release()
+        return info
+
     from .video import FrameWriter as _FrameWriter
     writer = _FrameWriter(output_path, fps, (width, height))
     if not writer.isOpened():
@@ -6631,20 +6726,12 @@ def render_tracer_video(
             # Draw the tracer once we've reached the impact frame. With a
             # reveal schedule, the tip advances at the ball's observed
             # per-frame pace along the curve; otherwise plain frame gating.
-            if smoothed_points and reveal_sched is not None:
-                _rs_first, _rs_last, _rs_counts = reveal_sched
-                if frame_idx < _rs_first:
-                    visible = []
-                elif frame_idx >= _rs_last:
-                    visible = smoothed_points
-                else:
-                    visible = smoothed_points[: _rs_counts[frame_idx - _rs_first]]
-            elif smoothed_points and frame_idx >= smoothed_points[0][0]:
-                visible = [
-                    (f, x, y) for f, x, y in smoothed_points if f <= frame_idx
-                ]
-            else:
-                visible = []
+            # THE SAME RULE THE SINGLE PASS READS. See
+            # `_visible_count`: this was its only implementation, and
+            # the overlay needs the identical prefix or the line on
+            # the clip and the line in the layer are different lines.
+            visible = smoothed_points[
+                :_visible_count(frame_idx, smoothed_points, reveal_sched)]
             if visible:
                 # Split into contiguous-frame runs. Off-screen (above the
                 # top edge) apex points are skipped during sampling, which
