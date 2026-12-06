@@ -5599,8 +5599,7 @@ export function ClickToPlotModal({
                       title={"Forget this mark and go back to the offset "
                              + "measured from the cameras' own start "
                              + "stamps."}
-                      onClick={() => setGreenImpactFrame(null)}
-                      title="Go back to the offset from the cameras' own clocks.">
+                      onClick={() => setGreenImpactFrame(null)}>
                 ✕ clear ({`f${greenImpactFrame}`})
               </button>
             )}
