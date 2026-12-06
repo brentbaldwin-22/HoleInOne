@@ -1,0 +1,154 @@
+"""Where the time went, per swing, without the numbers lying.
+
+A BREAKDOWN THAT SUMS PAST THE CLOCK IS NOT A BREAKDOWN. Two things
+in this report are nested rather than additive, and both were easy
+to get wrong:
+
+  * `draw_sec` and `pipe_sec` are the feeder threads. They run
+    INSIDE the encode window, concurrently with it. Adding them
+    beside `encode_sec` would push the buckets past the wall clock,
+    drive the unattributed remainder to zero, and make a slow
+    produce look fully explained.
+
+  * A swing that fell back reported the one-pass's `attempt_sec` as
+    its cost -- 0.3s for a swing that then spent forty seconds on
+    four encodes. The number was real and it answered a question
+    nobody asked.
+
+So a swing's `seconds` is now a gap between two clock readings
+taken around its iteration, whichever pipeline produced it, and the
+attempt is reported beside it under its own name.
+
+`unattributed_sec` is the point of the whole report: it is the part
+nothing is measuring, and it is the only honest answer to "what is
+the rest of it doing".
+"""
+import ast
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+ADMIN = (ROOT / "backend/app/routers/admin.py").read_text()
+
+FAIL, RAN = [], []
+
+
+def ok_(name, cond, detail=""):
+    print("%-4s %s%s" % ("ok" if cond else "FAIL", name,
+                         "" if cond else "  (%s)" % detail))
+    RAN.append(name)
+    if not cond:
+        FAIL.append(name)
+
+
+print(__doc__.strip().splitlines()[0])
+import app.routers.admin as A  # noqa: E402
+
+_tree = ast.parse(ADMIN)
+
+
+def _src(name):
+    f = next((n for n in ast.walk(_tree)
+              if isinstance(n, ast.FunctionDef) and n.name == name), None)
+    return ast.unparse(f) if f else ""
+
+
+# ── 1. THE CONCURRENT WORK IS NOT ADDED TO THE CLOCK ────────────────
+_op = _src("_d3_one_pass_at")
+ok_("the one-pass folds its sequential stages into the produce clock",
+    '_pt_add' in _op and "one-pass encode" in _op)
+ok_("...and does NOT add the feeder threads beside them",
+    "_pt_add('draw_sec'" not in _op and '"draw_sec", ' not in _op
+    and "('draw_sec'" not in _op)
+for _k in ("panel_sec", "layer_plan_sec", "encode_sec"):
+    ok_("...%s is one of the three that are sequential" % _k, _k in _op)
+
+# ── 2. THE REPORT'S ARITHMETIC ──────────────────────────────────────
+A._pt_reset()
+A._pt_add("one-pass encode", 12.5)
+A._pt_add("one-pass encode", 11.0)
+A._pt_add("legacy splice", 18.0)
+A._pt_add("database", 0.1)
+OUT = {"upload_id": 2076, "pipeline": {
+    "0": {"used": "one-pass", "ok": True, "seconds": 12.9, "cache": "hit",
+          "style": "broadcast-orange", "layers": 2,
+          "ffmpeg_invocations": 1, "encoder_outputs": 1,
+          "out_bytes": 4_210_000, "draw_sec": 1.9, "pipe_sec": 0.7,
+          "comet_source": "searched", "comet_points": 31},
+    "1": {"used": "legacy", "ok": False, "attempt_sec": 0.3,
+          "why": "the tracer geometry declined"},
+}}
+B = A._produce_timing_report(OUT, 60.0,
+                             marks=[(0, 0.0), (1, 13.0), (None, 58.0)])
+
+ok_("the block lands on the produce result", OUT.get("timing") is B)
+ok_("the phases never sum past the wall clock",
+    sum(B["phases"].values()) <= B["total_sec"],
+    "%.1f against %.1f" % (sum(B["phases"].values()), B["total_sec"]))
+ok_("the unattributed time is exactly the rest",
+    abs(B["unattributed_sec"]
+        - (B["total_sec"] - sum(B["phases"].values()))) < 1e-6,
+    str(B["unattributed_sec"]))
+ok_("...and it is not quietly zero when things are unmeasured",
+    B["unattributed_sec"] > 0, str(B["unattributed_sec"]))
+ok_("a bucket entered twice is counted twice",
+    B["phase_calls"]["one-pass encode"] == 2
+    and B["phases"]["one-pass encode"] == 23.5,
+    str(B["phases"].get("one-pass encode")))
+
+_s0, _s1 = B["swings"]
+# ── 3. EACH SWING'S OWN WALL TIME ───────────────────────────────────
+ok_("the fast swing's seconds is the gap around its iteration",
+    _s0["seconds"] == 13.0, str(_s0["seconds"]))
+ok_("the fallback's seconds is what the fallback actually cost",
+    _s1["seconds"] == 45.0, str(_s1["seconds"]))
+ok_("...and NOT the one-pass's attempt, which is 0.3",
+    _s1["seconds"] != 0.3)
+ok_("...which is reported beside it under its own name",
+    _s1["one_pass_attempt_sec"] == 0.3, str(_s1["one_pass_attempt_sec"]))
+ok_("a swing that did not fall back has no attempt time",
+    _s0["one_pass_attempt_sec"] is None)
+ok_("every fallback says why", bool(_s1["fell_back_because"]),
+    str(_s1["fell_back_because"]))
+ok_("...and a success does not pretend to have a reason",
+    _s0["fell_back_because"] is None)
+ok_("the swings' own seconds do not exceed the run",
+    sum(r["seconds"] or 0 for r in B["swings"]) <= B["total_sec"])
+
+# ── 4. THE NESTED BLOCK SAYS IT IS NESTED ───────────────────────────
+_ins = _s0["inside_encode"]
+ok_("the feeder threads are reported", _ins is not None)
+ok_("...as nested within the encode, in words",
+    "concurrent" in (_ins or {}).get("_note", ""),
+    str((_ins or {}).get("_note")))
+ok_("...and a swing with no encode of its own has none",
+    _s1["inside_encode"] is None)
+ok_("the block says what sums and what does not",
+    "sequential" in B["_note"] and "nested" in B["_note"])
+
+# ── 5. WHICH LINE WAS DRAWN ─────────────────────────────────────────
+#
+# The styles do not cost the same, so a timing report that does not
+# name the style cannot be compared against another day's.
+ok_("the style is on the record beside the seconds",
+    _s0["style"] == "broadcast-orange")
+ok_("the single pass records the style it drew",
+    'rep["style"]' in _src("_d3_one_pass")
+    or "rep['style']" in _src("_d3_one_pass"))
+
+# ── 6. AND THE PRODUCE ACTUALLY CALLS IT ────────────────────────────
+_fp = _src("_d3_fast_produce")
+ok_("every produce writes the report, not just a Debug3 run",
+    "_produce_timing_report" in _fp)
+ok_("...and marks each swing as it starts",
+    "_swing_marks.append" in _fp)
+ok_("...with a final mark so the last swing has an end",
+    _fp.count("_swing_marks.append") >= 2)
+ok_("a broken report never costs the produce",
+    "produce timing report failed" in _fp)
+
+print("%s  %d check(s)%s"
+      % ("FAILED" if FAIL else "all good", len(RAN),
+         ("  " + ", ".join(FAIL)) if FAIL else ""))
+sys.exit(1 if FAIL else 0)

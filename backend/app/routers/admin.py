@@ -12758,6 +12758,26 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
             tail_dir=CLIPS_DIR / "_panels" / ("%d-%d" % (row.id, slot)))
         out_rep.update({k: v for k, v in _res.items() if k != "requested"})
         out_rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
+        # ── INTO THE PRODUCE'S OWN CLOCK ──────────────────────────
+        #
+        # `build_clip` times itself, and until now nobody outside it
+        # ever saw those numbers: a one-pass produce appeared in the
+        # "where the time went" log as a single opaque bucket, which
+        # is exactly the shape of report this project keeps having
+        # to apologise for.
+        #
+        # ONLY THE SEQUENTIAL PARTS GO IN. `draw_sec` and `pipe_sec`
+        # are the feeder threads, which run INSIDE the encode window
+        # and concurrently with it. Adding them beside `encode_sec`
+        # would make the buckets sum past the wall clock, drive the
+        # unattributed remainder to zero and make a slow produce look
+        # fully explained. They are reported separately, below, and
+        # labelled as what they are.
+        for _k, _name in (("panel_sec", "one-pass panels"),
+                          ("layer_plan_sec", "one-pass layer plan"),
+                          ("encode_sec", "one-pass encode")):
+            if _res.get(_k):
+                _pt_add(_name, float(_res[_k]))
         # THE FILE IS NOT THE PROOF. ffmpeg exiting zero and writing
         # bytes has never meant the clip is the right length -- a
         # truncated input gives a short output and no error anywhere
@@ -12872,6 +12892,11 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
             log.info("d3 produce: swing %s has no flight points — the "
                      "single pass is cutting it with no tracer, which is "
                      "what the legacy path would do", slot)
+        # WHICH LINE WAS DRAWN, on the record beside how long it took.
+        # The style is configurable and the styles do not cost the
+        # same, so a timing report that does not say which one ran is
+        # a timing report you cannot compare against another day's.
+        rep["style"] = (_tr or {}).get("style")
         _r = _build(
             out_path=final, tee_src=src_path, tee_start=t0,
             tee_dur=tee_video_dur,
@@ -40609,6 +40634,109 @@ def _d3_producible_swing(s) -> bool:
     return s.get("impact_frame") is not None
 
 
+def _produce_timing_report(out, total_sec, marks=None) -> dict:
+    """Where this produce's time went, per phase and per swing.
+
+    THE LOG LINE IN THE WORKER ALREADY DID THE FIRST HALF: buckets,
+    call counts, and `other` for whatever nothing wrapped. What it
+    could not do is say WHICH SWING, which pipeline produced it, or
+    whether the clean composite was there -- and on a recording with
+    six swings "one-pass encode 94s over 6 calls" is a number you
+    cannot act on.
+
+    WHAT IS AND IS NOT ADDITIVE, because getting this wrong is how a
+    report starts lying. `phases` are sequential and sum to at most
+    the wall clock; `unattributed_sec` is the rest and is the number
+    to look at first, because it is the part nothing is measuring.
+    Each swing's `concurrent` block -- drawing the layers and writing
+    them down the pipes -- happens on feeder threads INSIDE that
+    swing's encode, so it is nested rather than added, and saying so
+    is the difference between a breakdown and a plausible-looking
+    set of numbers.
+
+    Returns the block and leaves it on `out["timing"]`.
+    """
+    _phases = {k: v for k, v in sorted(_pt_snapshot().items(),
+                                       key=lambda kv: -kv[1]) if v > 0}
+    _total = round(float(total_sec), 3)
+    # HOW LONG EACH SWING TOOK, whichever pipeline produced it. The
+    # marks are taken at the top of each iteration plus one after the
+    # loop, so this is a gap between two clock readings rather than
+    # anything a pipeline reported about itself -- which matters most
+    # for the swings that fell back, where the one-pass's own
+    # `attempt_sec` is a fraction of a second and the legacy produce
+    # that followed it is the forty that somebody waited for.
+    _wall = {}
+    _m = list(marks or [])
+    for _a, _b in zip(_m, _m[1:]):
+        if _a[0] is not None:
+            _wall[int(_a[0])] = round(_b[1] - _a[1], 3)
+    _swings = []
+    for _slot, _p in sorted((out.get("pipeline") or {}).items(),
+                            key=lambda kv: int(kv[0])):
+        _row = {
+            "slot": int(_slot),
+            "pipeline": _p.get("used") or "legacy",
+            # THE WHOLE SWING, not what one pipeline said about
+            # itself. A fallback used to report the one-pass's
+            # attempt -- 0.3s -- for a swing that then spent forty
+            # seconds on four encodes.
+            "seconds": _wall.get(int(_slot)),
+            "one_pass_attempt_sec": (None if _p.get("ok")
+                                     else _p.get("attempt_sec")),
+            "cache": _p.get("cache"),
+            "style": _p.get("style"),
+            "tracerless": bool(_p.get("tracerless")),
+            "comet": _p.get("comet_source"),
+            "comet_points": _p.get("comet_points"),
+            "layers": _p.get("layers"),
+            "ffmpeg_invocations": _p.get("ffmpeg_invocations"),
+            "encoder_outputs": _p.get("encoder_outputs"),
+            "out_mb": (round(_p["out_bytes"] / 1e6, 2)
+                       if _p.get("out_bytes") else None),
+            # WHY IT IS NOT ON THE FAST PATH, when it is not. A
+            # fallback with no reason on it is the one thing a
+            # performance report cannot be missing.
+            "fell_back_because": (None if _p.get("ok")
+                                  else (_p.get("why") or "unknown")),
+            "inside_encode": {
+                "drawing_the_layers_sec": _p.get("draw_sec"),
+                "writing_them_down_the_pipes_sec": _p.get("pipe_sec"),
+                "_note": ("feeder threads, concurrent with the encode "
+                          "and already counted inside it"),
+            } if _p.get("draw_sec") is not None else None,
+        }
+        _swings.append(_row)
+    _block = {
+        "total_sec": _total,
+        "phases": _phases,
+        "phase_calls": {k: v for k, v in _pt_counts().items() if v},
+        "unattributed_sec": round(
+            max(0.0, _total - sum(_phases.values())), 3),
+        "swings": _swings,
+        "_note": ("`phases` are sequential and sum to at most "
+                  "`total_sec`; `unattributed_sec` is what nothing "
+                  "measured. Each swing's `inside_encode` is nested "
+                  "within that swing's encode, not additional to it."),
+    }
+    out["timing"] = _block
+    if _swings:
+        log.info(
+            "produce timing upload=%s total=%.1fs unattributed=%.1fs | %s",
+            out.get("upload_id"), _total, _block["unattributed_sec"],
+            " | ".join(
+                "swing %s %s %ss%s%s%s" % (
+                    r["slot"], r["pipeline"],
+                    r["seconds"] if r["seconds"] is not None else "?",
+                    (" cache=%s" % r["cache"]) if r["cache"] else "",
+                    (" style=%s" % r["style"]) if r["style"] else "",
+                    (" fell back: %s" % r["fell_back_because"])
+                    if r["fell_back_because"] else "",
+                ) for r in _swings),
+        )
+    return _block
+
+
 def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                      hole_number=None, end_green_sec=None,
                      landing=None, replace=True,
@@ -40651,7 +40779,12 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
     It does NOT yet draw a tracer on the green half -- see the note in
     _d3_green_landing for why that is a separate problem and not a
     continuation of the tee's line."""
-    out = {"ok": False, "clips": [], "error": None}
+    out = {"ok": False, "clips": [], "error": None,
+           "upload_id": getattr(row, "id", None)}
+    # The wall clock this run's timing report is measured against.
+    # `_pt` buckets are what somebody wrapped; this is everything.
+    _t_produce = time.perf_counter()
+    _swing_marks: list[tuple] = []
     # ── TWO SHAPES OF PRODUCIBLE SWING ─────────────────────────────
     #
     # A TRACED one needs all three: the ball the line starts at, the
@@ -40864,6 +40997,15 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
         # index 0 would overwrite a different swing's record with this
         # one's clip.
         _slot = int(sw.get("idx", i))
+        # ── WHEN THIS SWING STARTED ───────────────────────────────
+        #
+        # Marked at the TOP of each iteration and once more after the
+        # loop, so a swing's wall time is the gap to the next mark.
+        # Recording it at the end instead would miss every path that
+        # leaves the iteration early -- an exception, a decline, a
+        # continue -- which are exactly the swings somebody reading a
+        # timing report is looking for.
+        _swing_marks.append((_slot, time.perf_counter()))
         if progress:
             progress(f"Building clip {i + 1} of {len(swings)}",
                      i, len(swings))
@@ -42604,6 +42746,14 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
         _errs = [str(c["error"]) for c in out["clips"] if c.get("error")]
         if _errs:
             out["error"] = "; ".join(dict.fromkeys(_errs))
+    # WHERE THE TIME WENT, PER SWING, on every produce and not only
+    # on a Debug3 run. This is the wait an operator sits through.
+    try:
+        _swing_marks.append((None, time.perf_counter()))
+        _produce_timing_report(out, time.perf_counter() - _t_produce,
+                               marks=_swing_marks)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("produce timing report failed: %s", exc)
     return out
 
 
