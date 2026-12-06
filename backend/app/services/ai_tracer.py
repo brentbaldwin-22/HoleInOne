@@ -3080,6 +3080,22 @@ class _TracerLayers:
         self.y0 = max(0, min(ys) - self.pad)
         self.x1 = min(w, max(xs) + self.pad)
         self.y1 = min(h, max(ys) + self.pad)
+        # ── AN EVEN BOX, BECAUSE ffmpeg WILL INSIST ───────────────
+        #
+        # The single pass crops the base picture to exactly this box
+        # and screens the glow into it, and `crop` in a yuv420 chain
+        # rounds its size DOWN to even -- chroma is subsampled, so
+        # half a pixel is not a thing it can express. A 437-wide box
+        # became a 436-wide crop and `blend` refused the two inputs:
+        # "first input link top parameters (size 436x534) do not
+        # match ... (size 437x534)".
+        #
+        # Fixed here rather than in the caller so the compositor and
+        # the layer are the same box. Costs at most one row and one
+        # column off a region that already carries eight times the
+        # stroke width in padding.
+        self.x1 -= (self.x1 - self.x0) % 2
+        self.y1 -= (self.y1 - self.y0) % 2
         if self.x1 <= self.x0 or self.y1 <= self.y0:
             return
         H, W = self.y1 - self.y0, self.x1 - self.x0
@@ -3302,6 +3318,58 @@ class _TracerLayers:
         _m = (_cov * self.fade[by0:by1, bx0:bx1])[..., None]
         self.inv[by0:by1, bx0:bx1] = 1.0 - _m
         self.premult[by0:by1, bx0:bx1] = _ll.astype(np.float32) * _m
+
+    # ── THE SAME PICTURE, AS A LAYER RATHER THAN A COMPOSITE ──────
+    #
+    # `draw` blends the tracer onto a frame this process decoded. The
+    # single pass does not decode anything: ffmpeg overlays the
+    # tracer while it encodes the clip it was going to encode anyway.
+    # So the two halves of what `draw` does come out separately, in
+    # the forms ffmpeg's own filters take.
+    #
+    # BGR, NOT RGB. OpenCV's arrays are BGR and ffmpeg will read them
+    # as `bgr24`/`bgra` directly, so there is no channel swap per
+    # frame -- which at 1080p60 would be a copy of the whole box,
+    # sixty times a second, to rearrange bytes neither end cares
+    # about.
+    def glow_bytes(self, n):
+        """The glow, for a screen blend. No alpha: screen needs none."""
+        if not self.ok:
+            return None
+        self._bake(max(2, int(n)))
+        return self.glow.tobytes()
+
+    def core_bytes(self, n, out=None):
+        """The core and its alpha, for an ordinary overlay.
+
+        `inv` is `1 - coverage*fade`, so the alpha the overlay wants
+        is `255*(1 - inv)` -- the same number `draw` folds into its
+        own arithmetic, read out instead of applied.
+        """
+        if not self.ok:
+            return None
+        self._bake(max(2, int(n)))
+        H, W = self.fade.shape[:2]
+        if out is None or out.shape != (H, W, 4):
+            out = np.empty((H, W, 4), np.uint8)
+        out[:, :, :3] = self.line
+        np.multiply(1.0 - self.inv[:, :, 0], 255.0, out=self._abuf)
+        np.clip(self._abuf, 0.0, 255.0, out=self._abuf)
+        out[:, :, 3] = self._abuf.astype(np.uint8)
+        return out
+
+    @property
+    def _abuf(self):
+        """Scratch for the alpha, allocated once.
+
+        A float array the size of the box, per frame, is the kind of
+        allocation that does not show up in a profile as itself --
+        it shows up as the whole render being slower than it should
+        be.
+        """
+        if getattr(self, "_abuf_", None) is None:
+            self._abuf_ = np.empty(self.fade.shape[:2], np.float32)
+        return self._abuf_
 
     def draw(self, img, n):
         """Composite the first `n` points' tracer onto `img`."""

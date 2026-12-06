@@ -727,3 +727,103 @@ def lead_in(points, cut_frame: int, fps: float, frame_w: int, frame_h: int,
                                 else f"{max_sec}s")),
         }
     return out
+
+
+def comet_layer_frames(points, first_frame: int, size, n_frames: int,
+                       tail_frames: int = 15) -> dict:
+    """The comet as frames on demand, cropped, with nothing on disk.
+
+    THE SAME PICTURE `render_comet_layer` WRITES, from the same
+    `_comet_patch`, without the PNGs. That function exists because
+    drawing the comet onto the green half meant decoding and
+    re-encoding 360 frames to put pixels on about forty; this one
+    exists because even writing those forty as PNGs costs more than
+    the drawing. Measured over 360 frames of 1080p60: a PNG sequence
+    is 7.5s cropped and 18.7s full-frame, against 0.7s to generate
+    both tracer layers and pipe them.
+
+    AND CROPPED, WHICH IS THE OTHER HALF. The overlay's cost is the
+    pixels it blends -- a full-frame layer is +5.4s over a bare
+    encode and a bounding box +1.6s -- so this reports the box the
+    comet actually occupies and draws into that.
+
+    Returns {"ok", "x", "y", "w", "h", "make", "first", "last",
+    "why"} where `make(i)` gives frame `i` of the window as straight
+    RGBA bytes, zeros where nothing is drawn. The caller pipes them.
+    """
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+
+    out = {"ok": False, "why": None}
+    try:
+        by_frame = {int(p["frame"]): (float(p["x"]), float(p["y"]))
+                    for p in (points or [])
+                    if p.get("x") is not None and p.get("y") is not None}
+        if not by_frame:
+            out["why"] = "no plotted points"
+            return out
+        W, H = int(size[0]), int(size[1])
+        if W <= 0 or H <= 0:
+            out["why"] = "no frame size"
+            return out
+        _r = max(3, int(round(W / 220)))
+        _last_f = max(by_frame)
+        _rest_xy = by_frame[_last_f]
+        # WALKED FIRST, for the box and for the window. The same loop
+        # `render_comet_layer` runs to find its first frame, asked for
+        # the bounding box as well so the layer can be cropped to it.
+        x0 = y0 = 1 << 30
+        x1 = y1 = -1
+        first = last = None
+        for i in range(int(n_frames)):
+            _p = _comet_patch(first_frame + i, by_frame, _last_f, _rest_xy,
+                              tail_frames, W, H, _r)
+            if _p is None:
+                continue
+            first = i if first is None else first
+            last = i
+            x0, y0 = min(x0, _p[0]), min(y0, _p[1])
+            x1, y1 = max(x1, _p[2]), max(y1, _p[3])
+        if first is None:
+            out["why"] = "nothing drawn on any frame of this window"
+            return out
+        # A pixel of slack, and even dimensions: an odd-sized overlay
+        # is legal but a needless thing to hand a yuv420 filter chain.
+        x0, y0 = max(0, x0 - 2), max(0, y0 - 2)
+        x1, y1 = min(W, x1 + 2), min(H, y1 + 2)
+        bw, bh = (x1 - x0) & ~1, (y1 - y0) & ~1
+        if bw <= 0 or bh <= 0:
+            out["why"] = "the comet's box came out empty"
+            return out
+        buf = np.zeros((bh, bw, 4), np.uint8)
+
+        def make(i):
+            # ONE BUFFER, CLEARED. The comet is a comet: what was on
+            # the last frame is not on this one, so the buffer is
+            # zeroed rather than drawn over -- which is the opposite
+            # of the tee tracer, whose line only grows.
+            buf[:] = 0
+            _p = _comet_patch(first_frame + i, by_frame, _last_f, _rest_xy,
+                              tail_frames, W, H, _r)
+            if _p is not None:
+                px0, py0, px1, py1, a, col = _p
+                # Into the box's own coordinates, clipped to it.
+                cx0, cy0 = max(px0, x0) - x0, max(py0, y0) - y0
+                cx1, cy1 = min(px1, x0 + bw) - x0, min(py1, y0 + bh) - y0
+                if cx1 > cx0 and cy1 > cy0:
+                    ax0, ay0 = (max(px0, x0) - px0), (max(py0, y0) - py0)
+                    _a = a[ay0:ay0 + (cy1 - cy0), ax0:ax0 + (cx1 - cx0)]
+                    buf[cy0:cy1, cx0:cx1, :3] = np.clip(
+                        col, 0, 255).astype(np.uint8)
+                    buf[cy0:cy1, cx0:cx1, 3] = np.clip(
+                        _a[:, :, 0] * 255.0, 0, 255).astype(np.uint8)
+            return buf.tobytes()
+
+        out.update({"ok": True, "x": int(x0), "y": int(y0),
+                    "w": int(bw), "h": int(bh), "make": make,
+                    "first": int(first), "last": int(last)})
+        return out
+    except Exception as exc:  # noqa: BLE001
+        log.warning("green_flight: comet frames failed: %s", exc)
+        out["why"] = str(exc)
+        return out
