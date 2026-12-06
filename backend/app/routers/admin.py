@@ -39729,6 +39729,21 @@ def run_wizard_produce_job(
                     "phases": _secs,
                     "phase_calls": {k: v for k, v in _pt_counts().items()
                                     if v},
+                    # ── WHAT THE ENCODE ACTUALLY DID ──────────────
+                    #
+                    # The per-swing rows `_d3_fast_produce` builds:
+                    # which pipeline, cache hit or miss, how many
+                    # encoder outputs, the duration PROBED off the
+                    # finished file, the encode's speed against real
+                    # time, and whether the box held us off the CPU.
+                    #
+                    # "26.9 seconds" is not a baseline on its own.
+                    # The same clip on a cache hit, on a miss, and on
+                    # a throttled box are three different numbers,
+                    # and until these were on the screen they were
+                    # indistinguishable from each other.
+                    "swings": (out.get("timing") or {}).get("swings") or [],
+                    "machine": (out.get("timing") or {}).get("machine"),
                     # WHAT IS LEFT OVER after the timed helpers: the
                     # flight work, the database, the waiting. A big
                     # number here means the encodes are not the
@@ -40923,6 +40938,8 @@ def _produce_timing_report(out, total_sec, marks=None) -> dict:
 
     Returns the block and leaves it on `out["timing"]`.
     """
+    from ..services import cpu as _cpu_mod
+
     _phases = {k: v for k, v in sorted(_pt_snapshot().items(),
                                        key=lambda kv: -kv[1]) if v > 0}
     _total = round(float(total_sec), 3)
@@ -40961,6 +40978,29 @@ def _produce_timing_report(out, total_sec, marks=None) -> dict:
             "encoder_outputs": _p.get("encoder_outputs"),
             "out_mb": (round(_p["out_bytes"] / 1e6, 2)
                        if _p.get("out_bytes") else None),
+            # ── THE FIVE THINGS A BASELINE NEEDS ──────────────────
+            #
+            # Every one of these existed somewhere -- in a return
+            # value nothing read, or not at all -- and none of them
+            # reached the screen. "26.9 seconds" is not a baseline
+            # on its own: the same clip on a cache hit, on a miss,
+            # and on a throttled box are three different numbers,
+            # and without these they are indistinguishable.
+            #
+            # `out_duration_sec` is PROBED off the finished file by
+            # `_d3_one_pass_sane`, not the length that was asked
+            # for. A clip that came out short is the one case where
+            # the two disagree, and that is exactly when somebody is
+            # reading this.
+            "out_duration_sec": _p.get("out_duration_sec"),
+            "frames": _p.get("frames"),
+            # Seconds of finished video per second of wall clock, in
+            # ffmpeg's own units. Under 1.0 means slower than the
+            # clip plays, which on one core at 1080p60 is expected.
+            "speed_x": _p.get("speed_x"),
+            # None, not zero, where the counters do not exist: a
+            # missing measurement must not read as a measured zero.
+            "throttle": _p.get("throttle"),
             # WHY IT IS NOT ON THE FAST PATH, when it is not. A
             # fallback with no reason on it is the one thing a
             # performance report cannot be missing.
@@ -40976,6 +41016,8 @@ def _produce_timing_report(out, total_sec, marks=None) -> dict:
         _swings.append(_row)
     _block = {
         "total_sec": _total,
+        # What it ran on, so two of these reports can be compared.
+        "machine": _cpu_mod.describe(),
         "phases": _phases,
         "phase_calls": {k: v for k, v in _pt_counts().items() if v},
         "unattributed_sec": round(
@@ -40992,11 +41034,17 @@ def _produce_timing_report(out, total_sec, marks=None) -> dict:
             "produce timing upload=%s total=%.1fs unattributed=%.1fs | %s",
             out.get("upload_id"), _total, _block["unattributed_sec"],
             " | ".join(
-                "swing %s %s %ss%s%s%s" % (
+                "swing %s %s %ss%s%s%s%s%s%s" % (
                     r["slot"], r["pipeline"],
                     r["seconds"] if r["seconds"] is not None else "?",
                     (" cache=%s" % r["cache"]) if r["cache"] else "",
-                    (" style=%s" % r["style"]) if r["style"] else "",
+                    (" enc_out=%s" % r["encoder_outputs"])
+                    if r["encoder_outputs"] else "",
+                    (" out=%.2fs" % r["out_duration_sec"])
+                    if r["out_duration_sec"] else "",
+                    (" %.2fx" % r["speed_x"]) if r["speed_x"] else "",
+                    (" throttled=%.1f%%" % r["throttle"]["throttled_pct"])
+                    if (r["throttle"] or {}).get("throttled_pct") else "",
                     (" fell back: %s" % r["fell_back_because"])
                     if r["fell_back_because"] else "",
                 ) for r in _swings),

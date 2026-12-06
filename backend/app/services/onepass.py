@@ -57,6 +57,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import cpu as _cpu
 from .encode import AUDIO, thread_args, video_args
 
 log = logging.getLogger("golfreelz.onepass")
@@ -520,6 +521,15 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
     stats: dict = {}
     proc = None
     threads: list = []
+    # ── WHAT THE BOX DID TO US WHILE WE ENCODED ───────────────────
+    #
+    # A container over its CPU quota is not slowed down evenly -- it
+    # is stopped until the next period. ffmpeg then reports a normal
+    # frame rate for the time it was allowed to run while the wall
+    # clock says something else, and no breakdown of OUR work can
+    # tell that apart from work that simply took longer. Two reads
+    # and a subtraction answer it.
+    _thr0 = _cpu.throttle_stat()
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                 stdout=subprocess.DEVNULL,
@@ -562,6 +572,18 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
     rep.update(stats)
     rep["ok"] = True
     rep["out_bytes"] = out_path.stat().st_size
+    # ── HOW FAST, AND AGAINST WHAT ────────────────────────────────
+    #
+    # `speed_x` is ffmpeg's own units: seconds of finished video per
+    # second of wall clock. Below 1.0 means the encode is slower than
+    # the clip plays, which on one core at 1080p60 is expected and is
+    # the number to watch move. Derived from the duration asked for
+    # and the time it took rather than scraped from ffmpeg's stderr,
+    # which `-loglevel error` suppresses.
+    _wall = time.perf_counter() - t_all
+    if duration and _wall > 0:
+        rep["speed_x"] = round(float(duration) / _wall, 3)
+    rep["throttle"] = _cpu.throttled_since(_thr0, _wall)
     if clean_out and Path(clean_out).exists():
         rep["wrote_clean"] = True
         rep["clean_bytes"] = Path(clean_out).stat().st_size

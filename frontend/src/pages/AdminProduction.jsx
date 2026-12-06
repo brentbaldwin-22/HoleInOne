@@ -689,7 +689,19 @@ function SwingSteps({ row }) {
   return (
     <div style={{ marginTop: 10 }}>
       <div className="small">
-        <b>Swing {row.swing}</b>{" "}
+        {/* ── ONE NUMBERING, NOT TWO ──────────────────────────────
+            This printed the RAW SLOT while every card on the flow
+            page prints `idx + 1`, so one produce was reported as
+            swing 1000 in the header and swing 1001 on the clip it
+            made. Nothing was mis-filed -- the slot is the slot, and
+            hand-made cuts are numbered from MANUAL_IDX_BASE = 1000
+            so they can never collide with the audio cutter's 0..n-1
+            -- but two conventions on one screen is a question
+            somebody has to stop and answer every time.
+
+            The 1-based one wins because it is what the rest of the
+            product shows. */}
+        <b>Swing {Number(row.swing) + 1}</b>{" "}
         <span className={row.n_with_picture >= 4 ? "pill ok"
           : row.n_with_picture ? "pill" : "pill warn"}>
           {row.n_with_picture} of {row.steps.length} steps
@@ -12734,6 +12746,84 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                       rep.machine.cv2_threads === 1 ? "" : "s"}` : ""}
               </div>
             )}
+            {/* ── WHAT THE ENCODE ACTUALLY DID, PER SWING ─────────
+                A stage table says where the seconds went. It cannot
+                say whether this was a cache hit, whether the clip
+                came out the length it was asked for, or whether the
+                box held us off the CPU for a third of it -- and the
+                same clip under those three conditions is three
+                different numbers. Without these, "26.9 seconds" is a
+                measurement of an unknown.
+
+                EVERY ONE OF THESE WAS ALREADY BEING COMPUTED and
+                none of it reached the screen, which is the version
+                of this mistake that is hardest to notice. */}
+            {(rep.swings || []).filter((sw) => sw.pipeline).map((sw) => (
+              <div key={sw.slot} className="tiny"
+                   style={{ marginTop: 4, paddingTop: 4,
+                            borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+                {/* `slot + 1`: the same number the flow page's cards
+                    show, so this report and the clip it describes
+                    cannot disagree about which swing they are. */}
+                <span className="muted">swing {sw.slot + 1} · </span>
+                <b>{sw.pipeline}</b>
+                {sw.seconds != null && (
+                  <span className="muted"> · {Number(sw.seconds).toFixed(1)}s
+                  </span>)}
+                {sw.cache && (
+                  <span className={sw.cache === "hit" ? "ok-text" : "muted"}>
+                    {" · clean composite "}{sw.cache}
+                  </span>)}
+                {sw.encoder_outputs != null && (
+                  <span className="muted">
+                    {" · "}{sw.encoder_outputs} encoder output
+                    {sw.encoder_outputs === 1 ? "" : "s"}
+                  </span>)}
+                {sw.ffmpeg_invocations != null && (
+                  <span className="muted">
+                    {" · "}{sw.ffmpeg_invocations} ffmpeg
+                  </span>)}
+                <div className="muted" style={{ marginLeft: 0 }}>
+                  {sw.out_duration_sec != null && (
+                    <>{Number(sw.out_duration_sec).toFixed(3)}s of video
+                      {sw.frames != null ? ` · ${sw.frames} frames` : ""}</>)}
+                  {/* ffmpeg's own units: seconds of finished video per
+                      second of wall clock. Under 1.0 is slower than the
+                      clip plays, which on one core at 1080p60 is what
+                      this is and is the number to watch move. */}
+                  {sw.speed_x != null && (
+                    <> · encoded at {Number(sw.speed_x).toFixed(2)}×
+                      real time</>)}
+                  {sw.out_mb != null && <> · {sw.out_mb} MB</>}
+                </div>
+                {/* THROTTLING IS NOT SLOWNESS. A container over its
+                    quota is stopped until the next period, so ffmpeg
+                    reports a normal rate for the time it was allowed
+                    to run while the wall clock says otherwise. null
+                    means the counters were not readable -- which is
+                    not the same as a measured zero, and is not shown
+                    as one. */}
+                {sw.throttle && sw.throttle.throttled_pct != null && (
+                  <div className={sw.throttle.throttled_pct >= 5
+                    ? "err-text" : "muted"}>
+                    {sw.throttle.throttled_pct > 0
+                      ? `held off the CPU for ${
+                          Number(sw.throttle.throttled_sec).toFixed(1)}s — ${
+                          sw.throttle.throttled_pct}% of this swing (${
+                          sw.throttle.nr_throttled} period${
+                          sw.throttle.nr_throttled === 1 ? "" : "s"})`
+                      : "no CPU throttling"}
+                  </div>)}
+                {sw.throttle == null && (
+                  <div className="muted">
+                    CPU throttling not measurable on this host
+                  </div>)}
+                {sw.fell_back_because && (
+                  <div className="err-text">
+                    fell back to the legacy pipeline — {sw.fell_back_because}
+                  </div>)}
+              </div>
+            ))}
             <div style={{ marginTop: 4, display: "grid",
                           gridTemplateColumns: "1fr auto auto", gap: "1px 10px" }}>
               {Object.entries(rep.phases).map(([k, v]) => (

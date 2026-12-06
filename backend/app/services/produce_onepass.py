@@ -253,7 +253,10 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
     rep["encode_sec"] = round(time.perf_counter() - t0, 3)
     rep.update({k: v for k, v in res.items()
                 if k in ("draw_sec", "pipe_sec", "out_bytes",
-                         "clean_bytes", "error", "frames")})
+                         "clean_bytes", "error", "frames",
+                         # What the encode managed and what the box
+                         # did to it: see `onepass.run`.
+                         "speed_x", "throttle")})
     rep["ok"] = bool(res.get("ok"))
     # A CLEAN COMPOSITE THAT DID NOT FINISH IS NOT KEPT. The next
     # edit would read it, and a truncated one reads as a short clip.

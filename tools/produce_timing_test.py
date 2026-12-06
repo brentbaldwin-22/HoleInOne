@@ -148,6 +148,51 @@ ok_("...with a final mark so the last swing has an end",
 ok_("a broken report never costs the produce",
     "produce timing report failed" in _fp)
 
+# ── 7. THE FIVE A BASELINE NEEDS ────────────────────────────────────
+#
+# "26.9 seconds" is not a baseline. The same clip on a cache hit, on
+# a miss, and on a box that held us off the CPU for a third of it are
+# three different numbers, and until these reached the screen they
+# were indistinguishable. Four of the five were already being
+# computed and read by nobody, which is the version of this mistake
+# that is hardest to notice.
+for _k in ("cache", "encoder_outputs", "out_duration_sec", "speed_x",
+           "throttle"):
+    ok_("the report carries %s" % _k, _k in _s0, str(sorted(_s0)))
+ok_("the duration is the one PROBED off the file",
+    "out_duration_sec" in _src("_d3_one_pass_sane"))
+ok_("the encode's speed is measured, not scraped from a log",
+    "speed_x" in (ROOT / "backend/app/services/onepass.py").read_text())
+ok_("...and CPU throttling is read from the cgroup counters",
+    "throttle_stat" in (ROOT / "backend/app/services/cpu.py").read_text())
+# A MISSING MEASUREMENT IS NOT A MEASURED ZERO.
+from app.services import cpu as _cpu_t  # noqa: E402
+
+ok_("a throttle delta with nothing to compare against is None",
+    _cpu_t.throttled_since(None, 10.0) is None)
+_fake = {"nr_periods": 100, "nr_throttled": 4, "throttled_sec": 2.0}
+_d = _cpu_t.throttled_since(_fake, 10.0)
+ok_("...and a real one reports the share of the stretch it cost",
+    _d is not None and _d["throttled_pct"] is not None, str(_d))
+
+# ── 8. AND THE PANEL SHOWS THEM ─────────────────────────────────────
+_PAGE = (ROOT / "frontend/src/pages/AdminProduction.jsx").read_text()
+for _needle, _what in (("clean composite ", "the cache state"),
+                       ("encoder output", "the encoder outputs"),
+                       ("of video", "the output duration"),
+                       ("real time", "the encode speed"),
+                       ("held off the CPU", "the throttling")):
+    ok_("the report shows %s" % _what, _needle in _PAGE, _needle)
+ok_("...and says when throttling could not be measured at all",
+    "not measurable on this host" in _PAGE)
+# ONE NUMBERING. The header printed the raw slot while every card on
+# the flow page prints `idx + 1`, so one produce was swing 1000 in
+# the header and swing 1001 on the clip it made.
+ok_("the ascents header uses the same 1-based swing number as the cards",
+    "Swing {Number(row.swing) + 1}" in _PAGE)
+ok_("...and so does the per-swing breakdown",
+    "swing {sw.slot + 1}" in _PAGE)
+
 print("%s  %d check(s)%s"
       % ("FAILED" if FAIL else "all good", len(RAN),
          ("  " + ", ".join(FAIL)) if FAIL else ""))
