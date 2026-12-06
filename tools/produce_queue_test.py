@@ -227,6 +227,23 @@ ok_("...and the headroom sweep", len(Q.pending(_D4)) == 1,
 ok_("...which is a directory, so a file-only walk never sees it",
     (_D4 / Q.QUEUE_DIRNAME).is_dir())
 
+# ── 9. DELETING THE WORK DELETES THE SAVE ───────────────────────────
+#
+# A durable queue outlives the thing it was going to produce, which
+# is the point of it and also a trap: left alone, the worker picks a
+# record up minutes after the operator threw the cut away, opens a
+# recording whose files have just been unlinked, and fails -- so
+# they get an error for something they deliberately deleted.
+_FLOW = (ROOT / "backend/app/routers/production_flow.py").read_text()
+ok_("deleting a cut drops its queued save",
+    "_pq.forget" in _FLOW and "dropped_queued_save" in _FLOW)
+ok_("deleting a recording drops every save queued for it",
+    "_pq.forget" in _src("delete_long_upload")
+    and "_pq.pending" in _src("delete_long_upload"))
+ok_("...and neither lets a queue error block the delete",
+    "could not drop the queued save" in _FLOW
+    and "could not drop queued saves" in ADMIN)
+
 print("%s  %d check(s)%s"
       % ("FAILED" if FAIL else "all good", len(RAN),
          ("  " + ", ".join(FAIL)) if FAIL else ""))

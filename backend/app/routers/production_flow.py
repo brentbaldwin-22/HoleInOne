@@ -2123,6 +2123,25 @@ def delete_flow_cut(cut_id: int, db: Session = Depends(get_db)):
 
     out = {"ok": True, "id": cut_id, "idx": k.idx, "files": 0,
            "unpointed": 0}
+    # ── AND ANY SAVE STILL WAITING FOR THIS SWING ─────────────────
+    #
+    # The queue is on disk and survives everything, which is the
+    # point of it -- including the deletion of the thing it was going
+    # to produce. Left alone, the worker would pick the record up
+    # minutes later, open a recording whose files have just been
+    # unlinked, and fail; the operator would see an error for a cut
+    # they had deliberately thrown away.
+    try:
+        from ..services import produce_queue as _pq
+
+        if k.long_upload_id is not None and _pq.forget(
+                CLIPS_DIR, int(k.long_upload_id), int(k.idx)):
+            out["dropped_queued_save"] = True
+            log.info("flow: dropped the queued save for upload=%s swing=%s "
+                     "along with the cut", k.long_upload_id, k.idx)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("flow: could not drop the queued save for cut %s: %s",
+                    cut_id, exc)
     for c in (db.query(VideoClip)
               .filter(VideoClip.audio_cut_id == cut_id).all()):
         c.audio_cut_id = None

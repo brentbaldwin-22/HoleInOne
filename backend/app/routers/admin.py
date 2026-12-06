@@ -16743,6 +16743,23 @@ def delete_long_upload(upload_id: int, db: Session = Depends(get_db)):
     row = db.get(LongVideoUpload, upload_id)
     if not row:
         raise HTTPException(404, "long upload not found")
+    # EVERY SAVE STILL QUEUED FOR THIS RECORDING. See the cut delete:
+    # a durable queue outlives the thing it was going to produce, so
+    # the records have to be dropped deliberately or the worker will
+    # come back for a recording whose files are gone.
+    try:
+        from ..services import produce_queue as _pq
+
+        _dropped = [r for r in _pq.pending(CLIPS_DIR)
+                    if int(r["upload_id"]) == int(upload_id)]
+        for _r in _dropped:
+            _pq.forget(CLIPS_DIR, int(_r["upload_id"]), int(_r["slot"]))
+        if _dropped:
+            log.info("long-upload delete: dropped %d queued save(s) for "
+                     "upload=%s", len(_dropped), upload_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("long-upload delete: could not drop queued saves "
+                    "for %s: %s", upload_id, exc)
     freed = 0
     for fname in (row.tee_filename, row.green_filename):
         if not fname:
