@@ -148,7 +148,10 @@ ok_("the fitted branch draws no tail either",
 _asrc = ADMIN.read_text()
 _i_cut = _asrc.find("_cutover_green = None")
 _i_hold = _asrc.find("# HOW LONG TO HOLD THE TEE SHOT ON SCREEN.")
-_i_clamp = _asrc.find("_cut_tee = (_cutover_green + float(delta)")
+# THE CUTOVER'S OWN LINE, which has since stopped being a sum: the
+# green instant is carried to the tee clock through real time now,
+# so the anchor is the call rather than the addition it replaced.
+_i_clamp = _asrc.find("_cut_tee, _ = _d3_green_to_tee(")
 ok_("the cutover is worked out from the descent chain", _i_cut > 0)
 ok_("...before anything holds the tee open", 0 < _i_cut < _i_hold,
     "cutover at %d, hold at %d" % (_i_cut, _i_hold))

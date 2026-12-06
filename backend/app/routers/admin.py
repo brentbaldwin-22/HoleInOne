@@ -106,7 +106,7 @@ from ..schemas import (
 from ..services import notifications, storage, thanks, tracer_examples
 from ..services import identify, lens_zoom, revenue, shot_still, site_theme, tee_roi, workload
 from ..services.matcher import match_clip
-from ..services.timeline import map_across, parse_gaps
+from ..services.timeline import map_across, map_back, parse_gaps
 from ..services.qr import generate_qr_png
 from ..services.auth import hash_password
 from ..services.stripe_service import refund_payment_intent
@@ -36048,10 +36048,19 @@ def _green_descent(db, row, src_path, tee_fps: float, impact_frame: int,
                 if _f is None:
                     continue
                 _sec_g = float(_f) / green_fps
+                # THROUGH REAL TIME, not `+ delta`. See
+                # `_d3_green_to_tee`: these are green instants being
+                # named in tee seconds, and the sum is right only
+                # while neither file has holes before them. The whole
+                # point of the tee-equivalent is that it is
+                # checkable -- "if that is negative or twenty seconds
+                # the offset is wrong" -- and a conversion that can
+                # be seconds out makes the check wrong instead.
+                _sec_t = _d3_green_to_tee(db, row, _sec_g, delta)[0]
                 out[f"{_k2}_sec"] = round(_sec_g, 2)          # green clock
-                out[f"{_k2}_sec_tee"] = round(_sec_g + float(delta), 2)
+                out[f"{_k2}_sec_tee"] = round(_sec_t, 2)
                 out[f"{_k2}_after_impact"] = round(
-                    _sec_g + float(delta) - (float(impact_frame) / tee_fps), 2)
+                    _sec_t - (float(impact_frame) / tee_fps), 2)
                 out[f"{_k2}_at"] = _wall(_sec_g)          # real clock time
             # THE CUT, in every unit the production path needs.
             #
@@ -36070,7 +36079,9 @@ def _green_descent(db, row, src_path, tee_fps: float, impact_frame: int,
             # three seconds long, which end_sec = cut_sec + 3 gives.
             if out.get("landing_sec") is not None:
                 _cut_g = max(0.0, float(out["landing_sec"]) - 1.0)
-                _cut_tee = _cut_g + float(delta)
+                # The same conversion the d3 produce's cutover uses.
+                # This is the wizard's own cut, and it was a sum.
+                _cut_tee = _d3_green_to_tee(db, row, _cut_g, delta)[0]
                 out["cut"] = {
                     "before_landing_sec": 1.0,
                     "green_hold_sec": 3.0,
@@ -39441,6 +39452,33 @@ def _d3_tee_to_green(db, row, tee_sec: float, delta: "float | None" = None):
     return max(0.0, _sec), _clamped
 
 
+def _d3_green_to_tee(db, row, green_sec: float, delta: "float | None" = None):
+    """A GREEN-file second as a TEE-file second, through real time.
+
+    The inverse of `_d3_tee_to_green`, and needed wherever a moment
+    is known on the green clock and the TEE half has to be placed on
+    it. The cutover is exactly that: the clip changes camera a lead
+    before the green first sees the ball, so the instant comes off
+    the descent chain and the tee half has to end on the same one.
+
+    That direction was a plain `green + delta` -- right only while
+    both files run with wall time, which is the assumption the gap
+    maps exist to retire. On #2074 the tee file was missing 6.00s
+    before the strike, so the tee second sharing an instant with the
+    green cutover is six seconds EARLIER than the addition believes:
+    the produced clip held the tee six seconds after the tracer had
+    stopped moving, in a seventeen-second clip.
+
+    Returns `(tee_sec, clamped)`, `clamped` being True when the
+    instant falls inside a hole in the TEE file.
+    """
+    if delta is None:
+        delta, _ = _d3_green_delta_sec(db, row)
+    _tg, _gg = _d3_gap_maps(db, row)
+    _sec, _clamped = map_back(float(green_sec), float(delta or 0.0), _tg, _gg)
+    return max(0.0, _sec), _clamped
+
+
 def _d3_clock(db, row, role: str):
     """(offset_sec, error_sec) that role's Pi reported, or None.
 
@@ -39469,7 +39507,7 @@ def _d3_clock(db, row, role: str):
         return None
 
 
-def _impossible_delta(row, delta: float) -> str | None:
+def _impossible_delta(db, row, delta: float) -> str | None:
     """Why this offset cannot be right, or None if it might be.
 
     THE UNSEEN GAP. Between the tee losing sight of the ball and the
@@ -39511,7 +39549,19 @@ def _impossible_delta(row, delta: float) -> str | None:
                  if isinstance(p, dict) and p.get("frame") is not None]
         if not _asc or not _desc:
             continue
-        _gap = (min(_desc) / _gf + float(delta)) - (max(_asc) / _tf)
+        # ACROSS REAL TIME, not by addition. The two frames are on
+        # different cameras and the sum is right only while neither
+        # file has holes before them -- so on a clip with holes this
+        # measured the gap wrong, and could call a sound offset
+        # impossible or let a bad one through.
+        #
+        # `db` IS REQUIRED FOR THAT. It was added as an optional
+        # argument with the sum kept as a fallback, which is a second
+        # way of doing the thing this function exists to judge; the
+        # one caller has a session, so there is no second way.
+        _first_desc_tee, _ = _d3_green_to_tee(
+            db, row, min(_desc) / _gf, delta)
+        _gap = _first_desc_tee - (max(_asc) / _tf)
         if _gap <= 0:
             return ("the unseen gap works out to %.2fs — the green picks "
                     "the ball up before the tee loses it (swing %s, tee "
@@ -39571,7 +39621,7 @@ def _d3_green_delta_sec(db, row) -> tuple[float, str]:
         except (KeyError, TypeError, ValueError):
             _op = None
         if _op is not None:
-            _why = _impossible_delta(row, _op)
+            _why = _impossible_delta(db, row, _op)
             if _why is None:
                 return _op, "operator"
             # ── A MARK ON THE ARRIVAL, NOT THE STRIKE ──────────────
@@ -40508,7 +40558,11 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                 _hold_sec = (landing or {}).get("first_sec")
             if _hold_sec is not None:
                 try:
-                    _land_tee = float(_hold_sec) + float(delta)
+                    # The same conversion, for the same reason: the
+                    # landing is a green instant and this is when the
+                    # tee file is on it.
+                    _land_tee, _ = _d3_green_to_tee(
+                        db, row, float(_hold_sec), delta)
                 except (TypeError, ValueError):
                     _land_tee = None
             if _land_tee is not None and _land_tee > t1:
@@ -40534,7 +40588,7 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # from another ends in the wrong place: reckoned from the
             # cutover it would have run 13.9s->15.0s on a ball that
             # lands at 15.4s.
-            _g_start = t1 - float(delta)
+            _g_start, _ = _d3_tee_to_green(db, row, t1, delta)
             if _land_tee is not None:
                 # ANCHORED, NOT BOUNDED. min() could only pull the green
                 # half earlier, and the cutover is routinely earlier
@@ -40688,9 +40742,15 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # was standing in for: a tee half never shorter than the
             # follow-through after the strike.
             if _cutover_green is not None or green_path is not None:
-                _cut_tee = (_cutover_green + float(delta)
-                            if _cutover_green is not None
-                            else _g_start + float(delta))
+                # THROUGH THE ONE HELPER, not `+ delta`. See
+                # `_d3_green_to_tee`: the cutover is known on the
+                # green clock and this is the tee second that shares
+                # the instant, which is not the sum whenever either
+                # file has holes in it before that point.
+                _cut_tee, _ = _d3_green_to_tee(
+                    db, row,
+                    _cutover_green if _cutover_green is not None
+                    else _g_start, delta)
                 _floor = (t_impact + D3_MIN_FOLLOW_THROUGH_SEC) - t0
                 _want_dur = max(_floor, _cut_tee - t0)
                 if _want_dur < tee_video_dur - 0.01:
@@ -40952,7 +41012,13 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     "horizontal speed, which is why it can finish early")
             if _t_sec is not None and fps:
                 try:
-                    _tf = (float(_t_sec) + float(delta)) * float(fps)
+                    # THE SAME CONVERSION AS THE CUTOVER. A green
+                    # instant becomes a tee frame through real time,
+                    # not through `+ delta`: with holes in the tee
+                    # file this timed the arc to a frame seconds
+                    # after the one it meant.
+                    _tf = _d3_green_to_tee(
+                        db, row, float(_t_sec), delta)[0] * float(fps)
                     if _tf > 0:
                         _target_frame = int(round(_tf))
                         log.info(

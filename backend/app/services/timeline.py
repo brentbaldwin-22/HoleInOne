@@ -42,7 +42,7 @@ import logging
 log = logging.getLogger(__name__)
 
 __all__ = ["parse_gaps", "total_missing", "wall_at", "file_at",
-           "map_across", "unit_mismatch"]
+           "map_across", "map_back", "unit_mismatch"]
 
 # HOW MANY EVENLY-SPACED, IDENTICAL HOLES BEFORE IT IS NOT A
 # RECORDING ANY MORE. Two or three in a row is a rig having a bad
@@ -229,3 +229,30 @@ def map_across(tee_sec: float, delta_sec: float,
     there -- so a clean pair of recordings is not touched.
     """
     return file_at(wall_at(tee_sec, tee_gaps) - float(delta_sec), green_gaps)
+
+
+def map_back(green_sec: float, delta_sec: float,
+             tee_gaps=None, green_gaps=None) -> "tuple[float, bool]":
+    """Green-file seconds -> tee-file seconds. The inverse of
+    `map_across`, and it has to exist for the same reason that one
+    does.
+
+    `map_across` places the green half of a cut from a tee instant.
+    Going the other way places the TEE half from a green instant,
+    which is what the cutover is: the clip changes camera a lead
+    before the green first sees the ball, so the moment is known on
+    the green clock and the tee half has to end on the same one.
+
+    THAT DIRECTION WAS A PLAIN `+ delta`, which is right only while
+    both files run with wall time -- the exact assumption the gap
+    maps exist to retire. On #2074 the tee file was missing 6.00s
+    before the strike, so the tee second that shares an instant with
+    the green cutover is six seconds EARLIER than the addition
+    believes, and the produced clip held the tee for six seconds
+    after the tracer had stopped moving.
+
+    With no holes on either camera this is `green_sec + delta_sec`
+    exactly, so a clean pair keeps the behaviour it had.
+    """
+    return file_at(wall_at(green_sec, green_gaps) + float(delta_sec),
+                   tee_gaps)

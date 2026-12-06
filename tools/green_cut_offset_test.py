@@ -172,14 +172,20 @@ class Row1910:
     }]}
 
 
-_why = A._impossible_delta(Row1910(), 5.83)
+# `db` FIRST, AND REQUIRED. The gap between the two frames is taken
+# across real time now rather than by adding the delta, so the check
+# needs the session the gap maps live on. These rows carry no
+# `camera_event_id`, so nothing is ever asked of it and None stands
+# in -- which is also what says the conversion falls back to the
+# plain arithmetic on a clip with no maps, exactly as before.
+_why = A._impossible_delta(None, Row1910(), 5.83)
 check("the operator's +5.83s is rejected", _why is not None)
 check("...for the reason the wizard gave",
       "the green picks the ball up before the tee loses it" in (_why or ""))
 check("...naming the swing and the two frames",
       "f6956" in (_why or "") and "f6542" in (_why or ""))
 check("the cameras' +11.0s is not",
-      A._impossible_delta(Row1910(), 11.0), None)
+      A._impossible_delta(None, Row1910(), 11.0), None)
 
 
 class Bare:
@@ -193,7 +199,7 @@ class Bare:
 # descent cannot be judged, and throwing away the operator's
 # measurement on no evidence would be the same mistake in reverse.
 check("a swing with nothing plotted is not judged",
-      A._impossible_delta(Bare(), 5.83), None)
+      A._impossible_delta(None, Bare(), 5.83), None)
 
 
 class NoFps:
@@ -204,11 +210,11 @@ class NoFps:
 
 
 check("...and neither is one with no frame rates",
-      A._impossible_delta(NoFps(), 5.83), None)
+      A._impossible_delta(None, NoFps(), 5.83), None)
 
 _hs = inspect.getsource(A._d3_green_delta_sec)
 check("the helper runs the test before trusting the operator",
-      "_why = _impossible_delta(row, _op)" in _hs)
+      "_why = _impossible_delta(db, row, _op)" in _hs)
 check("...falls back to the stamps when it fails",
       "Falling back to the cameras' own stamps" in _hs)
 check("...and still prefers the operator when it holds",
