@@ -12659,13 +12659,17 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
     place if this declines, and the legacy path adopts it rather
     than making a second one.
 
-    WHAT IT WILL NOT DO. A descent that would have to be SEARCHED
-    for. The legacy path runs a green search when nothing was
-    plotted and draws whatever it finds; this one draws the
-    operator's own chain. Producing without a comet that the other
-    path would have drawn is a silent difference between two clips,
-    which is the one kind this cutover cannot have -- so it declines
-    and says so.
+    THE SEARCHED DESCENT IS NO LONGER A DECLINE. This used to draw
+    only the operator's own plotted chain and fall back to four
+    encodes for the whole clip whenever the comet would have to be
+    searched for -- which was right while there was no other way to
+    get the same chain, because producing without a comet the other
+    path would have drawn is a silent difference between two clips.
+
+    `_green_comet_chain` is now what both pipelines ask, so there is
+    one answer rather than two. The search itself is untouched:
+    `gf.find_path` and `gf.lead_in` with the same arguments in the
+    same order, called before the encode instead of during it.
     """
     from ..services.onepass import enabled as _op_enabled
 
@@ -12683,9 +12687,30 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
         _gfps = float(probe_fps(green_path) or 0.0) if green_path else 0.0
         _saved = (_saved_green_track(row, slot, _gfps)
                   if (green_path and _gfps > 0) else None)
-        if green_path is not None and not _saved and landing:
-            return _stop("the descent would have to be searched for, and "
-                         "this path draws only a plotted one")
+        # ── THE COMET, PLOTTED OR FOUND, BEFORE THE ENCODE ────────
+        #
+        # The same call the legacy drawer makes. A plotted chain wins
+        # and is not re-derived; otherwise this is the green search,
+        # run here so its points can be piped as a layer rather than
+        # drawn onto a decoded segment.
+        #
+        # `landing` is the marked landing spot the search starts
+        # from. Without one and without a plotted chain there is
+        # nothing to search FROM, and the chain comes back None --
+        # which is a clip with no comet on either pipeline, not a
+        # reason to decline this one.
+        _comet = None
+        if green_path is not None and _gfps > 0:
+            # Spelled exactly as the legacy call site spells it, so
+            # the two cannot be handed different landings.
+            with _pt("green_comet"):
+                _comet = _green_comet_chain(
+                    green_path, g0, (landing or {}).get("sec"),
+                    (landing or {}).get("xy"), slot, saved_track=_saved)
+            out_rep["comet_points"] = len(_comet or [])
+            out_rep["comet_source"] = ("plotted" if _saved
+                                       else ("searched" if _comet
+                                             else "none"))
         # ── THE ROW AND THE NAME, BEFORE THE ENCODE ───────────────
         _url = f"{settings.app_base_url}/uploads/clips/{final.name}"
         clip = VideoClip(
@@ -12722,7 +12747,7 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
             g0=g0, green_sec=green_sec, fps=fps, src_w=src_w, src_h=src_h,
             pts=pts, ball=ball, rest_f=rest_f, target_xy=target_xy,
             target_frame=target_frame, apex_lift=apex_lift,
-            apex_at=apex_at, comet_points=_saved,
+            apex_at=apex_at, comet_points=_comet,
             comet_first_frame=int(round(float(g0) * _gfps)) if _gfps else 0,
             final=final, audio_at=audio_at, hole=int(hole),
             course_name=_cname, par=_par, yardage=_yardage,
@@ -12855,29 +12880,30 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
         rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
 
 
-def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
-                        green_sec=None,
-                        saved_track=None):
-    """Draw the ball's descent on the cut green segment, if it is there.
+def _green_comet_chain(green_path, g0, land_sec, land_xy, idx,
+                       saved_track=None):
+    """The ball's descent on the green: plotted, or searched for.
 
-    THE OPERATOR'S OWN COMET WINS. `saved_track` is the path they
-    plotted by hand in click-to-plot, and it is the answer -- not a hint
-    to be re-derived. This used to re-run `find_path` from the marked
-    landing on every produce and ignore the plotted points entirely, so
-    an operator who plotted a descent BECAUSE the search could not find
-    one watched their work vanish the moment they re-produced: the
-    search failed again, exactly as it had the first time, and the clip
-    came back with no comet on it.
+    ONE PLACE WORKS THIS OUT, for both pipelines. It used to live
+    inside `_render_green_comet`, which is the legacy path's
+    drawing step -- so the single pass could not reach it and
+    DECLINED every swing whose comet would have to be searched for,
+    falling back to four encodes for the whole clip. That was the
+    right call while there was no other way to get the same chain,
+    because producing without a comet the other path would have
+    drawn is a silent difference between two clips.
 
-    It also no longer needs a landing. A plotted track already says
-    where the ball came down -- its last point -- so requiring a
-    separately-marked landing spot before drawing it asked for the same
-    fact twice and dropped the comet when only one of them was given.
+    Now both ask this, and get the same answer.
 
-    Returns the chain that was drawn, or None. The search half stays
-    best-effort: a swing with no obvious path on the green simply does
-    not get a comet, and a failure here must never cost the clip -- the
-    tee tracer is the product, this is the flourish.
+    NOTHING ABOUT THE SEARCH CHANGES HERE. `gf.find_path` and
+    `gf.lead_in` are called with the arguments they were already
+    called with, in the same order, and this returns what they
+    returned. Moving code is not the same as changing it, and the
+    detection is not what this project is allowed to touch.
+
+    Returns the chain in GREEN frame numbers, or None. Never raises:
+    the tee tracer is the product and the comet is the flourish, so
+    a failure here costs the flourish.
     """
     from ..services import green_flight as gf
 
@@ -12911,10 +12937,10 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
         if not pts:
             log.info("d3 produce: swing %s no green comet — %s", idx, why)
             return None
-        # The cut segment starts at g0 on the green clock, so its first
-        # frame is that instant in the SOURCE's numbering -- which is
-        # what the chain's frames are in. Lining them up here means the
-        # renderer never has to know about the cut.
+        # The clip's first green frame, in the SOURCE's numbering,
+        # which is what the chain's frames are in. Both pipelines
+        # line up against it: the legacy renderer draws from it and
+        # the single pass passes it as `comet_first_frame`.
         _first = int(round(float(g0) * _gfps))
         # ALREADY MOVING WHEN THE CLIP OPENS. The chain begins where the
         # ball could first be SEEN, which is after the cut, so the green
@@ -12953,6 +12979,48 @@ def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
         except Exception as exc:  # noqa: BLE001
             # A flourish on a flourish. Never let it cost the comet.
             log.debug("d3 produce: swing %s lead-in skipped: %s", idx, exc)
+        return pts
+    except Exception as exc:  # noqa: BLE001
+        log.warning("d3 produce: swing %s green comet chain failed: %s",
+                    idx, exc)
+        return None
+
+
+def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
+                        green_sec=None,
+                        saved_track=None):
+    """Draw the ball's descent on the cut green segment, if it is there.
+
+    THE OPERATOR'S OWN COMET WINS. `saved_track` is the path they
+    plotted by hand in click-to-plot, and it is the answer -- not a hint
+    to be re-derived. This used to re-run `find_path` from the marked
+    landing on every produce and ignore the plotted points entirely, so
+    an operator who plotted a descent BECAUSE the search could not find
+    one watched their work vanish the moment they re-produced: the
+    search failed again, exactly as it had the first time, and the clip
+    came back with no comet on it.
+
+    It also no longer needs a landing. A plotted track already says
+    where the ball came down -- its last point -- so requiring a
+    separately-marked landing spot before drawing it asked for the same
+    fact twice and dropped the comet when only one of them was given.
+
+    Returns the chain that was drawn, or None. The search half stays
+    best-effort: a swing with no obvious path on the green simply does
+    not get a comet, and a failure here must never cost the clip -- the
+    tee tracer is the product, this is the flourish.
+    """
+    from ..services import green_flight as gf
+
+    try:
+        _gfps = float(probe_fps(green_path) or 0.0)
+        if _gfps <= 0:
+            return None
+        pts = _green_comet_chain(green_path, g0, land_sec, land_xy, idx,
+                                 saved_track=saved_track)
+        if not pts:
+            return None
+        _first = int(round(float(g0) * _gfps))
         # ── READ THE RECORDING, NOT A CUT OF IT ────────────────────
         #
         # `_first` is already the green frame this clip starts on, so
