@@ -959,3 +959,113 @@ def apply_distance_plate_inplace(
         log.warning("distance plate: rename failed: %s", exc)
         tmp.unlink(missing_ok=True)
         return False
+
+
+def plan_overlays(
+    out_dir: Path,
+    player_name: str | None,
+    course_name: str,
+    hole_number: int | None,
+    par: int | None,
+    yardage: int | None,
+    target_xy: "tuple[int, int] | None" = None,
+    plate_text: str | None = None,
+    plate_label: str = "DISTANCE TO PIN",
+    plate_rest_at_sec: float | None = None,
+    plate_tail_sec: float | None = None,
+    clip_seconds: float | None = None,
+) -> dict:
+    """The panels as files plus where each one goes, without encoding.
+
+    WHY THIS IS SEPARATE FROM `apply_intro_overlay`. That function
+    renders the panels AND runs an ffmpeg pass of its own, which is
+    the last of the produce's four encodes of the same six seconds.
+    The panels themselves are stills overlaid with an x expression --
+    they do not need a pass, they need to be in whatever pass is
+    already happening.
+
+    So the rendering and the placement come out here, and the single
+    pass composes them into its graph. `apply_intro_overlay` is
+    unchanged and still used by the path that has its own video to
+    stamp.
+
+    Returns {"ok", "panels": [{"path", "xy"}, ...], "tail_sec", "why"}
+    where `xy` is the overlay filter's own arguments -- `x=...:y=...`
+    with `eval=frame` where the position moves. `tail_sec` is how much
+    longer than the input the result runs, which the distance plate
+    asks for and only the caller can apply.
+
+    `out_dir` must outlive the encode: these are real files on disk
+    that ffmpeg opens, not a temporary directory this closes.
+    """
+    out: dict = {"ok": False, "panels": [], "tail_sec": 0.0, "why": None}
+    if not HAS_PIL:
+        out["why"] = "PIL is not installed"
+        return out
+    left_img = render_left_panel(
+        player_name=player_name, course_name=course_name,
+        hole_number=hole_number, par=par, yardage=yardage)
+    right_img = render_right_panel()
+    if left_img is None or right_img is None:
+        out["why"] = "the panels did not render"
+        return out
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pad = INTRO_PAD
+    _l, _r = out_dir / "intro_left.png", out_dir / "intro_right.png"
+    left_img.save(_l)
+    right_img.save(_r)
+    out["panels"] = [
+        {"path": _l,
+         "xy": "x='%s':y=%d:eval=frame" % (_x_expr_left(left_img.width, 0,
+                                                        pad), pad)},
+        {"path": _r,
+         "xy": "x='%s':y=%d:eval=frame" % (_x_expr_right(right_img.width, 0,
+                                                         pad), pad)},
+    ]
+    # The target sign, when the operator dropped a flag on the green.
+    if target_xy is not None:
+        tx, ty = int(target_xy[0]), int(target_xy[1])
+        sign = render_target_sign(yardage, pole_height=40)
+        if sign is not None:
+            _t = out_dir / "intro_target.png"
+            sign.save(_t)
+            _ax = tx - sign.width // 2
+            _ay = max(0, ty - sign.height)
+            out["panels"].append(
+                {"path": _t,
+                 "xy": "x=%d:y='%s':eval=frame"
+                       % (_ax, _y_expr_target(_ay))})
+    # ── AND THE DISTANCE PLATE, LAST SO NOTHING PAINTS OVER IT ─────
+    #
+    # Its timing is reckoned from the clip's own length, which this
+    # does not have to probe: the caller is building the clip and
+    # knows it. `tail_sec` goes back rather than being applied here,
+    # because extending the picture is the base chain's job and this
+    # function does not own the base chain.
+    if plate_text:
+        try:
+            _img = render_distance_panel(plate_text, plate_label)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("plan_overlays: distance panel failed: %s", exc)
+            _img = None
+        if _img is not None:
+            _p = out_dir / "distance_plate.png"
+            _img.save(_p)
+            _dur = float(clip_seconds or 0.0)
+            _tail = (DIST_TAIL_SEC if plate_tail_sec is None
+                     else max(0.0, float(plate_tail_sec)))
+            _out_dur = _dur + _tail
+            if (plate_rest_at_sec is not None
+                    and 0 <= plate_rest_at_sec < _dur):
+                _start = min(float(plate_rest_at_sec) + DIST_REST_LEAD_SEC,
+                             max(0.0, _out_dur - DIST_DROP_SEC - 0.4))
+            else:
+                _start = max(0.0, _out_dur - DIST_LEAD_SEC)
+            out["tail_sec"] = _tail
+            out["panels"].append(
+                {"path": _p,
+                 "xy": "x=(W-w)/2:y='%s':eval=frame"
+                       % _y_expr_distance(28, _start)})
+    out["ok"] = True
+    return out

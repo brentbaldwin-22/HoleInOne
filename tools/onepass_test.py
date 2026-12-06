@@ -155,6 +155,60 @@ ok_("...taken before anything editable is drawn",
 ok_("and from the cache none of that work happens again",
     "trim=" not in fc and "concat=" not in fc)
 
+# ── 4b. THE PLATE'S TAIL ────────────────────────────────────────────
+#
+# The distance plate drops in after the ball comes to rest, which on
+# a short clip is past its last frame, so the picture is held. That
+# has to happen BEFORE the overlays, which are timed in output
+# seconds, and before the clean tap, or a cached composite is a
+# different length from the clip it was taken from and every later
+# edit is a frame out.
+fc3, _ = OP.build_graph(layers=[_g, _c], panels=[{"xy": "x=0:y=0"}],
+                        from_cache=False, tee_dur=4.0, green_dur=2.0,
+                        want_clean=True, tail_sec=2.5)
+ok_("the clip is held for the plate's tail",
+    "tpad=stop_mode=clone:stop_duration=2.500" in fc3)
+ok_("...before anything is drawn on it",
+    fc3.index("tpad=") < fc3.index("blend="))
+ok_("...and before the clean composite is tapped",
+    fc3.index("tpad=") < fc3.index("[clean]"))
+ok_("no tail asked for is no tpad at all",
+    "tpad=" not in OP.build_graph(layers=[], panels=[], from_cache=True)[0])
+
+# ── 4c. THE PANELS COME FROM THE SAME PLACE THE OLD PASS USED ───────
+#
+# `apply_intro_overlay` renders the panels AND runs an encode of its
+# own -- the last of the four. The panels are stills with an x
+# expression; they do not need a pass, they need to be in the pass
+# that is already happening. So the rendering and the placement come
+# out into `plan_overlays`, which both paths use, rather than the
+# single pass growing a second copy of where a panel goes.
+import tempfile as _tf  # noqa: E402
+from app.services import intro_overlay as IO  # noqa: E402
+
+if IO.HAS_PIL:
+    with _tf.TemporaryDirectory() as _pd:
+        _plan = IO.plan_overlays(_pd, "A Player", "Test GC", 8, 4, 150,
+                                 target_xy=(900, 500), plate_text="12 ft",
+                                 plate_rest_at_sec=4.0, clip_seconds=6.0)
+        ok_("the panels plan without encoding anything", _plan["ok"])
+        ok_("...all four of them", len(_plan["panels"]) == 4,
+            str(len(_plan["panels"])))
+        ok_("...with the moving ones evaluated per frame",
+            sum("eval=frame" in p["xy"] for p in _plan["panels"]) >= 3)
+        ok_("...and the files are real, outside any temporary directory",
+            all(Path(p["path"]).exists() for p in _plan["panels"]))
+        ok_("the plate asks for its tail rather than applying it",
+            _plan["tail_sec"] > 0)
+        ok_("the plate is drawn last so nothing paints over it",
+            "distance_plate" in str(_plan["panels"][-1]["path"]))
+        # THE OLD PASS IS UNTOUCHED. It still has its own ffmpeg, for
+        # the path that has a video in hand and only wants it stamped.
+        ok_("...and the old overlay pass still exists for its own callers",
+            callable(getattr(IO, "apply_intro_overlay", None)))
+else:
+    print("ok   (PIL unavailable — panel plan not exercised)")
+
 # ── 5. THE ROLLBACK PATH ────────────────────────────────────────────
 ok_("the single pass is on by default", OP.enabled())
 _old = os.environ.get("GR_ONE_PASS")

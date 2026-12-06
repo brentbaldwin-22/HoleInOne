@@ -254,7 +254,7 @@ def _feed(fobj, layer, n_frames, stats):
 
 
 def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
-                height=1080, fps=60.0, want_clean=False):
+                height=1080, fps=60.0, want_clean=False, tail_sec=0.0):
     """The filtergraph, and which input index each thing is.
 
     Returns (filter_complex, order) where `order` lists the inputs in
@@ -282,6 +282,18 @@ def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
             base, idx = "cat", 2
         else:
             base, idx = "v0", 1
+    # ── THE PLATE'S TAIL, HELD BEFORE ANYTHING IS DRAWN ───────────
+    #
+    # The distance plate drops in after the ball comes to rest, which
+    # on a short clip is past its last frame, so the picture is held
+    # on its final frame for a moment. `tpad` has to come before the
+    # overlays are scheduled against it -- they are timed in output
+    # seconds -- and before the clean tap, so a cached composite is
+    # the same length as the clip it was taken from.
+    if tail_sec and float(tail_sec) > 0:
+        parts.append("[%s]tpad=stop_mode=clone:stop_duration=%.3f[tp]"
+                     % (base, float(tail_sec)))
+        base = "tp"
     # THE CLEAN COMPOSITE IS TAPPED HERE, before anything editable is
     # drawn on it. That is what makes it reusable: it is the picture
     # minus exactly the things an edit changes.
@@ -326,7 +338,7 @@ def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
 
 def run(*, out_path, sources, layers, panels, audio=None, duration=None,
         height=1080, fps=60.0, from_cache=False, tee_dur=None,
-        green_dur=None, clean_out=None, timeout=900) -> dict:
+        green_dur=None, clean_out=None, tail_sec=0.0, timeout=900) -> dict:
     """One ffmpeg: everything on, one encode, optionally a clean tap.
 
     `sources` are the video inputs in graph order -- a cached clean
@@ -355,7 +367,12 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
     fc, order = build_graph(
         layers=layers, panels=panels, from_cache=from_cache,
         tee_dur=tee_dur, green_dur=green_dur, height=height, fps=fps,
-        want_clean=bool(clean_out))
+        want_clean=bool(clean_out), tail_sec=tail_sec)
+    # THE LAYERS COVER THE PICTURE, NOT THE TAIL. The tracer has
+    # finished by the time the plate drops; the held frame carries no
+    # new tracer, so the pipes stop at the clip's own length and
+    # `eof_action` is not reached because the overlays above it have
+    # already ended.
 
     cmd = ["ffmpeg", "-y", "-loglevel", "error", *thread_args()]
     for s in sources:
