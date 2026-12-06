@@ -155,6 +155,47 @@ ok_("...and the green frame it maps to",
 ok_("...with both clock readings, so the offset can be checked",
     "_m.tee_sec" in PAGE and "_m.green_sec" in PAGE)
 ok_("...on the band the scan actually ran", "out.band_from" in PAGE)
+
+# ── 3b. IT IS THE CLOCK, AND THE CAPTION HAS TO SHOW THAT ───────────
+#
+# "+10.98s between the cameras" reads like an offset somebody chose.
+# It is not: `delta` IS the two cameras' first-frame wall clocks
+# subtracted, so `green = tee - delta` through the gap maps is the
+# clock mapping written once rather than per frame.
+#
+# PROVEN RATHER THAN ASSERTED. The long way round -- tee frame to an
+# absolute instant, that instant to a green frame -- has to give the
+# same answer, holes on both cameras included.
+from datetime import datetime, timedelta  # noqa: E402
+
+from app.services.timeline import file_at, map_across, wall_at  # noqa: E402
+
+_T0 = datetime(2026, 12, 6, 10, 45, 23, 353000)
+_G0 = _T0 + timedelta(seconds=10.98)
+_D = (_G0 - _T0).total_seconds()
+_TG, _GG = [(40.0, 5.0)], [(20.0, 3.0)]
+_TS = 73.31
+_a, _ca = map_across(_TS, _D, _TG, _GG)
+_inst = _T0 + timedelta(seconds=wall_at(_TS, _TG))
+_b, _cb = file_at((_inst - _G0).total_seconds(), _GG)
+ok_("the offset form and the wall-clock form give the same frame",
+    abs(_a - _b) < 1e-9 and _ca == _cb, "%.6f vs %.6f" % (_a, _b))
+ok_("...and the green frame it picks is the same real instant",
+    _G0 + timedelta(seconds=wall_at(_a, _GG)) == _inst)
+
+# AND THE SCREEN SAYS SO. The arithmetic being right is not the same
+# as anybody being able to tell, which is the whole reason this
+# caption exists.
+ok_("the caption prints the strike's real-world instant",
+    "_m.tee_at" in PAGE and "on the tee" in PAGE)
+ok_("...and the instant of the green frame it mapped to",
+    "_m.green_at" in PAGE)
+ok_("...and shouts when the two do not match, which is clock skew",
+    "THESE DO NOT MATCH" in PAGE and "clock_gap_sec" in PAGE)
+_SRC_A = (ROOT / "backend/app/routers/admin.py").read_text()
+ok_("the instants come from each camera's own first-frame stamp",
+    "_d3_first_frame_instants(db, row)" in _SRC_A
+    and '"clock_gap_sec"' in _SRC_A)
 ok_("...naming the gap maps separately from the offset",
     "between the cameras" in PAGE
     and "footage the " in PAGE and "ring never wrote" in PAGE)

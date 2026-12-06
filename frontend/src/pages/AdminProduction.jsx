@@ -3405,6 +3405,22 @@ export function ClickToPlotModal({
       // nothing about how they were arrived at, so a sound mapping
       // and one walked a minute by a bad gap map read the same.
       const _m = out.mapping;
+      // THE CLOCK, NOT AN OFFSET. `delta` is the two cameras' wall
+      // clocks subtracted, so the mapping has always gone through
+      // real time -- but "+10.98s between the cameras" reads like a
+      // number somebody chose. Printing the instant the strike
+      // happened and the instant of the green frame it mapped to
+      // makes the claim checkable: THE TWO MUST MATCH, and where
+      // they do not the fault is the Pis' clocks and not this sum.
+      const _clock = _m && _m.tee_at
+        ? ` · strike at ${String(_m.tee_at).slice(11, 23)} on the tee`
+          + ` clock → the green frame at ${
+              String(_m.green_at || "").slice(11, 23)}`
+          + (Math.abs(Number(_m.clock_gap_sec || 0)) >= 0.002
+              ? ` — THESE DO NOT MATCH, ${
+                  Number(_m.clock_gap_sec).toFixed(3)}s apart`
+              : "")
+        : "";
       const _where = _m
         ? (_m.tee_frame != null
             ? ` · the strike is tee f${_m.tee_frame}`
@@ -3425,6 +3441,7 @@ export function ClickToPlotModal({
               ? " — that instant is inside a hole in the green file,"
                 + " so this is the first frame after it"
               : "")
+          + _clock
         : "";
       setGreenNote(
         found.length
