@@ -12395,6 +12395,55 @@ def _green_frame_size(path):
         return None
 
 
+# How far either side of the strike a track point may sit and still
+# belong to this swing. The edit wizard windows its points by these
+# before it posts them, so the comparison has to use the same two
+# numbers or it draws a tracer the produce would not.
+WIZ_TRACK_PRE_SEC = 2.0
+WIZ_TRACK_POST_SEC = 22.0
+
+
+def _wizard_track_points(track, impact_frame, fps):
+    """The track, filtered the way the edit wizard filters it.
+
+    WHY THIS EXISTS RATHER THAN READING A SAVED FIELD. There is no
+    saved flight. `flight` is a key on the swing dicts of a Debug3
+    report, built per run and handed to the renderer; the swing
+    RECORD in edit_metrics keeps `ball_track_frames`, the merged
+    track -- every detected point, plus every point the operator
+    plotted or moved, minus every one they cleared. The wizard turns
+    that into the produce's points on its way out: drop the misses,
+    drop anything without coordinates, sort, and keep what sits near
+    the strike.
+
+    A ball is in the air for a few seconds, so a point thirty
+    seconds from impact is not a late tail of this flight, it is
+    another swing's -- and two clusters that far apart fit into one
+    curve that passes through neither.
+    """
+    _lo = _hi = None
+    if impact_frame is not None and fps and fps > 0:
+        _lo = float(impact_frame) - WIZ_TRACK_PRE_SEC * float(fps)
+        _hi = float(impact_frame) + WIZ_TRACK_POST_SEC * float(fps)
+    _out = []
+    for _p in (track or []):
+        if not isinstance(_p, dict) or _p.get("found") is False:
+            continue
+        if _p.get("frame") is None or _p.get("x") is None \
+                or _p.get("y") is None:
+            continue
+        try:
+            _f = int(_p["frame"])
+            _x, _y = float(_p["x"]), float(_p["y"])
+        except (TypeError, ValueError):
+            continue
+        if _lo is not None and not (_lo <= _f <= _hi):
+            continue
+        _out.append({"frame": _f, "found": True, "x": _x, "y": _y})
+    _out.sort(key=lambda q: q["frame"])
+    return _out
+
+
 def _compare_inputs(db, row, sw, slot, src_path, green_path) -> dict:
     """Everything both pipelines need, read once off the saved swing.
 
@@ -12420,25 +12469,21 @@ def _compare_inputs(db, row, sw, slot, src_path, green_path) -> dict:
     _impact = int(_impact)
     t0 = max(0.0, _impact / _fps - D3_PRE_ROLL_SEC)
 
-    # ── `flight`, WHICH IS WHAT THE PRODUCE READS ─────────────────
+    # ── THE FLIGHT, FROM THE TRACK, AS THE WIZARD WINDOWS IT ──────
     #
-    # THE BUG THIS REPLACES. This read `ball_track_frames`, which is
-    # a different field: `flight` is where the swing record keeps the
-    # points the clip is drawn from, including every one an operator
-    # plotted by hand, and it is what `_d3_fast_produce` builds its
-    # own `pts` from. Both pipelines got the same wrong list, so the
-    # comparison was internally consistent and still answering a
-    # question nobody asked -- a tracer neither pipeline would draw
-    # in production.
+    # NOT `sw["flight"]`. I tried that and it refused every swing on
+    # the course with "no plotted flight": there is no such key on a
+    # saved swing. `flight` lives on the swing dicts of a Debug3
+    # report, built per run; the record carries `ball_track_frames`.
+    # Two namespaces, one key name -- and a test that asserted both
+    # functions read "flight" passed, because it compared the names
+    # and not the objects they came off.
     #
-    # Same shape as the produce's, term for term, so that the two
-    # cannot drift: that is the whole reason the comparison hands one
-    # set of inputs to both sides.
-    pts = [{"frame": int(p["frame"]), "found": True,
-            "x": float(p["x"]), "y": float(p["y"])}
-           for p in (sw.get("flight") or [])
-           if isinstance(p, dict) and p.get("frame") is not None
-           and p.get("x") is not None and p.get("y") is not None]
+    # So: the same field as before, now through the same filter and
+    # the same window the wizard applies on its way to the produce.
+    # Without the window the comparison drew a curve through two
+    # swings at once.
+    pts = _wizard_track_points(sw.get("ball_track_frames"), _impact, _fps)
     _ball = sw.get("ball")
     _ball = ((float(_ball[0]), float(_ball[1]))
              if isinstance(_ball, (list, tuple)) and len(_ball) >= 2
@@ -43711,8 +43756,9 @@ def compare_pipelines(upload_id: int, payload: dict = Body(default={}),
             409, "could not work out this swing's geometry: %s" % exc)
     if not _inp.get("pts"):
         raise HTTPException(
-            409, "this swing has no plotted flight, so there is no tracer "
-                 "to compare — produce it first, or plot one")
+            409, "this swing has no ball track near its strike, so there "
+                 "is no tracer to compare — plot one in the edit wizard "
+                 "first")
 
     out = {"ok": True, "upload_id": row.id, "slot": _slot,
            "supported": True, "unsupported_why": None,
