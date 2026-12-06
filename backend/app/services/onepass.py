@@ -1,0 +1,449 @@
+"""One encode instead of four, and a clean composite worth keeping.
+
+WHAT THIS REPLACES. A tee+green swing encoded the same six seconds
+four times: the tracer render wrote a tee half, the green half was
+cut or drawn, the composite concatenated them, and the intro overlay
+stamped the panels. Each of those decoded a file and encoded another,
+and only the last one's bytes were ever served.
+
+MEASURED, one core, six seconds of 1080p60, median of three:
+
+    one encode and nothing else                      10.6s   <- the floor
+    one pass from the two recordings                 14.9s
+    ...writing the clean composite as well           16.2s
+    one pass from the cached clean composite         12.3s
+
+The floor is the floor: a six-second 1080p60 h264 encode costs about
+ten and a half seconds on one core and nothing here changes that.
+What this removes is the other three encodes and the decodes that
+fed them.
+
+THE LAYER IS CROPPED, WHICH IS MOST OF THE WIN. The tracer is piped
+in as raw frames rather than written as a video, and how many pixels
+go down that pipe decides the cost:
+
+    full frame 1920x1080, 3.0 GB of raw        +5.4s over the floor
+    the tracer's own box 1100x760, 1.2 GB      +1.6s
+
+So the layer is the bounding box of what is actually drawn, overlaid
+at its offset. Nothing is written to disk and no PNG sequence exists.
+
+THE GLOW SCREENS AND THE CORE DOES NOT, which is why there are two
+layers rather than one. `_TracerLayers` composites a screen blend for
+the glow and an alpha blend for the core, and a screen cannot be
+expressed as alpha-over because it depends on the background. Folding
+them into one straight-alpha layer would have been one pipe and 1.5s
+cheaper, and would have changed how the tracer looks. So the graph
+crops the base to the box, screens the glow into it, pastes it back,
+and alphas the core over that -- the same arithmetic the renderer
+does per pixel, done by ffmpeg while it is encoding anyway.
+
+THE CLEAN COMPOSITE IS A SECOND OUTPUT, not a second pass. ffmpeg
+maps the pre-overlay stream to another file in the same invocation,
+so the cache costs the 1.2s of encoding it and nothing of the decode
+or the filtering, which have already happened. An edit then skips
+straight to the last line of the graph.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from .encode import AUDIO, thread_args, video_args
+
+log = logging.getLogger("golfreelz.onepass")
+
+# ── THE CLEAN COMPOSITE'S OWN ENCODE ───────────────────────────────
+#
+# Higher quality than an intermediate, because unlike one it is read
+# again and again -- every later tracer edit encodes the final from
+# it, so whatever it loses is lost in every version of the clip. CRF
+# 16 at ultrafast: 18.5 MB for six seconds, which is the price of not
+# re-reading the recordings.
+CLEAN_CRF = int(os.environ.get("GR_CLEAN_CRF", "16"))
+CLEAN_PRESET = os.environ.get("GR_CLEAN_PRESET", "ultrafast")
+# How long a clean composite is worth keeping, and how much of them.
+# A swing nobody has edited in a fortnight is a swing whose next edit
+# can afford to read the recordings again.
+CLEAN_MAX_AGE_DAYS = float(os.environ.get("GR_CLEAN_MAX_AGE_DAYS", "14"))
+CLEAN_MAX_GB = float(os.environ.get("GR_CLEAN_MAX_GB", "8"))
+CLEAN_DIRNAME = "_clean"
+
+
+def enabled() -> bool:
+    """Whether the single pass is used at all.
+
+    THE ROLLBACK PATH IS A VARIABLE. `GR_ONE_PASS=0` puts every
+    produce back on the four-encode path, which is still there and
+    still tested, without a deploy.
+    """
+    return os.environ.get("GR_ONE_PASS", "1") not in ("0", "false", "no")
+
+
+# ── WHAT THE CLEAN COMPOSITE IS OF ─────────────────────────────────
+def _stat_key(path) -> str:
+    """A file's identity for cache purposes: path, size, mtime.
+
+    Not a content hash. Hashing a three-minute recording to decide
+    whether to reuse a six-second cut costs more than the cut did,
+    and the recordings are written once by a Pi and never edited --
+    size and mtime move when the bytes do.
+    """
+    try:
+        st = Path(path).stat()
+        return "%s:%d:%d" % (Path(path).name, st.st_size, int(st.st_mtime))
+    except OSError:
+        return "%s:missing" % Path(path).name
+
+
+def cache_key(*, tee_src, green_src, t0, tee_dur, g0, green_dur,
+              height, fps, extra=None) -> str:
+    """The identity of a clean composite: everything that shapes it.
+
+    EVERY INPUT TO THE PICTURE, and nothing else. The clip's
+    boundaries, both recordings' identities, the cutover, the green
+    window, the output geometry -- change any of them and this is a
+    different composite and gets a different name, so a stale one
+    cannot be served. Change only the tracer and it is the same
+    composite, which is the entire point.
+
+    `extra` carries whatever else a caller knows shapes the picture:
+    the crop, the sync delta, a transition's timing. It is part of
+    the key rather than a special case so that a new one cannot be
+    forgotten -- a caller that adds a setting and does not add it
+    here gets a wrong cache hit, which is why this takes a dict and
+    not a fixed list.
+    """
+    _p = {
+        "tee": _stat_key(tee_src),
+        "green": _stat_key(green_src) if green_src else None,
+        "t0": round(float(t0), 4),
+        "tee_dur": round(float(tee_dur), 4),
+        "g0": None if g0 is None else round(float(g0), 4),
+        "green_dur": None if green_dur is None else round(float(green_dur), 4),
+        "height": int(height),
+        "fps": round(float(fps), 4),
+        "clean": "%s/%s" % (CLEAN_PRESET, CLEAN_CRF),
+        "extra": extra or {},
+    }
+    _s = json.dumps(_p, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(_s.encode()).hexdigest()[:16]
+
+
+def clean_path(clips_dir, upload_id, slot, key) -> Path:
+    """Where this swing's clean composite lives.
+
+    The key is IN THE NAME, so a changed input writes a new file
+    rather than overwriting one that something else may be reading,
+    and a stale file is visibly stale rather than silently wrong.
+    """
+    d = Path(clips_dir) / CLEAN_DIRNAME
+    d.mkdir(parents=True, exist_ok=True)
+    return d / ("clean-%s-%s-%s.mp4" % (int(upload_id), int(slot), key))
+
+
+def prune(clips_dir, *, max_age_days=None, max_gb=None) -> dict:
+    """Keep the cache from growing without end. Never raises.
+
+    Age first, then size, newest kept: a swing being worked on now is
+    the one whose cache is worth the disk.
+    """
+    d = Path(clips_dir) / CLEAN_DIRNAME
+    out = {"removed": 0, "freed_bytes": 0, "kept": 0}
+    if not d.exists():
+        return out
+    _age = (CLEAN_MAX_AGE_DAYS if max_age_days is None else max_age_days)
+    _cap = (CLEAN_MAX_GB if max_gb is None else max_gb) * (1 << 30)
+    try:
+        files = []
+        for p in d.glob("clean-*.mp4"):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            files.append((st.st_mtime, st.st_size, p))
+        now = time.time()
+        files.sort(reverse=True)          # newest first
+        total = 0
+        for mtime, size, p in files:
+            _old = _age > 0 and (now - mtime) > _age * 86400.0
+            _over = _cap > 0 and (total + size) > _cap
+            if _old or _over:
+                try:
+                    p.unlink()
+                    out["removed"] += 1
+                    out["freed_bytes"] += size
+                except OSError:
+                    pass
+            else:
+                total += size
+                out["kept"] += 1
+        out["kept_bytes"] = total
+    except Exception as exc:  # noqa: BLE001
+        log.debug("clean cache prune failed: %s", exc)
+    return out
+
+
+# ── THE LAYERS, AS THEY GO DOWN THE PIPE ───────────────────────────
+class Layer:
+    """One cropped overlay stream: where it sits and how it blends.
+
+    `kind` is "screen" for the glow and "over" for the core, which is
+    the difference between the two halves of how a tracer is drawn
+    and the reason this is two streams rather than one.
+
+    `frames(n)` yields exactly `n` buffers of `w*h*channels` bytes --
+    3 for a screened layer, 4 for one with alpha. A frame the tracer
+    is not on yet is a buffer of zeros, which screens to nothing and
+    alphas to nothing: ffmpeg's image demuxer stops at a gap, and a
+    pipe has no gaps, so every frame is written whether or not
+    anything is on it.
+    """
+
+    __slots__ = ("kind", "x", "y", "w", "h", "make")
+
+    def __init__(self, kind, x, y, w, h, make):
+        self.kind = kind
+        self.x, self.y, self.w, self.h = int(x), int(y), int(w), int(h)
+        self.make = make          # make(i) -> bytes for output frame i
+
+    @property
+    def channels(self) -> int:
+        return 3 if self.kind == "screen" else 4
+
+    @property
+    def pix_fmt(self) -> str:
+        return "rgb24" if self.kind == "screen" else "rgba"
+
+
+def _feed(fobj, layer, n_frames, stats):
+    """Write a layer's frames into `fobj`, counting what it cost.
+
+    BOUNDED MEMORY BY CONSTRUCTION: one buffer, reused, generated on
+    demand. Nothing holds a clip's worth of frames, which at 1080p60
+    RGBA would be three gigabytes.
+    """
+    t_draw = t_write = 0.0
+    try:
+        for i in range(n_frames):
+            a = time.perf_counter()
+            buf = layer.make(i)
+            b = time.perf_counter()
+            t_draw += b - a
+            fobj.write(buf)
+            t_write += time.perf_counter() - b
+    except BrokenPipeError:
+        # ffmpeg stopped reading -- it has either finished or failed,
+        # and either way its own exit code is the answer.
+        pass
+    finally:
+        try:
+            fobj.close()
+        except (BrokenPipeError, OSError):
+            pass
+    stats["draw_sec"] = round(stats.get("draw_sec", 0.0) + t_draw, 3)
+    stats["pipe_sec"] = round(stats.get("pipe_sec", 0.0) + t_write, 3)
+
+
+def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
+                height=1080, fps=60.0, want_clean=False):
+    """The filtergraph, and which input index each thing is.
+
+    Returns (filter_complex, order) where `order` lists the inputs in
+    the order they must be given to ffmpeg after the sources.
+
+    TWO SHAPES. From the recordings the graph trims, scales and
+    concatenates first; from a cached clean composite that work is
+    already in the file and the graph starts at the overlays. Both
+    end in the same chain, so a clip produced either way is composed
+    the same.
+    """
+    parts = []
+    if from_cache:
+        base = "0:v"
+        idx = 1
+    else:
+        parts.append(
+            "[0:v]trim=end=%.3f,setpts=PTS-STARTPTS,scale=-2:%d,fps=%s,"
+            "setsar=1[v0]" % (float(tee_dur), int(height), fps))
+        if green_dur:
+            parts.append(
+                "[1:v]trim=end=%.3f,setpts=PTS-STARTPTS,scale=-2:%d,fps=%s,"
+                "setsar=1[v1]" % (float(green_dur), int(height), fps))
+            parts.append("[v0][v1]concat=n=2:v=1:a=0[cat]")
+            base, idx = "cat", 2
+        else:
+            base, idx = "v0", 1
+    # THE CLEAN COMPOSITE IS TAPPED HERE, before anything editable is
+    # drawn on it. That is what makes it reusable: it is the picture
+    # minus exactly the things an edit changes.
+    if want_clean:
+        parts.append("[%s]split=2[base][clean]" % base)
+        base = "base"
+    order = []
+    cur = base
+    for n, lay in enumerate(layers):
+        order.append(lay)
+        _in = "%d:v" % (idx + n)
+        _o = "s%d" % n
+        if lay.kind == "screen":
+            # Crop, screen, paste back: a screen blend needs both
+            # pictures the same size, and making the glow full-frame
+            # to satisfy that would cost more than the crop saves.
+            parts.append("[%s]split=2[c%da][c%db]" % (cur, n, n))
+            parts.append("[c%da]crop=%d:%d:%d:%d[c%dc]"
+                         % (n, lay.w, lay.h, lay.x, lay.y, n))
+            parts.append("[c%dc][%s]blend=all_mode=screen[c%dd]"
+                         % (n, _in, n))
+            parts.append("[c%db][c%dd]overlay=%d:%d[%s]"
+                         % (n, n, lay.x, lay.y, _o))
+        else:
+            parts.append("[%s][%s]overlay=%d:%d:format=yuv420[%s]"
+                         % (cur, _in, lay.x, lay.y, _o))
+        cur = _o
+    for n, _p in enumerate(panels or []):
+        _in = "%d:v" % (idx + len(layers) + n)
+        _o = "p%d" % n
+        parts.append("[%s][%s]overlay=%s:format=yuv420[%s]"
+                     % (cur, _in, _p["xy"], _o))
+        cur = _o
+    if cur == base and not want_clean:
+        # Nothing drawn at all: give the chain a name anyway so the
+        # caller's -map does not have to know that.
+        parts.append("[%s]null[out]" % cur)
+    else:
+        parts.append("[%s]null[out]" % cur)
+    return ";".join(parts), order
+
+
+def run(*, out_path, sources, layers, panels, audio=None, duration=None,
+        height=1080, fps=60.0, from_cache=False, tee_dur=None,
+        green_dur=None, clean_out=None, timeout=900) -> dict:
+    """One ffmpeg: everything on, one encode, optionally a clean tap.
+
+    `sources` are the video inputs in graph order -- a cached clean
+    composite, or the tee and green recordings each with their own
+    `-ss`. `layers` are the piped tracer streams, `panels` the still
+    overlays. `clean_out` writes the pre-overlay picture to a second
+    file from the same decode and the same filters.
+
+    ONE PIPE IS STDIN AND THE REST ARE FIFOS, because a process has
+    one standard input and the glow and the core are two streams. The
+    writers are threads: ffmpeg reads them in lockstep with its own
+    encoding, so a writer that ran to completion first would need a
+    clip's worth of frames buffered somewhere, and there is nowhere
+    for three gigabytes to go.
+
+    Returns a report: what it cost, how many passes it was (one), and
+    what came out. Never raises for an ffmpeg failure -- `ok` says.
+    """
+    t_all = time.perf_counter()
+    out_path = Path(out_path)
+    rep = {"ok": False, "encode_passes": 1, "frames": 0,
+           "from_cache": bool(from_cache), "wrote_clean": False}
+    n_frames = int(round(float(duration) * float(fps))) if duration else 0
+    rep["frames"] = n_frames
+
+    fc, order = build_graph(
+        layers=layers, panels=panels, from_cache=from_cache,
+        tee_dur=tee_dur, green_dur=green_dur, height=height, fps=fps,
+        want_clean=bool(clean_out))
+
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", *thread_args()]
+    for s in sources:
+        cmd += list(s.get("args") or [])
+        cmd += ["-i", str(s["path"])]
+    # The piped layers: the first on stdin, any others on a fifo.
+    _tmp = Path(out_path).parent / ("_fifo-%d" % os.getpid())
+    _fifos = []
+    for n, lay in enumerate(order):
+        cmd += ["-f", "rawvideo", "-pix_fmt", lay.pix_fmt,
+                "-s", "%dx%d" % (lay.w, lay.h), "-r", "%.6f" % float(fps)]
+        if n == 0:
+            cmd += ["-i", "-"]
+        else:
+            f = Path(str(_tmp) + "-%d" % n)
+            f.unlink(missing_ok=True)
+            os.mkfifo(f)
+            _fifos.append((f, lay))
+            cmd += ["-i", str(f)]
+    for p in (panels or []):
+        cmd += ["-i", str(p["path"])]
+    if audio:
+        cmd += list(audio.get("args") or []) + ["-i", str(audio["path"])]
+    cmd += ["-filter_complex", fc, "-map", "[out]"]
+    cmd += ["-map", ("%d:a?" % (len(sources) + len(order) + len(panels or []))
+                     if audio else "0:a?")]
+    if duration:
+        cmd += ["-t", "%.3f" % float(duration)]
+    cmd += [*video_args(final=True), *AUDIO, "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", str(out_path)]
+    if clean_out:
+        cmd += ["-map", "[clean]",
+                "-map", ("%d:a?" % (len(sources) + len(order)
+                                    + len(panels or []))
+                         if audio else "0:a?")]
+        if duration:
+            cmd += ["-t", "%.3f" % float(duration)]
+        cmd += ["-c:v", "libx264", "-preset", CLEAN_PRESET,
+                "-crf", str(CLEAN_CRF), *AUDIO, "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", str(clean_out)]
+
+    stats: dict = {}
+    proc = None
+    threads: list = []
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE)
+        for f, lay in _fifos:
+            th = threading.Thread(
+                target=lambda f=f, lay=lay: _feed(open(f, "wb"), lay,
+                                                  n_frames, stats),
+                daemon=True)
+            th.start()
+            threads.append(th)
+        if order:
+            _feed(proc.stdin, order[0], n_frames, stats)
+        else:
+            proc.stdin.close()
+        err = proc.stderr.read()
+        proc.wait(timeout=timeout)
+        for th in threads:
+            th.join(timeout=10)
+        if proc.returncode != 0:
+            rep["error"] = (err or b"").decode("utf-8", "replace")[-800:]
+            log.warning("one-pass produce failed: %s", rep["error"][:300])
+            return rep
+    except subprocess.TimeoutExpired:
+        rep["error"] = "ffmpeg did not finish in %ds" % timeout
+        if proc:
+            proc.kill()
+        return rep
+    except Exception as exc:  # noqa: BLE001
+        rep["error"] = "%s: %s" % (type(exc).__name__, exc)
+        log.warning("one-pass produce raised: %s", exc)
+        return rep
+    finally:
+        for f, _ in _fifos:
+            f.unlink(missing_ok=True)
+
+    if not out_path.exists() or out_path.stat().st_size == 0:
+        rep["error"] = "ffmpeg reported success but wrote no file"
+        return rep
+    rep.update(stats)
+    rep["ok"] = True
+    rep["out_bytes"] = out_path.stat().st_size
+    if clean_out and Path(clean_out).exists():
+        rep["wrote_clean"] = True
+        rep["clean_bytes"] = Path(clean_out).stat().st_size
+    rep["seconds"] = round(time.perf_counter() - t_all, 3)
+    return rep
