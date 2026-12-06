@@ -42307,6 +42307,23 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                             "pipeline after %.2fs — %s", i,
                             _op.get("attempt_sec", 0.0), _op.get("why"))
 
+            # ── WHAT THE LEGACY TAIL LEAVES BEHIND WHEN IT IS
+            # SKIPPED ─────────────────────────────────────────────
+            #
+            # Everything below is written by one branch or another of
+            # the legacy path, and read unconditionally by the swing
+            # report at the bottom of the loop. The single pass skips
+            # all of it -- so each of these has to have a value here,
+            # or the produce dies on an unbound local AFTER the clip
+            # has been encoded.
+            #
+            # That is exactly what happened: `_url` and `_rv` were
+            # assigned only on legacy branches, were fine for the
+            # whole cutover because GR_ONE_PASS defaulted off, and
+            # took out every produce the moment it defaulted on. The
+            # reads are all `(_rv or {})`-shaped already; it was never
+            # the None that hurt, only the absence.
+            _rv = None
             if _op_ok:
                 pass            # the clip is written; the legacy tail below
                                 # is what this pass replaced.
@@ -42552,9 +42569,24 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # So this creates it only if nothing has. A second row
             # here would be a duplicate clip for one swing, which is
             # the failure the cuts column exists to make visible.
+            # ── THE URL IS THE FILE'S, NOT THE BRANCH'S ───────────
+            #
+            # This was assigned INSIDE `if clip is None`, so a swing
+            # the single pass produced -- which creates its row before
+            # the encode, so `clip` is already set -- reached the
+            # report below with `_url` never bound and the whole
+            # produce died on "cannot access local variable '_url'".
+            #
+            # Latent since the cutover was wired in and unreachable
+            # while GR_ONE_PASS defaulted off; turning it on made
+            # every produce hit it. The comparison screen never did,
+            # because it calls `build_clip` directly and none of this
+            # function runs.
+            #
+            # Both pipelines write the same `final`, so there is one
+            # URL and it does not belong to either branch.
+            _url = f"{settings.app_base_url}/uploads/clips/{final.name}"
             if clip is None:
-                _url = (f"{settings.app_base_url}/uploads/clips/"
-                        f"{final.name}")
                 clip = VideoClip(
                     course_id=row.course_id,
                     hole_number=int(_hole),
