@@ -177,11 +177,14 @@ ok_("the core alphas over, as the renderer alphas it",
 ok_("the panels go on last", fc.index("40:40") > fc.index("blend="))
 ok_("the layers are fed in the order the graph names them",
     [l.kind for l in order] == ["screen", "over"])
-# THE CHEAPER SHAPE WAS REJECTED ON PURPOSE. Folding the glow into
-# the core as one straight-alpha layer is one pipe and 1.5s faster,
-# and a screen blend cannot be expressed as alpha-over because it
-# depends on what is underneath. The tracer's appearance is not a
-# thing to spend 1.5s of.
+# THE CHEAPER SHAPE WAS REJECTED ON PURPOSE, and the price has since
+# been measured properly: the glow is +12.90s on a 23.61s render, not
+# the 1.5s this note used to claim. A screen blend still cannot be
+# expressed as alpha-over -- it depends on what is underneath, and
+# these lines are drawn against sky -- so the choice is the glow or
+# no glow, and that is a decision about how the clips look rather
+# than one to make inside a filtergraph. See tools/glow_cost_bench.py
+# for the numbers and for the two rearrangements that did NOT help.
 ok_("a screened layer is 3 channels and an alpha one is 4",
     _g.channels == 3 and _c.channels == 4)
 # AND IN OPENCV'S CHANNEL ORDER. Everything in these pipes was drawn
