@@ -91,6 +91,53 @@ with tempfile.TemporaryDirectory() as _d:
     ok_("...and a fresh one is not", _new.exists())
     ok_("...and a produced clip is never in reach", _keep.exists())
 
+# ── 2b. IT READS THE SWING THE PRODUCE READS ────────────────────────
+#
+# THE BUG THIS PINS. The gatherer read `ball_track_frames` while the
+# produce builds its points from `flight`. Both pipelines got the
+# same wrong list, so the comparison agreed with itself and was
+# answering a question nobody asked: a tracer neither of them would
+# draw in production. A comparison can be internally consistent and
+# still worthless.
+def _fields_read(fname, *, prefix="sw.get("):
+    _f = next((n for n in ast.walk(_tree)
+               if isinstance(n, ast.FunctionDef) and n.name == fname), None)
+    if _f is None:
+        return set()
+    out = set()
+    for n in ast.walk(_f):
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "get" and n.args
+                and isinstance(n.args[0], ast.Constant)
+                and isinstance(n.func.value, ast.Name)
+                and n.func.value.id == "sw"):
+            out.add(n.args[0].value)
+    return out
+
+
+_cmp_fields = _fields_read("_compare_inputs")
+_prod_fields = _fields_read("_d3_fast_produce")
+ok_("the comparison reads the flight the produce draws from",
+    "flight" in _cmp_fields, str(sorted(_cmp_fields)))
+ok_("...and not a different field that merely looks like one",
+    "ball_track_frames" not in _cmp_fields)
+ok_("...which is the field the produce itself reads",
+    "flight" in _prod_fields, str(sorted(_prod_fields))[:120])
+ok_("and the impact frame comes from the same place too",
+    "impact_frame" in _cmp_fields and "impact_frame" in _prod_fields)
+
+# ── 2c. AND THE FILES IT WRITES CAN BE FETCHED ──────────────────────
+#
+# They were written, probed and reported, and the route that serves a
+# clip in a subfolder refused anything outside `MIRRORED_SUBDIRS` --
+# so every comparison came back as an empty player and three broken
+# images while the server was perfectly happy.
+_MAIN = (ROOT / "backend/app/main.py").read_text()
+ok_("the comparison's own subfolder is served",
+    '_local_only = ("_compare",)' in _MAIN)
+ok_("...without being uploaded to the bucket for a day's life",
+    "sub not in _local_only" in _MAIN)
+
 # ── 3. MEASURED AND PLANNED ARE NOT THE SAME COLUMN ─────────────────
 #
 # THE POINT THE WHOLE DIAGNOSTIC TURNS ON. Both pipelines were handed

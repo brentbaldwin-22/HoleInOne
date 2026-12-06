@@ -12420,10 +12420,25 @@ def _compare_inputs(db, row, sw, slot, src_path, green_path) -> dict:
     _impact = int(_impact)
     t0 = max(0.0, _impact / _fps - D3_PRE_ROLL_SEC)
 
-    # The flight, as the renderer takes it.
-    pts = [p for p in (sw.get("ball_track_frames") or [])
-           if isinstance(p, dict) and p.get("found") is not False
-           and p.get("x") is not None]
+    # ── `flight`, WHICH IS WHAT THE PRODUCE READS ─────────────────
+    #
+    # THE BUG THIS REPLACES. This read `ball_track_frames`, which is
+    # a different field: `flight` is where the swing record keeps the
+    # points the clip is drawn from, including every one an operator
+    # plotted by hand, and it is what `_d3_fast_produce` builds its
+    # own `pts` from. Both pipelines got the same wrong list, so the
+    # comparison was internally consistent and still answering a
+    # question nobody asked -- a tracer neither pipeline would draw
+    # in production.
+    #
+    # Same shape as the produce's, term for term, so that the two
+    # cannot drift: that is the whole reason the comparison hands one
+    # set of inputs to both sides.
+    pts = [{"frame": int(p["frame"]), "found": True,
+            "x": float(p["x"]), "y": float(p["y"])}
+           for p in (sw.get("flight") or [])
+           if isinstance(p, dict) and p.get("frame") is not None
+           and p.get("x") is not None and p.get("y") is not None]
     _ball = sw.get("ball")
     _ball = ((float(_ball[0]), float(_ball[1]))
              if isinstance(_ball, (list, tuple)) and len(_ball) >= 2

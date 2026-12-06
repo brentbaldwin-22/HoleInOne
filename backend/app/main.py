@@ -814,11 +814,25 @@ def serve_clip_in_subdir(sub: str, name: str, request: Request):
     ONLY THE MIRRORED FOLDERS, and only a bare filename under one, so
     this cannot be walked outwards into the rest of the disk.
     """
-    if sub not in storage.MIRRORED_SUBDIRS:
+    # ── AND THE LOCAL-ONLY ONES ───────────────────────────────────
+    #
+    # `_compare` holds the pipeline diagnostic's two throwaway clips
+    # and the frames either side of their camera change. They are
+    # deliberately NOT mirrored: they exist to be looked at once and
+    # are swept after a day, so uploading them to the bucket would be
+    # paying storage for something with a day to live.
+    #
+    # But they still have to be SERVED, and this route refused
+    # anything outside `MIRRORED_SUBDIRS` -- so every comparison came
+    # back as an empty player and three broken images, with the
+    # server perfectly happy because it had written and probed the
+    # files it was never asked for again.
+    _local_only = ("_compare",)
+    if sub not in storage.MIRRORED_SUBDIRS and sub not in _local_only:
         raise StarletteHTTPException(status_code=404)
     safe = Path(name).name
     local = CLIPS_DIR / sub / safe
-    if not local.exists():
+    if not local.exists() and sub not in _local_only:
         storage.ensure_local(CLIPS_DIR, "%s/%s" % (sub, safe))
     if not local.exists():
         raise StarletteHTTPException(status_code=404)
