@@ -12529,6 +12529,7 @@ def _compare_inputs(db, row, sw, slot, src_path, green_path) -> dict:
         "fps": _fps, "w": _w, "h": _h, "t0": t0, "tee_dur": tee_dur,
         "g0": g0, "green_sec": green_sec, "pts": pts, "ball": _ball,
         "impact": _impact, "tracer": _tr, "comet": _comet,
+        "gfps": _gfps,
         "comet_first": int(round((g0 or 0.0) * _gfps)) if _gfps else 0,
         "panels": panels, "delta": _delta,
         # ── WHAT WENT IN, kept apart from what comes out ──────────
@@ -12563,6 +12564,7 @@ def _compare_legacy(db, row, inp, out_path, work_dir, tok) -> dict:
     tracer rendered onto a tee half, the green cut, the two spliced,
     the panels stamped on.
     """
+    from ..services import green_flight as gf
     from ..services.video import cut_segment, splice_impact_clip
 
     rep = {"ok": False, "invocations": 0, "encoders": 0}
@@ -12588,10 +12590,37 @@ def _compare_legacy(db, row, inp, out_path, work_dir, tok) -> dict:
             else:
                 rep["invocations"] += 1
                 rep["encoders"] += 1
+        # ── AND THE COMET, WHICH THIS USED TO LEAVE OUT ───────────
+        #
+        # The legacy side skipped the green comet entirely. So on a
+        # swing with a plotted descent the two clips differed in the
+        # one thing the viewer would notice -- the single pass drew
+        # it, this did not -- and the comparison invited the reader
+        # to blame the new pipeline for a step the old one had not
+        # been asked to take. It also understated legacy's work by
+        # an encode, which is the number the whole screen is about.
+        #
+        # The same call the produce makes, at the GREEN recording's
+        # own size: `splice_impact_clip` lays the layer on before it
+        # scales, so that is the picture it is drawn against.
+        _cp, _co = None, 0.0
+        if _green is not None and inp.get("comet") and inp.get("gfps"):
+            _gsz = _green_frame_size(_local_green(row))
+            _nf = int(round(float(inp["green_sec"]) * float(inp["gfps"])))
+            if _gsz and _nf > 0:
+                _cl = gf.render_comet_layer(
+                    work_dir / ("cmp-%s-comet" % tok), inp["comet"],
+                    int(inp["comet_first"]), _gsz, _nf)
+                if _cl.get("ok"):
+                    _cp = _cl["pattern"]
+                    _co = _cl["first_offset"] / float(inp["gfps"])
+                else:
+                    rep["comet_why"] = _cl.get("why")
         if not splice_impact_clip(
                 _tee, inp["tee_dur"], _green, inp["green_sec"] or 0.0,
                 out_path, audio_path=_local_tee(row),
-                audio_start_sec=inp["t0"]):
+                audio_start_sec=inp["t0"],
+                comet_pattern=_cp, comet_offset_sec=_co):
             rep["why"] = "the composite failed"
             return rep
         rep["invocations"] += 1

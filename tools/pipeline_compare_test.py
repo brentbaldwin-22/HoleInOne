@@ -170,6 +170,26 @@ ok_("...and what is left is sorted and shaped for the renderer",
 ok_("no impact frame means no window rather than no points",
     [q["frame"] for q in _wtp(_track, None, 60.0)] == [60, 298, 300, 2000])
 
+# ── 2b2. BOTH SIDES DRAW THE SAME THINGS ────────────────────────────
+#
+# The legacy side rendered the tee tracer and spliced the green, and
+# never drew the green comet. On a swing with a plotted descent the
+# two clips then differed in the one thing a viewer would notice --
+# #2076 showed a comet on the single pass and none on legacy -- which
+# invites the reader to blame the new pipeline for a step the old one
+# was not asked to take, and understates legacy by an encode, which is
+# the number this whole screen is about.
+_lg = next((n for n in ast.walk(_tree)
+            if isinstance(n, ast.FunctionDef) and n.name == "_compare_legacy"),
+           None)
+_lg_src = ast.unparse(_lg) if _lg else ""
+ok_("the legacy side renders the comet layer",
+    "render_comet_layer" in _lg_src)
+ok_("...and hands it to the splice that lays it on",
+    "comet_pattern=" in _lg_src and "comet_offset_sec=" in _lg_src)
+ok_("...the same two arguments the produce passes",
+    ADMIN.count("comet_pattern=") >= 2, ADMIN.count("comet_pattern="))
+
 # ── 2c. AND THE FILES IT WRITES CAN BE FETCHED ──────────────────────
 #
 # They were written, probed and reported, and the route that serves a

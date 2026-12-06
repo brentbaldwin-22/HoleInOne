@@ -284,7 +284,14 @@ class Layer:
 
     @property
     def pix_fmt(self) -> str:
-        return "rgb24" if self.kind == "screen" else "rgba"
+        # BGR, NOT RGB. Every buffer that reaches this class was drawn
+        # by OpenCV, whose channel order is BGR, from constants named
+        # `TRACER_CORE_BGR` and friends. Labelling the pipe `rgb24`
+        # swapped red and blue: the broadcast blue the legacy path
+        # draws (RGB 40,110,255) came out of the single pass as RGB
+        # 255,110,40 -- orange. Nothing converts; the two bytes are
+        # simply read in the order they were written.
+        return "bgr24" if self.kind == "screen" else "bgra"
 
 
 def _feed(fobj, layer, n_frames, stats):
@@ -373,12 +380,30 @@ def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
             # Crop, screen, paste back: a screen blend needs both
             # pictures the same size, and making the glow full-frame
             # to satisfy that would cost more than the crop saves.
+            #
+            # ── AND IT SCREENS IN RGB, WHICH IS NOT A DETAIL ──────
+            #
+            # `blend` works on whatever planes it is handed, and here
+            # that was yuv420p, where black is Y=16 U=128 V=128 and
+            # not zero. Screen is 1-(1-a)(1-b), so a glow layer that
+            # is empty everywhere -- the whole layer outside the
+            # stroke -- drove U and V towards 255 instead of leaving
+            # the picture alone. Measured on a plain 0x3366aa field
+            # with an all-zero layer: out came 0xba1eff. That is the
+            # magenta rectangle over the tracer's bounding box, and
+            # it is the box because the layer is cropped to it.
+            #
+            # `gbrp` is planar RGB: black is 0 on all three, so an
+            # empty layer screens to nothing. Same field, same layer,
+            # through gbrp: 0x3366a9, which is the yuv round trip and
+            # not the blend.
             parts.append("[%s]split=2[c%da][c%db]" % (cur, n, n))
-            parts.append("[c%da]crop=%d:%d:%d:%d[c%dc]"
+            parts.append("[c%da]crop=%d:%d:%d:%d,format=gbrp[c%dc]"
                          % (n, lay.w, lay.h, lay.x, lay.y, n))
-            parts.append("[c%dc][%s]blend=all_mode=screen[c%dd]"
-                         % (n, _in, n))
-            parts.append("[c%db][c%dd]overlay=%d:%d[%s]"
+            parts.append("[%s]format=gbrp[c%dg]" % (_in, n))
+            parts.append("[c%dc][c%dg]blend=all_mode=screen[c%dd]"
+                         % (n, n, n))
+            parts.append("[c%db][c%dd]overlay=%d:%d:format=yuv420[%s]"
                          % (n, n, lay.x, lay.y, _o))
         else:
             parts.append("[%s][%s]overlay=%d:%d:format=yuv420[%s]"

@@ -184,8 +184,20 @@ ok_("the layers are fed in the order the graph names them",
 # thing to spend 1.5s of.
 ok_("a screened layer is 3 channels and an alpha one is 4",
     _g.channels == 3 and _c.channels == 4)
-ok_("...and they are piped as such",
-    _g.pix_fmt == "rgb24" and _c.pix_fmt == "rgba")
+# AND IN OPENCV'S CHANNEL ORDER. Everything in these pipes was drawn
+# by cv2, from constants called `TRACER_CORE_BGR`; saying `rgb24` sent
+# the bytes unchanged and had ffmpeg read blue as red, so the tracer
+# came out orange. The colour itself is checked by running the graph
+# in onepass_colour_test.
+ok_("...and they are piped in OpenCV's order, which is BGR",
+    _g.pix_fmt == "bgr24" and _c.pix_fmt == "bgra")
+# THE SCREEN RUNS IN PLANAR RGB. `blend` works on the planes it is
+# handed; in yuv420p black is Y=16 U=128 V=128, and screen on that
+# drove the chroma of the whole empty layer towards white -- a magenta
+# rectangle over the tracer's bounding box on every frame.
+ok_("the screen blend is done in planar RGB, where black is zero",
+    "format=gbrp" in fc
+    and fc.index("format=gbrp") < fc.index("blend="))
 
 fc2, _ = OP.build_graph(layers=[_g, _c], panels=[], from_cache=False,
                         tee_dur=4.0, green_dur=2.0, want_clean=True)
