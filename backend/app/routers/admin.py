@@ -12830,21 +12830,48 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
     rep = {"requested": True, "used": None, "why": None}
     _t0 = time.monotonic()
     try:
-        if not pts:
-            rep["why"] = "no flight points — nothing to draw"
-            return rep
-        # THE GEOMETRY, WITHOUT OPENING THE RECORDING. Same function
-        # the legacy path renders with, asked for its layers instead
-        # of a video. `size_hint` is the source's own size, which the
-        # produce has already probed.
-        _tr = render_tracer_video(
-            src_path, None, (float(ball[0]), float(ball[1])) if ball else None,
-            rest_f, pts, target_xy=target_xy, target_frame=target_frame,
-            apex_lift=apex_lift, apex_at=apex_at,
-            layers_only=True, size_hint=(int(src_w), int(src_h), float(fps)))
-        if not _tr.get("ok"):
-            rep["why"] = "the tracer geometry declined: %s" % _tr.get("error")
-            return rep
+        # ── NO LINE IS NOT NO CLIP ────────────────────────────────
+        #
+        # A tracerless draft is a real product, not a failure: the
+        # ascent search found no ball in the sky, the cutter heard a
+        # strike anyway, and the legacy path cuts the clip around it
+        # with nothing drawn on top. This used to decline that case
+        # and hand the whole thing back to four encodes for the sake
+        # of a line nobody was going to draw.
+        #
+        # The clip does not depend on the flight. It is the frames
+        # either side of the strike, the cutover, the comet and the
+        # panels -- every one of which this path does without a
+        # tracer, because the tracer is a layer and the layer is
+        # simply absent.
+        _tr = None
+        if pts:
+            # THE GEOMETRY, WITHOUT OPENING THE RECORDING. Same
+            # function the legacy path renders with, asked for its
+            # layers instead of a video. `size_hint` is the source's
+            # own size, which the produce has already probed.
+            _tr = render_tracer_video(
+                src_path, None,
+                (float(ball[0]), float(ball[1])) if ball else None,
+                rest_f, pts, target_xy=target_xy,
+                target_frame=target_frame, apex_lift=apex_lift,
+                apex_at=apex_at, layers_only=True,
+                size_hint=(int(src_w), int(src_h), float(fps)))
+            # POINTS BUT NO GEOMETRY IS STILL A DECLINE, and the
+            # distinction is the whole point. "Nothing to draw" is a
+            # decision somebody made upstream; "I was given points
+            # and could not draw them" is something going wrong, and
+            # producing a bare clip for it would silently drop a
+            # tracer the legacy path would have managed.
+            if not _tr.get("ok"):
+                rep["why"] = ("the tracer geometry declined: %s"
+                              % _tr.get("error"))
+                return rep
+        else:
+            rep["tracerless"] = True
+            log.info("d3 produce: swing %s has no flight points — the "
+                     "single pass is cutting it with no tracer, which is "
+                     "what the legacy path would do", slot)
         _r = _build(
             out_path=final, tee_src=src_path, tee_start=t0,
             tee_dur=tee_video_dur,
