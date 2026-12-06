@@ -52,7 +52,7 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
                panels_dir=None, panel_spec=None,
                audio_src=None, audio_start=0.0,
                clean_dir=None, upload_id=0, slot=0,
-               cache_extra=None, timing=None) -> dict:
+               cache_extra=None, timing=None, force=False) -> dict:
     """Produce one clip in a single ffmpeg invocation.
 
     `tracer` is what `render_tracer_video(..., layers_only=True)`
@@ -69,7 +69,11 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
     t_all = time.perf_counter()
     rep = {"ok": False, "pipeline": "one-pass", "cache": "miss",
            "ffmpeg_invocations": 0, "encoder_outputs": 0}
-    if not onepass.enabled():
+    # `force` is for the comparison diagnostic, which has to be able
+    # to run this path on a deployment where it is switched off --
+    # that being the whole point of looking at its output before
+    # switching it on.
+    if not (force or onepass.enabled()):
         rep["why"] = "GR_ONE_PASS is off"
         return rep
     tee_src = Path(tee_src)

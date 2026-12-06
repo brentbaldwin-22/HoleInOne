@@ -12395,6 +12395,165 @@ def _green_frame_size(path):
         return None
 
 
+def _compare_inputs(db, row, sw, slot, src_path, green_path) -> dict:
+    """Everything both pipelines need, read once off the saved swing.
+
+    DELIBERATELY ONE READING. The comparison's question is whether
+    the two pipelines render the same clip, so they are handed the
+    same geometry rather than each deriving its own -- a difference
+    in the output is then a difference between them.
+
+    It is NOT the produce's own derivation. The produce works its
+    boundaries out from the recording as it goes; this reads what
+    the wizard saved. So these two clips are each other's controls,
+    not the production clip's.
+    """
+    from ..services.intro_overlay import HAS_PIL  # noqa: F401
+
+    _fps = float(probe_fps(src_path) or 0.0) or 60.0
+    _si = probe_video_info(Path(src_path)) or {}
+    _w = int(_si.get("width") or 1920)
+    _h = int(_si.get("height") or 1080)
+    _impact = sw.get("impact_frame")
+    if _impact is None:
+        raise ValueError("the swing has no impact frame")
+    _impact = int(_impact)
+    t0 = max(0.0, _impact / _fps - D3_PRE_ROLL_SEC)
+
+    # The flight, as the renderer takes it.
+    pts = [p for p in (sw.get("ball_track_frames") or [])
+           if isinstance(p, dict) and p.get("found") is not False
+           and p.get("x") is not None]
+    _ball = sw.get("ball")
+    _ball = ((float(_ball[0]), float(_ball[1]))
+             if isinstance(_ball, (list, tuple)) and len(_ball) >= 2
+             else None)
+
+    # ── THE CUTOVER, OFF THE DESCENT CHAIN WHERE THERE IS ONE ─────
+    _gfps = float(probe_fps(green_path) or 0.0) if green_path else 0.0
+    _comet = (_saved_green_track(row, slot, _gfps)
+              if (green_path and _gfps > 0) else None)
+    _delta, _ = _d3_green_delta_sec(db, row)
+    _cut_tee = None
+    if _comet:
+        _first_g = min(int(p["frame"]) for p in _comet) / _gfps
+        _cut_tee, _ = _d3_green_to_tee(
+            db, row, max(0.0, _first_g - D3_DESCENT_LEAD_SEC), _delta)
+    if _cut_tee is None:
+        _fl = sw.get("flight_sec")
+        _fl = float(_fl) if _fl else FLIGHT_LO_SEC
+        _cut_tee = _impact / _fps + max(D3_MIN_FOLLOW_THROUGH_SEC,
+                                        _fl - D3_CUTOVER_LEAD_SEC)
+    tee_dur = max(D3_MIN_FOLLOW_THROUGH_SEC, _cut_tee - t0)
+    g0, green_sec = None, None
+    if green_path and _gfps > 0:
+        g0 = max(0.0, _d3_tee_to_green(db, row, t0 + tee_dur, _delta)[0])
+        green_sec = D3_GREEN_SEC
+
+    # ── THE TRACER'S GEOMETRY, SHARED ─────────────────────────────
+    _tr = render_tracer_video(
+        src_path, None, _ball, _impact, pts,
+        layers_only=True, size_hint=(_w, _h, _fps))
+
+    _cname, _par, _yardage, _ = hole_facts(
+        db, db.get(Course, row.course_id) if row.course_id else None,
+        (_hole_for_upload_ex(db, row)[0]))
+    panels = dict(player_name=placeholder_player_name(
+        "cmp-%d-%d" % (row.id, slot)),
+        course_name=_cname, hole_number=(_hole_for_upload_ex(db, row)[0]),
+        par=_par, yardage=_yardage, target_xy=None,
+        plate_text=None, plate_rest_at_sec=None)
+
+    return {
+        "src_path": src_path, "green_path": green_path,
+        "fps": _fps, "w": _w, "h": _h, "t0": t0, "tee_dur": tee_dur,
+        "g0": g0, "green_sec": green_sec, "pts": pts, "ball": _ball,
+        "impact": _impact, "tracer": _tr, "comet": _comet,
+        "comet_first": int(round((g0 or 0.0) * _gfps)) if _gfps else 0,
+        "panels": panels, "delta": _delta,
+        # ── WHAT WENT IN, kept apart from what comes out ──────────
+        #
+        # Both pipelines were handed these, so of course they will
+        # agree about them. The report labels them as inputs for
+        # exactly that reason.
+        "planned": {
+            "Strike frame (planned, tee clock)": _impact,
+            "Camera transition (planned, s into the clip)":
+                round(tee_dur, 3),
+            "Tee tracer frames (planned)":
+                ("f%d–f%d" % (min(int(p["frame"]) for p in pts),
+                              max(int(p["frame"]) for p in pts))
+                 if pts else None),
+            "Green comet frames (planned)":
+                ("f%d–f%d" % (min(int(p["frame"]) for p in _comet),
+                              max(int(p["frame"]) for p in _comet))
+                 if _comet else "none plotted"),
+            "Player name (planned)": panels["player_name"],
+            "Distance plate (planned)": panels["plate_text"] or "none",
+            "Intro panels (planned)": "left, right from 0.0s",
+        },
+    }
+
+
+def _compare_legacy(db, row, inp, out_path, work_dir, tok) -> dict:
+    """The four-encode path, from the same inputs, into a temp file.
+
+    THE SAME FUNCTIONS THE PRODUCE CALLS, in the same order, so what
+    this measures is that pipeline and not an imitation of it: the
+    tracer rendered onto a tee half, the green cut, the two spliced,
+    the panels stamped on.
+    """
+    from ..services.video import cut_segment, splice_impact_clip
+
+    rep = {"ok": False, "invocations": 0, "encoders": 0}
+    try:
+        _tee = work_dir / ("cmp-%s-tee.mp4" % tok)
+        _rv = render_tracer_video(
+            inp["src_path"], _tee, inp["ball"], inp["impact"], inp["pts"],
+            write_start=int(round(inp["t0"] * inp["fps"])),
+            write_end=int(round((inp["t0"] + inp["tee_dur"]) * inp["fps"])),
+            rest_verified=True)
+        rep["invocations"] += 1
+        rep["encoders"] += 1
+        if not _rv.get("ok") or not _tee.exists():
+            rep["why"] = "the tracer render failed: %s" % _rv.get("error")
+            return rep
+        _green = None
+        if inp.get("g0") is not None:
+            _green = work_dir / ("cmp-%s-green.mp4" % tok)
+            if not cut_segment(_local_green(row), _green, inp["g0"],
+                               inp["g0"] + inp["green_sec"],
+                               seek_pad_sec=SEEK_PAD_SEC):
+                _green = None
+            else:
+                rep["invocations"] += 1
+                rep["encoders"] += 1
+        if not splice_impact_clip(
+                _tee, inp["tee_dur"], _green, inp["green_sec"] or 0.0,
+                out_path, audio_path=_local_tee(row),
+                audio_start_sec=inp["t0"]):
+            rep["why"] = "the composite failed"
+            return rep
+        rep["invocations"] += 1
+        rep["encoders"] += 1
+        _ok = apply_intro_overlay_inplace(
+            out_path, player_name=inp["panels"]["player_name"],
+            course_name=inp["panels"]["course_name"],
+            hole_number=inp["panels"]["hole_number"],
+            par=inp["panels"]["par"], yardage=inp["panels"]["yardage"])
+        if _ok:
+            rep["invocations"] += 1
+            rep["encoders"] += 1
+        rep["ok"] = out_path.exists() and out_path.stat().st_size > 0
+        if not rep["ok"]:
+            rep["why"] = "the legacy path wrote no file"
+        return rep
+    except Exception as exc:  # noqa: BLE001
+        log.exception("compare: legacy side failed: %s", exc)
+        rep["why"] = "%s: %s" % (type(exc).__name__, exc)
+        return rep
+
+
 def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
                     t0, tee_video_dur, g0, green_sec, fps, src_w, src_h,
                     pts, ball, rest_f, target_xy, target_frame, apex_lift,
@@ -43476,3 +43635,137 @@ def email_send_templates(
         ),
         "results": results,
     }
+
+
+@router.post("/long-uploads/{upload_id}/compare-pipelines")
+def compare_pipelines(upload_id: int, payload: dict = Body(default={}),
+                      db: Session = Depends(get_db)):
+    """Produce one swing both ways and report how the two differ.
+
+    `GR_ONE_PASS` is off because the four-encode path has produced
+    every clip this course has and the single pass has produced
+    none. This is how somebody looks at both before deciding, and it
+    forces the new path on for its own run regardless of the flag --
+    that being the point of looking at its output before switching
+    it on.
+
+    IT WRITES NOTHING. No clip row, no swing record, no participant
+    match, no production status, nothing in Draft Produced. Two files
+    under `_compare/`, swept after a day.
+
+    BOTH SIDES GET THE SAME INPUTS, gathered once here, so a
+    difference in the output is a difference between the pipelines.
+    That also means these are not byte-for-byte what a real produce
+    writes: the produce derives its boundaries from the recording
+    and this reads them off the saved swing. Said on the report.
+    """
+    from ..services import pipeline_compare as _cmp
+    from ..services.onepass import cache_key as _ckey
+    from ..services.onepass import clean_path as _cpath
+    from ..services.produce_onepass import build_clip as _build
+
+    row = db.get(LongVideoUpload, upload_id)
+    if not row:
+        raise HTTPException(404, "long upload not found")
+    _slot = int(payload.get("slot") or 0)
+    _sw = next((s for s in ((row.edit_metrics or {}).get("swings") or [])
+                if int(s.get("idx", -1)) == _slot), None)
+    if _sw is None:
+        raise HTTPException(404, "no swing %d on this recording" % _slot)
+
+    src_path = _local_tee(row)
+    if not src_path or not Path(src_path).exists():
+        raise HTTPException(409, "this recording's tee video is gone")
+    green_path = _local_green(row)
+    green_path = green_path if (green_path and Path(green_path).exists()) \
+        else None
+
+    _dir = _cmp.compare_dir(CLIPS_DIR)
+    _cmp.sweep(CLIPS_DIR)
+    _tok = secrets.token_hex(3)
+    _out_op = _dir / ("cmp-%d-%d-%s-onepass.mp4" % (row.id, _slot, _tok))
+    _out_lg = _dir / ("cmp-%d-%d-%s-legacy.mp4" % (row.id, _slot, _tok))
+
+    # ── THE INPUTS, ONCE, FOR BOTH ────────────────────────────────
+    try:
+        _inp = _compare_inputs(db, row, _sw, _slot, src_path, green_path)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("compare: could not read swing %s of %s: %s",
+                    _slot, row.id, exc)
+        raise HTTPException(
+            409, "could not work out this swing's geometry: %s" % exc)
+    if not _inp.get("pts"):
+        raise HTTPException(
+            409, "this swing has no plotted flight, so there is no tracer "
+                 "to compare — produce it first, or plot one")
+
+    out = {"ok": True, "upload_id": row.id, "slot": _slot,
+           "supported": True, "unsupported_why": None,
+           "note": ("Both clips were made from the same saved geometry, so "
+                    "a difference between them is a difference between the "
+                    "pipelines. Neither is the Draft Produced video and "
+                    "neither replaced it.")}
+
+    # ── ONE PASS FIRST, SEQUENTIALLY: ONE CORE ────────────────────
+    _t = time.monotonic()
+    _op = _build(
+        out_path=_out_op, tee_src=src_path, tee_start=_inp["t0"],
+        tee_dur=_inp["tee_dur"], green_src=green_path,
+        green_start=_inp["g0"], green_dur=_inp["green_sec"],
+        fps=_inp["fps"], width=_inp["w"], height=_inp["h"],
+        tracer=_inp["tracer"], comet_points=_inp["comet"],
+        comet_first_frame=_inp["comet_first"],
+        panels_dir=_dir / ("panels-%s" % _tok), panel_spec=_inp["panels"],
+        audio_src=src_path, audio_start=_inp["t0"],
+        clean_dir=CLIPS_DIR, upload_id=row.id, slot=_slot, force=True)
+    _op_sec = round(time.monotonic() - _t, 2)
+    if not _op.get("ok"):
+        # LABELLED UNSUPPORTED rather than quietly showing two legacy
+        # clips as a successful comparison.
+        out.update({"supported": False,
+                    "unsupported_why": _op.get("why") or _op.get("error"),
+                    "onepass": {"ok": False, "seconds": _op_sec,
+                                "why": _op.get("why") or _op.get("error")}})
+
+    # ── THEN LEGACY, FROM THE SAME INPUTS ─────────────────────────
+    _t = time.monotonic()
+    _lg = _compare_legacy(db, row, _inp, _out_lg, _dir, _tok)
+    _lg_sec = round(time.monotonic() - _t, 2)
+    if not _lg.get("ok"):
+        raise HTTPException(
+            500, "the legacy pipeline could not produce this swing either: "
+                 "%s" % _lg.get("why"))
+
+    def _side(path, secs, inv, enc, cache=None, ok=True):
+        _p = _cmp.probe(path)
+        _cut = _cmp.find_cut(path, near_sec=_inp["tee_dur"]) if ok else {}
+        return {"ok": ok, "seconds": secs, "probe": _p, "cut": _cut,
+                "invocations": inv, "encoders": enc, "cache": cache,
+                "url": ("%s/uploads/clips/%s/%s"
+                        % (settings.app_base_url, _cmp.COMPARE_DIRNAME,
+                           Path(path).name))}
+
+    out["legacy"] = _side(_out_lg, _lg_sec, _lg["invocations"],
+                          _lg["encoders"])
+    if out["supported"]:
+        out["onepass"] = _side(_out_op, _op_sec,
+                               _op.get("ffmpeg_invocations"),
+                               _op.get("encoder_outputs"), _op.get("cache"))
+        _l, _o = _lg_sec, _op_sec
+        out["improvement_pct"] = (round(100.0 * (_l - _o) / _l, 1)
+                                  if _l else None)
+        # THREE FRAMES EITHER SIDE OF THE CUT, from each clip. A
+        # number says the transition is at 4.00s on both; these say
+        # whether it is the same instant of golf.
+        _c = (out["onepass"]["cut"] or {}).get("sec") or _inp["tee_dur"]
+        _at = [max(0.0, _c - 0.05), _c, _c + 0.05]
+        out["stills"] = {
+            "at": [round(x, 3) for x in _at],
+            "legacy": _cmp.stills(_out_lg, _dir, _at, "lg-%s" % _tok),
+            "onepass": _cmp.stills(_out_op, _dir, _at, "op-%s" % _tok),
+            "url_base": ("%s/uploads/clips/%s"
+                         % (settings.app_base_url, _cmp.COMPARE_DIRNAME)),
+        }
+    out["rows"] = _cmp.rows(out["legacy"], out.get("onepass", {}),
+                            _inp.get("planned"))
+    return out

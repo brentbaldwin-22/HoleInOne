@@ -203,8 +203,37 @@ check("...so the produce still gets the plotted track",
 # two-stage seek that fixes it for a while and the produce never
 # passed it.
 admin_src = inspect.getsource(A)
-check("the produce's cuts pass a seek pad",
-      admin_src.count("seek_pad_sec=SEEK_PAD_SEC"), 2)
+# BY THE CALL, NOT BY A COUNT. This asserted the string appeared
+# exactly twice, so the comparison diagnostic cutting its legacy
+# side the same way the produce does -- which is the whole point of
+# it being a comparison -- read as the pad having been lost. What
+# this section is about is that no accurate cut in the produce
+# decodes from the start of the recording.
+import ast as _ast  # noqa: E402
+
+_t = _ast.parse(admin_src)
+
+
+def _unpadded(fname):
+    _f = next((n for n in _ast.walk(_t)
+               if isinstance(n, _ast.FunctionDef) and n.name == fname), None)
+    if _f is None:
+        return "no such function"
+    out = []
+    for n in _ast.walk(_f):
+        if (isinstance(n, _ast.Call) and isinstance(n.func, _ast.Name)
+                and n.func.id == "cut_segment"):
+            kw = {k.arg for k in n.keywords}
+            # A `fast=True` cut is a preview that copies bytes; it
+            # seeks cheaply already and has nothing to pad.
+            if "seek_pad_sec" not in kw and "fast" not in kw:
+                out.append(n.lineno)
+    return out
+
+
+for _fn in ("_d3_fast_produce", "_render_green_comet", "_compare_legacy"):
+    check("every accurate cut in %s pads its seek" % _fn,
+          _unpadded(_fn), [])
 from app.services.video import SEEK_PAD_SEC  # noqa: E402
 check("the pad is long enough to clear a GOP", SEEK_PAD_SEC >= 2.0)
 # ONE CONSTANT. The manual cutter had its own copy with its own

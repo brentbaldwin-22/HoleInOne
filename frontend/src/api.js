@@ -626,6 +626,19 @@ export const api = {
     api.flowFilterParams(p, { day, zone });
     return request(`/api/admin/flow/clips?${p}`, { adminPassword: key });
   },
+  // ── BOTH PIPELINES, ON ONE SWING, SEQUENTIALLY ─────────────────
+  // Produces the swing twice -- the four-encode path and the single
+  // pass -- into throwaway files, and reports how the two outputs
+  // differ. Writes nothing: no clip row, no participant, nothing in
+  // Draft Produced. Minutes, because it is two whole productions on
+  // one core, so the timeout is generous.
+  comparePipelines: (key, uploadId, slot) =>
+    request(`/api/admin/long-uploads/${uploadId}/compare-pipelines`, {
+      method: "POST",
+      body: { slot },
+      adminPassword: key,
+      timeoutMs: 10 * 60_000,
+    }),
   flowCuts: (key, { uploadId = 0, produced = "", limit = 80,
                     offset = 0, day = "", zone = null } = {}) => {
     const p = new URLSearchParams({ limit, offset });

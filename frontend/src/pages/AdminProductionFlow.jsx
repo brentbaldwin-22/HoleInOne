@@ -498,6 +498,16 @@ export default function AdminProductionFlow() {
   const [editing, setEditing] = useState(null);
   const [editErr, setEditErr] = useState(null);
   const [viewer, setViewer] = useState(null);
+  // ── BOTH PIPELINES, SIDE BY SIDE ───────────────────────────────
+  //
+  // A temporary diagnostic. `GR_ONE_PASS` is off because the
+  // four-encode path has produced every clip this course has and the
+  // single pass has produced none; this is how somebody looks at
+  // both clips before deciding. It writes nothing -- neither video
+  // is the Draft Produced one and neither replaces it.
+  const [cmp, setCmp] = useState(null);      // the result, or null
+  const [cmpBusy, setCmpBusy] = useState(null);  // which cut is running
+  const [cmpErr, setCmpErr] = useState(null);
   // WHICH RECORDING'S GREEN IS BEING LOOKED AT. The raw row, because
   // the dialog only needs its id and the clip's length.
   const [restFor, setRestFor] = useState(null);
@@ -1545,6 +1555,30 @@ export default function AdminProductionFlow() {
           {acting === `cut-${k.id}` ? "opening…" : "Produce Clip"}
         </button>
       )}
+      {/* ── COMPARE PIPELINES ───────────────────────────────────
+          Produces this swing BOTH ways, one after the other because
+          there is one core, and shows the two clips next to each
+          other with what differs between them. Minutes, not
+          seconds: it is two whole productions. */}
+      <button type="button" className="btn ghost small"
+              style={{ marginTop: 5, width: "100%" }}
+              disabled={!!cmpBusy}
+              title={"Produce this swing on both the current pipeline and "
+                     + "the new single-pass one, and show them side by "
+                     + "side. Nothing is overwritten and nothing is "
+                     + "saved — this is a diagnostic, and it takes a "
+                     + "couple of minutes."}
+              onClick={async () => {
+                setCmpBusy(k.id); setCmpErr(null); setCmp(null);
+                try {
+                  setCmp(await api.comparePipelines(
+                    adminPassword, k.long_upload_id, k.idx));
+                } catch (e) {
+                  setCmpErr(e?.message || String(e));
+                } finally { setCmpBusy(null); }
+              }}>
+        {cmpBusy === k.id ? "producing both…" : "⇄ compare pipelines"}
+      </button>
       {k.produce_error && (
         <div className="tiny err-text" style={{ marginTop: 4 }}>
           {k.produce_error}
@@ -2440,6 +2474,154 @@ export default function AdminProductionFlow() {
           }}
         />
         </Boundary>
+      )}
+
+      {/* ── BOTH PIPELINES, SIDE BY SIDE ──────────────────────────
+          A temporary diagnostic, and it says so. Neither of these
+          videos is the Draft Produced one; neither was saved. */}
+      {(cmp || cmpErr) && (
+        <div onClick={() => { setCmp(null); setCmpErr(null); }}
+             style={{ position: "fixed", inset: 0, zIndex: 85,
+                      background: "rgba(0,0,0,0.7)", display: "flex",
+                      alignItems: "center", justifyContent: "center",
+                      padding: 10 }}>
+          <div onClick={(e) => e.stopPropagation()} className="card"
+               style={{ width: "100%", maxWidth: 1700, maxHeight: "96vh",
+                        overflow: "auto", margin: 0 }}>
+            <div className="row" style={{ justifyContent: "space-between",
+                                          marginBottom: 6 }}>
+              <div className="small"><b>Compare pipelines</b>{" "}
+                {cmp && (
+                  <span className="muted tiny">
+                    #{cmp.upload_id} swing {cmp.slot + 1}
+                  </span>
+                )}
+              </div>
+              <button type="button" className="btn ghost"
+                      style={{ width: "auto" }}
+                      onClick={() => { setCmp(null); setCmpErr(null); }}>
+                Close ✕
+              </button>
+            </div>
+            {cmpErr && <div className="card err-text small">{cmpErr}</div>}
+            {cmp && (
+              <>
+                {/* THE HEADLINE, OR THE REASON THERE ISN'T ONE. Two
+                    legacy videos shown as a successful comparison
+                    would be the worst thing this screen could do. */}
+                {cmp.supported ? (
+                  <div className="tiny" style={{ marginBottom: 6 }}>
+                    <b>{cmp.legacy?.seconds}s</b> on the current pipeline
+                    {" vs "}<b>{cmp.onepass?.seconds}s</b> on the single
+                    pass
+                    {cmp.improvement_pct != null && (
+                      <span className="ok-text">
+                        {"  —  "}{cmp.improvement_pct}% faster
+                      </span>
+                    )}
+                    {cmp.onepass?.cache && (
+                      <span className="muted">
+                        {"  ·  clean composite "}{cmp.onepass.cache}
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <div className="card err-text small"
+                       style={{ marginBottom: 6 }}>
+                    <b>Not comparable on this swing.</b> The single pass
+                    declined, so there is only one video below and it is
+                    the current pipeline&apos;s. Reason:{" "}
+                    {cmp.unsupported_why || "not given"}
+                  </div>
+                )}
+                <div className="tiny muted" style={{ marginBottom: 8 }}>
+                  {cmp.note}
+                </div>
+                <div style={{ display: "grid", gap: 10,
+                              gridTemplateColumns: cmp.supported
+                                ? "1fr 1fr" : "1fr" }}>
+                  {[["Legacy production", cmp.legacy],
+                    ...(cmp.supported
+                      ? [["One-pass production", cmp.onepass]] : [])]
+                    .map(([label, side]) => (
+                      <div key={label}>
+                        <div className="small"><b>{label}</b>{" "}
+                          <span className="muted tiny">
+                            {side?.seconds}s · {side?.invocations} ffmpeg
+                            {" · "}{side?.encoders} encoder output(s)
+                          </span>
+                        </div>
+                        <video src={side?.url} controls playsInline
+                               style={{ width: "100%", borderRadius: 6,
+                                        background: "#000",
+                                        maxHeight: "46vh" }} />
+                      </div>
+                    ))}
+                </div>
+                {/* ── THREE FRAMES ACROSS THE CAMERA CHANGE ──────
+                    A number says the transition is at 4.00s on both.
+                    These say whether it is the same instant of
+                    golf, which is the thing a number cannot. */}
+                {cmp.stills && (
+                  <div style={{ marginTop: 10 }}>
+                    <div className="tiny"><b>Across the camera change</b>{" "}
+                      <span className="muted">
+                        at {(cmp.stills.at || []).join("s, ")}s
+                      </span>
+                    </div>
+                    {["legacy", "onepass"].map((k2) => (
+                      <div key={k2} className="row"
+                           style={{ gap: 6, marginTop: 4 }}>
+                        <span className="tiny muted"
+                              style={{ width: 70 }}>{k2}</span>
+                        {(cmp.stills[k2] || []).map((f) => (
+                          <img key={f.name} alt={`${k2} ${f.sec}s`}
+                               src={`${cmp.stills.url_base}/${f.name}`}
+                               style={{ width: 200, borderRadius: 4 }} />
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <table className="tiny" style={{ marginTop: 10,
+                                                 width: "100%",
+                                                 borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr className="muted">
+                      <th style={{ textAlign: "left" }}>  </th>
+                      <th style={{ textAlign: "left" }}>Legacy</th>
+                      <th style={{ textAlign: "left" }}>One-pass</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(cmp.rows || []).map((cr, n) => (
+                      <tr key={n}
+                          style={{ background: cr.flag
+                            ? "var(--warn-bg, #fdf3d7)" : undefined }}>
+                        <td style={{ paddingRight: 10 }}>
+                          {cr.flag ? "⚠ " : ""}{cr.what}
+                          {/* MEASURED OR MERELY PLANNED, never left
+                              for the reader to assume. Two pipelines
+                              agreeing about their inputs is not
+                              evidence about their outputs. */}
+                          {cr.measured === false && (
+                            <span className="muted"> · input</span>
+                          )}
+                          {cr.note && (
+                            <div className="muted"
+                                 style={{ fontSize: "0.9em" }}>{cr.note}</div>
+                          )}
+                        </td>
+                        <td>{String(cr.legacy)}</td>
+                        <td>{String(cr.onepass)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {/* ── THE CUTTING ROOM ───────────────────────────────────────

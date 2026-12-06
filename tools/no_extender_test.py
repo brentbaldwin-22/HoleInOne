@@ -151,7 +151,16 @@ _i_hold = _asrc.find("# HOW LONG TO HOLD THE TEE SHOT ON SCREEN.")
 # THE CUTOVER'S OWN LINE, which has since stopped being a sum: the
 # green instant is carried to the tee clock through real time now,
 # so the anchor is the call rather than the addition it replaced.
-_i_clamp = _asrc.find("_cut_tee, _ = _d3_green_to_tee(")
+#
+# ...AND INSIDE THE PRODUCE, not wherever in the module the string
+# happens to appear first. A whole-file `find` started matching the
+# comparison diagnostic's own copy of the same conversion, four
+# hundred lines of a different function away, and reported the
+# cutover as unguarded in a produce where it is guarded.
+_fn_src = _asrc[_asrc.index("def _d3_fast_produce("):]
+_fn_src = _fn_src[:_fn_src.index("\ndef ", 10)]
+_i_clamp = _asrc.index("def _d3_fast_produce(") + _fn_src.index(
+    "_cut_tee, _ = _d3_green_to_tee(")
 ok_("the cutover is worked out from the descent chain", _i_cut > 0)
 ok_("...before anything holds the tee open", 0 < _i_cut < _i_hold,
     "cutover at %d, hold at %d" % (_i_cut, _i_hold))

@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""The comparison writes nothing and does not pass inputs off as proof.
+
+`GR_ONE_PASS` is off because the four-encode path has produced every
+clip this course has and the single pass has produced none. This is
+how somebody looks at both clips before deciding, so the two things
+it must not do are overwrite production state and flatter itself.
+
+    python3 tools/pipeline_compare_test.py
+"""
+import ast
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+ADMIN = (ROOT / "backend/app/routers/admin.py").read_text()
+PAGE = (ROOT / "frontend/src/pages/AdminProductionFlow.jsx").read_text()
+
+FAIL, RAN = [], []
+
+
+def ok_(name, cond, detail=""):
+    print("%-4s %s%s" % ("ok" if cond else "FAIL", name,
+                         "" if cond else "  (%s)" % detail))
+    RAN.append(name)
+    if not cond:
+        FAIL.append(name)
+
+
+print(__doc__.strip().splitlines()[0])
+from app.services import pipeline_compare as C  # noqa: E402
+
+# ── 1. IT WRITES NOTHING ────────────────────────────────────────────
+#
+# The endpoint's own body, by the AST: no row created, no commit, no
+# participant matched, no status moved. A diagnostic that quietly
+# changed production state would be worse than no diagnostic.
+_tree = ast.parse(ADMIN)
+_fn = next(n for n in ast.walk(_tree)
+           if isinstance(n, ast.FunctionDef) and n.name == "compare_pipelines")
+_calls = {n.func.id for n in ast.walk(_fn)
+          if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+_attrs = {n.func.attr for n in ast.walk(_fn)
+          if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+for _bad in ("VideoClip", "match_clip", "link_produced_cut"):
+    ok_("it never calls %s" % _bad, _bad not in _calls)
+for _bad in ("commit", "add", "flush", "delete"):
+    ok_("it never calls db.%s" % _bad, _bad not in _attrs,
+        "found %s" % _bad)
+# BY THE AST, NOT BY SLICING THE TEXT. The first version of this cut
+# from "def _compare_inputs" to "def compare_pipelines", which are at
+# opposite ends of the module with half of admin.py between them --
+# so it reported 52 commits in a function that has none.
+def _writes_in(fname):
+    _f = next((n for n in ast.walk(_tree)
+               if isinstance(n, ast.FunctionDef) and n.name == fname), None)
+    if _f is None:
+        return None
+    return {n.func.attr for n in ast.walk(_f)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and isinstance(n.func.value, ast.Name)
+            and n.func.value.id == "db"} & {"add", "commit", "flush",
+                                            "delete", "merge"}
+
+
+for _f in ("_compare_inputs", "_compare_legacy"):
+    ok_("%s writes nothing to the database" % _f, _writes_in(_f) == set(),
+        str(_writes_in(_f)))
+
+# ── 2. AND IT CANNOT TOUCH THE DRAFT ────────────────────────────────
+ok_("both clips go to a directory of their own",
+    'COMPARE_DIRNAME = "_compare"' in
+    (ROOT / "backend/app/services/pipeline_compare.py").read_text())
+ok_("...which is swept", "def sweep(" in
+    (ROOT / "backend/app/services/pipeline_compare.py").read_text())
+with tempfile.TemporaryDirectory() as _d:
+    _c = C.compare_dir(_d)
+    _old = _c / "cmp-old.mp4"
+    _old.write_bytes(b"0")
+    import os
+    os.utime(_old, (time.time() - 99 * 3600,) * 2)
+    _new = _c / "cmp-new.mp4"
+    _new.write_bytes(b"0")
+    _keep = Path(_d) / "d3prod-2081-x-0.mp4"
+    _keep.write_bytes(b"0")
+    _n = C.sweep(_d, max_age_hours=24)
+    ok_("a day-old comparison is swept", _n == 1 and not _old.exists())
+    ok_("...and a fresh one is not", _new.exists())
+    ok_("...and a produced clip is never in reach", _keep.exists())
+
+# ── 3. MEASURED AND PLANNED ARE NOT THE SAME COLUMN ─────────────────
+#
+# THE POINT THE WHOLE DIAGNOSTIC TURNS ON. Both pipelines were handed
+# the same inputs, so of course they agree about them; a table that
+# let those sit unlabelled beside the measured rows would be inviting
+# exactly the reading it exists to prevent.
+_rows = C.rows(
+    {"seconds": 30.0, "probe": {"duration_sec": 8.5, "frames": 510,
+                                "width": 1920, "height": 1080, "fps": 60.0,
+                                "audio_duration_sec": 8.5, "bytes": 4_000_000,
+                                "audio_codec": "aac", "audio_channels": 2,
+                                "pix_fmt": "yuv420p"},
+     "cut": {"sec": 4.0}, "invocations": 4, "encoders": 4},
+    {"seconds": 14.0, "probe": {"duration_sec": 8.5, "frames": 510,
+                                "width": 1920, "height": 1080, "fps": 60.0,
+                                "audio_duration_sec": 8.5, "bytes": 4_300_000,
+                                "audio_codec": "aac", "audio_channels": 2,
+                                "pix_fmt": "yuv420p"},
+     "cut": {"sec": 4.0}, "invocations": 1, "encoders": 2, "cache": "miss"},
+    {"Strike frame (planned, tee clock)": 8020})
+_by = {r["what"]: r for r in _rows}
+ok_("the inputs are marked as inputs",
+    _by["Strike frame (planned, tee clock)"]["measured"] is False)
+ok_("...and say so in words too",
+    "not a measurement" in
+    (_by["Strike frame (planned, tee clock)"]["note"] or ""))
+ok_("what was probed is marked measured",
+    _by["Frame count"]["measured"] is True)
+ok_("the transition is found, not read off the inputs",
+    "FOUND in the picture" in
+    " ".join(k for k in _by) and
+    any("hard cut" in (r.get("note") or "") for r in _rows))
+
+# ── 4. DIFFERENCES THAT MATTER ARE FLAGGED ──────────────────────────
+ok_("two identical clips raise nothing",
+    not any(r["flag"] for r in _rows if r["measured"]),
+    str([r["what"] for r in _rows if r["flag"]]))
+_bad = C.rows(
+    {"seconds": 30.0, "probe": {"duration_sec": 8.5, "frames": 510},
+     "cut": {"sec": 4.0}, "invocations": 4, "encoders": 4},
+    {"seconds": 14.0, "probe": {"duration_sec": 7.2, "frames": 432},
+     "cut": {"sec": 3.1}, "invocations": 1, "encoders": 2}, {})
+_bb = {r["what"]: r for r in _bad}
+ok_("a short clip is flagged", _bb["Output duration (s)"]["flag"])
+ok_("...and a lost frame count", _bb["Frame count"]["flag"])
+ok_("...and a transition in the wrong place",
+    _bb["Camera transition (s) — FOUND in the picture"]["flag"])
+# AND SPEED IS NOT A DIFFERENCE. It is the point.
+ok_("being faster is not flagged as a fault",
+    not _bb["Processing time (s)"]["flag"])
+
+# ── 5. A DECLINE IS NOT A COMPARISON ────────────────────────────────
+ok_("the endpoint labels an unsupported swing",
+    '"supported": False' in ADMIN and "unsupported_why" in ADMIN)
+ok_("...and the page refuses to call it a comparison",
+    "Not comparable on this swing" in PAGE)
+ok_("...rather than showing two legacy clips as a success",
+    "cmp.supported" in PAGE)
+
+# ── 6. THE BUTTON IS WHERE THE SWING IS ─────────────────────────────
+ok_("there is a compare button on the cut", "compare pipelines" in PAGE)
+ok_("...and it says what it costs",
+    "couple of minutes" in PAGE and "Nothing is overwritten" in PAGE)
+ok_("the two clips are shown side by side",
+    "One-pass production" in PAGE and "Legacy production" in PAGE)
+ok_("...with frames across the camera change",
+    "Across the camera change" in PAGE)
+
+print("\n%s  %d check(s)%s"
+      % ("FAILED" if FAIL else "all good", len(RAN),
+         ": %s" % ", ".join(FAIL) if FAIL else ""))
+sys.exit(1 if FAIL else 0)
