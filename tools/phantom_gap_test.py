@@ -83,6 +83,27 @@ ok_("...even though both claim about a minute",
     "%.1fs vs %.1fs" % (total_missing(PHANTOM), total_missing(REAL)))
 ok_("a short run of identical holes is left alone",
     unit_mismatch([[10.0, 1.0], [11.0, 1.0], [12.0, 1.0]]) is None)
+# THE CASE MOST LIKELY TO BE IN THE DATABASE. A clip with the wrong
+# unit AND a genuinely dropped segment: 1.000s at every boundary and
+# 3.000s where the drop is. The first version of this guard required
+# every hole to be the same width, so a map like this passed -- on a
+# rig whose whole problem is that it drops segments. The widths are
+# a symptom; the spacing is the proof.
+MIXED = [[float(i), 3.0 if i in (20, 44) else 1.0] for i in range(1, 66)]
+ok_("a mismatch with a real drop in it is still caught",
+    bool(unit_mismatch(MIXED)), unit_mismatch(MIXED) or "passed")
+ok_("...and the parser refuses it too", parse_gaps(MIXED) is None)
+# EVENLY SPACED IS REFUSED WHATEVER THE SPACING, and that is not a
+# wider net than intended -- it is the only honest reading. `at` is
+# `i * unit`, so the entries' own step IS the unit as far as anything
+# downstream can tell: a map stepping 2.000s is "a hole after every
+# 2.000s segment", not "every other 1.000s one". A rig dropping
+# segments on a perfect metronome would be refused too, and would
+# fall back to the subtraction every clip used before gap maps
+# existed. That is the cost of not being able to tell the two apart,
+# and it is paid in the safe direction.
+ok_("evenly spaced is refused whatever the step",
+    bool(unit_mismatch([[float(2 * i), 1.0] for i in range(1, 20)])))
 ok_("and nothing is refused for being empty or absent",
     unit_mismatch([]) is None and unit_mismatch(None) is None)
 

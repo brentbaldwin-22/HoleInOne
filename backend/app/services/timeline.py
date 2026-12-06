@@ -90,17 +90,34 @@ def unit_mismatch(gaps) -> "str | None":
     """
     if not gaps or len(gaps) < UNIFORM_MIN:
         return None
-    _miss = [float(g[1]) for g in gaps]
-    if max(_miss) - min(_miss) > UNIFORM_TOL:
-        return None
+    # EVERY BOUNDARY A HOLE, which is the test. `gap_map` records an
+    # entry at `i * unit` for each segment index i it found a hole
+    # after, and i counts the segments that SURVIVED -- so entries
+    # exactly `unit` apart are consecutive boundaries, and a run of
+    # them means the ring lost something between every pair of
+    # segments it wrote. That is not a recording; it is `unit` being
+    # smaller than the segments really are.
+    #
+    # THE FIRST VERSION ALSO REQUIRED EVERY HOLE TO BE THE SAME
+    # WIDTH, and that let through the case most likely to be in the
+    # database. A clip with the wrong unit AND a genuinely dropped
+    # segment has 1.000s at every boundary and 3.000s where the drop
+    # is -- mixed widths, so the map passed, on a rig whose whole
+    # problem is that it drops segments. The widths are a symptom.
+    # The spacing is the proof.
     _at = [float(g[0]) for g in gaps]
     _steps = [_at[i] - _at[i - 1] for i in range(1, len(_at))]
     if not _steps or max(_steps) - min(_steps) > UNIFORM_TOL:
         return None
-    return ("%d holes of exactly %.3fs, one every %.3fs — that is a "
-            "segment length measured against the wrong unit, not a "
-            "recording with %.1fs missing"
-            % (len(gaps), _miss[0], _steps[0], sum(_miss)))
+    _miss = [float(g[1]) for g in gaps]
+    _same = all(abs(m - _miss[0]) <= UNIFORM_TOL for m in _miss)
+    return ("%d holes, one after every single %.3fs segment%s — the ring "
+            "cannot have lost something between every pair of segments it "
+            "wrote, so this is a segment length measured against the wrong "
+            "unit rather than a recording with %.1fs missing"
+            % (len(gaps), _steps[0],
+               " and all exactly %.3fs" % _miss[0] if _same else "",
+               sum(_miss)))
 
 
 def parse_gaps(raw) -> "list | None":
