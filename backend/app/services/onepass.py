@@ -150,46 +150,101 @@ def clean_path(clips_dir, upload_id, slot, key) -> Path:
     return d / ("clean-%s-%s-%s.mp4" % (int(upload_id), int(slot), key))
 
 
-def prune(clips_dir, *, max_age_days=None, max_gb=None) -> dict:
+def parse_name(path) -> "tuple[int, int] | None":
+    """(upload_id, slot) off a cache filename, or None.
+
+    The name is the only place that pairing lives -- the cache has no
+    database of its own, on purpose: a table that has to be kept in
+    step with a directory is two things to go wrong instead of one.
+    """
+    try:
+        _p = Path(path).stem.split("-")
+        if len(_p) >= 4 and _p[0] == "clean":
+            return int(_p[1]), int(_p[2])
+    except (ValueError, IndexError):
+        pass
+    return None
+
+
+def prune(clips_dir, *, max_age_days=None, max_gb=None,
+          priority=None) -> dict:
     """Keep the cache from growing without end. Never raises.
 
-    Age first, then size, newest kept: a swing being worked on now is
-    the one whose cache is worth the disk.
+    WHAT IT MUST NEVER TOUCH. Only `clean-*.mp4` under the cache's
+    own directory, which holds nothing but regenerable composites.
+    The recordings, the plotted coordinates and the produced clips
+    live elsewhere and are not regenerable -- a cache that can delete
+    those is not a cache, it is a bug with a retention policy.
+
+    PRIORITY FIRST, THEN LEAST RECENTLY USED. `priority(upload_id,
+    slot)` returns a group: 0 for a swing still being worked on, 1
+    for one that has moved on. A draft somebody is editing is worth
+    the disk; a clip that has been approved and broadcast is not
+    being edited again tonight, and if it is, the composite rebuilds
+    from the recordings. Within a group the oldest goes first, by
+    access time where the filesystem keeps it and modification time
+    otherwise -- "least recently used" means used, not written, and a
+    composite read by five edits has an mtime from the first.
+
+    Age is applied before either, because a fortnight-old composite
+    is not worth keeping whatever group it is in.
     """
     d = Path(clips_dir) / CLEAN_DIRNAME
-    out = {"removed": 0, "freed_bytes": 0, "kept": 0}
+    out = {"removed": 0, "freed_bytes": 0, "kept": 0, "kept_bytes": 0}
     if not d.exists():
         return out
     _age = (CLEAN_MAX_AGE_DAYS if max_age_days is None else max_age_days)
     _cap = (CLEAN_MAX_GB if max_gb is None else max_gb) * (1 << 30)
     try:
+        now = time.time()
         files = []
         for p in d.glob("clean-*.mp4"):
             try:
                 st = p.stat()
             except OSError:
                 continue
-            files.append((st.st_mtime, st.st_size, p))
-        now = time.time()
-        files.sort(reverse=True)          # newest first
-        total = 0
-        for mtime, size, p in files:
-            _old = _age > 0 and (now - mtime) > _age * 86400.0
-            _over = _cap > 0 and (total + size) > _cap
-            if _old or _over:
+            _used = max(getattr(st, "st_atime", 0) or 0, st.st_mtime)
+            _grp = 0
+            if priority is not None:
+                _ids = parse_name(p)
                 try:
-                    p.unlink()
-                    out["removed"] += 1
-                    out["freed_bytes"] += size
-                except OSError:
-                    pass
+                    _grp = int(priority(*_ids)) if _ids else 0
+                except Exception:  # noqa: BLE001
+                    _grp = 0
+            files.append({"path": p, "size": st.st_size, "used": _used,
+                          "group": _grp, "age": now - st.st_mtime})
+
+        def _drop(f, why):
+            try:
+                f["path"].unlink()
+                out["removed"] += 1
+                out["freed_bytes"] += f["size"]
+                log.debug("clean cache: dropped %s (%s)", f["path"].name, why)
+                return True
+            except OSError:
+                return False
+
+        _left = []
+        for f in files:
+            if _age > 0 and f["age"] > _age * 86400.0:
+                _drop(f, "older than %.0f days" % _age)
             else:
-                total += size
-                out["kept"] += 1
+                _left.append(f)
+        # Keep the most valuable first: lowest group, then most
+        # recently used. Everything past the cap goes.
+        _left.sort(key=lambda f: (f["group"], -f["used"]))
+        total = 0
+        for f in _left:
+            if _cap > 0 and (total + f["size"]) > _cap:
+                _drop(f, "over the %.1f GB cap" % (_cap / (1 << 30)))
+                continue
+            total += f["size"]
+            out["kept"] += 1
         out["kept_bytes"] = total
     except Exception as exc:  # noqa: BLE001
         log.debug("clean cache prune failed: %s", exc)
     return out
+
 
 
 # ── THE LAYERS, AS THEY GO DOWN THE PIPE ───────────────────────────

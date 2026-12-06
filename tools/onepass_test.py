@@ -27,8 +27,8 @@ own, before ffmpeg read any of it.
 """
 import os
 import sys
-import tempfile
 import time
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +114,49 @@ with tempfile.TemporaryDirectory() as _d:
     out = OP.prune(_d, max_age_days=0, max_gb=0.003)   # 3 MB, i.e. 3 files
     ok_("...and the newest are kept when the cap bites",
         out["kept"] == 3 and out["removed"] == 3, "%r" % out)
+
+# ── 3b. PRIORITY FIRST, THEN LEAST RECENTLY USED ────────────────────
+#
+# A draft somebody is editing is worth the disk. A clip that has been
+# approved and broadcast is not being edited again tonight, and if it
+# is, the composite rebuilds from the recordings -- which is the
+# whole point of it being a cache.
+with tempfile.TemporaryDirectory() as _d:
+    for _uid in (10, 11, 20, 21):
+        _p = OP.clean_path(_d, _uid, 0, "%016x" % _uid)
+        _p.write_bytes(b"0" * 1_000_000)
+        os.utime(_p, (time.time() - _uid, time.time() - _uid))
+    _pri = (lambda u, s: 0 if u < 20 else 1)
+    _out = OP.prune(_d, max_age_days=0, max_gb=0.002, priority=_pri)
+    _kept = sorted(OP.parse_name(p)[0]
+                   for p in (Path(_d) / OP.CLEAN_DIRNAME).glob("*.mp4"))
+    ok_("the swings still being edited keep their composites",
+        _kept == [10, 11], "kept %r" % _kept)
+    ok_("...and the finished ones are evicted first", _out["removed"] == 2)
+    # WITHIN a group it is the least recently used that goes, and
+    # "used" means read, not written: a composite five edits have
+    # read still has the mtime of the first one.
+    ok_("the pairing comes off the filename, with no second table",
+        OP.parse_name("/x/_clean/clean-2081-3-abcd.mp4") == (2081, 3))
+    ok_("...and anything else is not a cache file",
+        OP.parse_name("/x/_clean/final-2081.mp4") is None)
+
+# ── 3c. AND IT CANNOT REACH ANYTHING IRREPLACEABLE ──────────────────
+#
+# The recordings, the plotted coordinates and the produced clips are
+# not regenerable. A cache that can delete those is not a cache.
+with tempfile.TemporaryDirectory() as _d:
+    _keep = [Path(_d) / "d3prod-2081-x-0.mp4", Path(_d) / "recording.mp4"]
+    for _k in _keep:
+        _k.write_bytes(b"0" * 1_000_000)
+    _c = OP.clean_path(_d, 1, 0, "f" * 16)
+    _c.write_bytes(b"0" * 1_000_000)
+    os.utime(_c, (time.time() - 99 * 86400,) * 2)
+    OP.prune(_d, max_age_days=1, max_gb=0)
+    ok_("pruning never touches anything outside its own directory",
+        all(k.exists() for k in _keep))
+    ok_("...and does remove the composite it was asked about",
+        not _c.exists())
     ok_("pruning an absent cache is not an error",
         OP.prune(Path(_d) / "nope")["removed"] == 0)
 
