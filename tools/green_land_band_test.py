@@ -186,6 +186,7 @@ ok_("...and the green frame it picks is the same real instant",
 # AND THE SCREEN SAYS SO. The arithmetic being right is not the same
 # as anybody being able to tell, which is the whole reason this
 # caption exists.
+_SRC_A = (ROOT / "backend/app/routers/admin.py").read_text()
 ok_("the caption prints the strike's real-world instant",
     "_m.tee_at" in PAGE and "on the tee" in PAGE)
 ok_("...and the instant of the green frame it mapped to",
@@ -207,7 +208,6 @@ ok_("...and a within-frame difference reads as the same instant",
     "the same instant, to the frame" in PAGE)
 ok_("...and the shout names what it would mean",
     "clock skew between the two rigs" in PAGE)
-_SRC_A = (ROOT / "backend/app/routers/admin.py").read_text()
 ok_("the instants come from each camera's own first-frame stamp",
     "_d3_first_frame_instants(db, row)" in _SRC_A
     and '"clock_gap_sec"' in _SRC_A)
