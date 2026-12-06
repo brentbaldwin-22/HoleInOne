@@ -24,6 +24,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from . import tracer_style
+
 log = logging.getLogger("golfreelz.ai_tracer")
 
 try:
@@ -3067,6 +3069,10 @@ class _TracerLayers:
     ends up spanning hundreds.
     """
 
+    #: Read by the single pass to decide whether to make a screen
+    #: layer at all. See `_BroadcastLayers.has_glow`.
+    has_glow = True
+
     def __init__(self, h, w, pts_i, frames, full_n, base):
         self.ok = False
         if not HAS_NP or len(pts_i) < 2:
@@ -3395,6 +3401,243 @@ class _TracerLayers:
         # And the core, with both halves of the alpha already folded in.
         roi[:] = (roi.astype(np.float32) * self.inv[ry0:ry1, rx0:rx1]
                   + self.premult[ry0:ry1, rx0:rx1]).astype(np.uint8)
+
+
+class _BroadcastLayers:
+    """One tapered ribbon, filled, straight alpha. No blur, no screen.
+
+    WHAT TELEVISED COVERAGE ACTUALLY DRAWS: a single saturated band
+    that is thick at the clubface and narrows to a few pixels at the
+    ball, slightly transparent, antialiased, fading in over the first
+    stretch so it does not sprout from the club as a hard-edged bar.
+    No halo and no white inner core.
+
+    WHY IT IS CHEAP, which is the other reason it exists. The glow
+    is screened, and a screen blend cannot be done in yuv -- black
+    there is Y=16 U=128 V=128, not zero, so an empty layer brightens
+    the picture instead of leaving it alone. Going out to planar RGB
+    and back is 5.23s of the glow's 12.90s, and the blend itself is
+    the other 7.7s. A ribbon is ONE alpha layer over yuv420, which
+    is the compositor the core already uses and the cheapest overlay
+    ffmpeg has.
+
+    THE GEOMETRY IS NOT ITS BUSINESS. Same points, same frames, same
+    `full_n`, same breaks at a clipped apex, and the taper and the
+    fade are anchored to the FULL line exactly as `_core_t` and
+    `_fade` are -- so a point's appearance still does not depend on
+    how far the tip has got, and the reveal is unchanged.
+
+    REBUILT PER FRAME RATHER THAN EXTENDED, which is the one place
+    this is less clever than `_TracerLayers`. A ribbon's two edges
+    are offset curves, so an incrementally added quad shares an
+    antialiased edge with the one before it and the seam shows where
+    they blend twice. Refilling the visible prefix avoids that
+    entirely, and it is affordable because a fill is proportional to
+    the band's area and the band is thin: measured at well under
+    what one Gaussian blur of the same box costs.
+    """
+
+    __slots__ = ("ok", "style", "bgr", "full_n", "pad", "x0", "y0", "x1",
+                 "y1", "shift", "frames", "hw0", "hw1", "opacity",
+                 "fade_frac", "fade_floor", "mask", "_rgba", "_n", "_runs")
+
+    #: There is nothing to screen, so the single pass must not make a
+    #: screen layer at all. An empty one still costs the blend.
+    has_glow = False
+
+    def __init__(self, h, w, pts_i, frames, full_n, base, style):
+        self.ok = False
+        if not HAS_NP or len(pts_i) < 2:
+            return
+        self.style = style
+        self.bgr = tuple(int(c) for c in style.get("bgr", TRACER_CORE_BGR))
+        self.opacity = float(style.get("opacity", 0.9))
+        self.fade_frac = max(1e-3, float(style.get("fade_frac", 0.22)))
+        self.fade_floor = float(style.get("fade_floor", 0.10))
+        self.full_n = full_n if (full_n and full_n > 1) else len(pts_i)
+        self.hw0, self.hw1 = tracer_style.scaled(style, h)
+        # Padding is the widest the band gets, plus room for the
+        # antialiased edge. Much less than the glow needs, which is
+        # why this box is smaller and the overlay cheaper again.
+        self.pad = int(math.ceil(max(self.hw0, self.hw1))) + 4
+        xs = [p[0] for p in pts_i]
+        ys = [p[1] for p in pts_i]
+        self.x0 = max(0, min(xs) - self.pad)
+        self.y0 = max(0, min(ys) - self.pad)
+        self.x1 = min(w, max(xs) + self.pad)
+        self.y1 = min(h, max(ys) + self.pad)
+        # Even sides: see `_TracerLayers`. ffmpeg's `crop` rounds down
+        # to even in a yuv420 chain and then refuses the mismatch.
+        self.x1 -= (self.x1 - self.x0) % 2
+        self.y1 -= (self.y1 - self.y0) % 2
+        if self.x1 <= self.x0 or self.y1 <= self.y0:
+            return
+        H, W = self.y1 - self.y0, self.x1 - self.x0
+        self.shift = np.array([(p[0] - self.x0, p[1] - self.y0)
+                               for p in pts_i], dtype=np.float64)
+        self.frames = list(frames)
+        self.mask = np.zeros((H, W), np.uint8)
+        self._rgba = np.zeros((H, W, 4), np.uint8)
+        self._rgba[:, :, 0] = self.bgr[0]
+        self._rgba[:, :, 1] = self.bgr[1]
+        self._rgba[:, :, 2] = self.bgr[2]
+        self._n = -1
+        self._runs = None
+        self.ok = True
+
+    # ── a point's fixed appearance, anchored to the whole line ─────
+    def _frac(self, i):
+        return max(0.0, min(1.0, i / float(self.full_n - 1)))
+
+    def _hw(self, i):
+        f = self._frac(i)
+        return self.hw0 + (self.hw1 - self.hw0) * f
+
+    def _alpha(self, i):
+        f = self._frac(i)
+        _fade = (1.0 if f >= self.fade_frac
+                 else self.fade_floor
+                 + (1.0 - self.fade_floor) * (f / self.fade_frac))
+        return max(0.0, min(1.0, self.opacity * _fade))
+
+    def _abucket(self, i):
+        # THE BODY GETS EXACTLY THE CONFIGURED OPACITY. Quantising
+        # the final alpha made 0.90 come out 0.875, so the number in
+        # the style was not the number on the screen -- a setting
+        # that lies by 3% is worse than one that is not offered.
+        # Only the fade ramp is bucketed, into eight levels: fewer
+        # and it beads, more and each band is a separate fill.
+        f = self._frac(i)
+        if f >= self.fade_frac:
+            return self.opacity
+        _fd = round((self.fade_floor + (1.0 - self.fade_floor)
+                     * (f / self.fade_frac)) * 8) / 8.0
+        return self.opacity * _fd
+
+    def _contiguous(self):
+        """Index spans with no gap in them, built once.
+
+        The same rule every other path uses: more than two frames
+        between samples is the clipped apex, and a band drawn across
+        it is the flat bar along the top of the screen.
+        """
+        if self._runs is None:
+            out, cur = [], [0]
+            for i in range(1, len(self.shift)):
+                if self.frames[i] - self.frames[i - 1] > 2:
+                    out.append(cur)
+                    cur = [i]
+                else:
+                    cur.append(i)
+            out.append(cur)
+            self._runs = [r for r in out if len(r) >= 2]
+        return self._runs
+
+    def _edges(self, span):
+        """The band's two offset curves across one span of indices.
+
+        The normal at a vertex is taken from a central difference, so
+        the band's edges turn with the path instead of kinking at
+        every sample.
+        """
+        p = self.shift[span]
+        d = np.empty_like(p)
+        if len(p) > 2:
+            d[1:-1] = p[2:] - p[:-2]
+        d[0] = p[1] - p[0]
+        d[-1] = p[-1] - p[-2]
+        _len = np.hypot(d[:, 0], d[:, 1])
+        _len[_len < 1e-9] = 1e-9
+        nx, ny = -d[:, 1] / _len, d[:, 0] / _len
+        hw = np.array([self._hw(i) for i in span], dtype=np.float64)
+        left = np.stack((p[:, 0] + nx * hw, p[:, 1] + ny * hw), axis=1)
+        right = np.stack((p[:, 0] - nx * hw, p[:, 1] - ny * hw), axis=1)
+        return left, right
+
+    def _bake(self, n):
+        """Refill the mask for the first `n` points."""
+        n = max(0, min(int(n), len(self.shift)))
+        if n == self._n:
+            return
+        self._n = n
+        # Only what has been drawn can need erasing, and the prefix
+        # only grows, so its own box covers everything from before.
+        self.mask[:] = 0
+        if n < 2:
+            return
+        # Ascending alpha, so where two bands touch the brighter wins
+        # -- the rule the existing fade map already follows.
+        _jobs = []
+        for run in self._contiguous():
+            _sp = [i for i in run if i < n]
+            if len(_sp) < 2:
+                continue
+            # Split into alpha buckets, overlapping one vertex so the
+            # bands meet instead of leaving a wedge between them.
+            _start = 0
+            for _k in range(1, len(_sp) + 1):
+                _end = _k == len(_sp)
+                if _end or self._abucket(_sp[_k]) != self._abucket(
+                        _sp[_start]):
+                    _seg = _sp[_start:_k + (0 if _end else 1)]
+                    if len(_seg) >= 2:
+                        _jobs.append((self._abucket(_sp[_start]), _seg))
+                    _start = _k - 1 if not _end else _k
+        for _a, _seg in sorted(_jobs, key=lambda j: j[0]):
+            left, right = self._edges(_seg)
+            poly = np.concatenate((left, right[::-1]), axis=0)
+            # Eight fractional bits. Integer vertices make a fill's
+            # edge step by a whole pixel, which on a near-vertical
+            # band is exactly where the eye looks.
+            cv2.fillPoly(self.mask,
+                         [np.round(poly * 8.0).astype(np.int32)],
+                         int(round(_a * 255)), cv2.LINE_AA, 3)
+
+    # ── the two shapes the rest of the pipeline asks for ───────────
+    def glow_bytes(self, n):
+        """There is no glow. `has_glow` is the test; this is the net."""
+        return None
+
+    def core_bytes(self, n, out=None):
+        """The ribbon as straight-alpha BGRA, for one `overlay`."""
+        if not self.ok:
+            return None
+        self._bake(n)
+        self._rgba[:, :, 3] = self.mask
+        return self._rgba
+
+    def draw(self, img, n):
+        """The same picture, composited onto a decoded frame."""
+        if not self.ok or n < 2:
+            return
+        self._bake(n)
+        H, W = self.mask.shape[:2]
+        _xs = self.shift[:n, 0]
+        _ys = self.shift[:n, 1]
+        rx0 = max(0, int(_xs.min()) - self.pad)
+        ry0 = max(0, int(_ys.min()) - self.pad)
+        rx1 = min(W, int(_xs.max()) + self.pad)
+        ry1 = min(H, int(_ys.max()) + self.pad)
+        if rx1 <= rx0 or ry1 <= ry0:
+            return
+        roi = img[self.y0 + ry0:self.y0 + ry1, self.x0 + rx0:self.x0 + rx1]
+        a = (self.mask[ry0:ry1, rx0:rx1].astype(np.float32)
+             / 255.0)[..., None]
+        _col = np.array(self.bgr, dtype=np.float32)
+        roi[:] = (roi.astype(np.float32) * (1.0 - a) + _col * a
+                  ).astype(np.uint8)
+
+
+def make_tracer_layers(h, w, pts_i, frames, full_n, base, style=None):
+    """The layer object for a style. ONE PLACE DECIDES.
+
+    Both the frame loop and the single pass call this, so a style is
+    not something one of them can be drawing while the other is not.
+    """
+    _st = style if isinstance(style, dict) else tracer_style.get(style)
+    if _st.get("kind") == "broadcast":
+        return _BroadcastLayers(h, w, pts_i, frames, full_n, base, _st)
+    return _TracerLayers(h, w, pts_i, frames, full_n, base)
 
 
 def _draw_dashed_tracer(
@@ -5557,6 +5800,7 @@ def render_tracer_video(
     projected_frames: set | None = None,
     layers_only: bool = False,
     size_hint: "tuple[int, int, float] | None" = None,
+    style: "str | dict | None" = None,
 ) -> dict:
     """Render an MP4 of the source video with a progressive dashed
     tracer line overlaid.
@@ -5614,6 +5858,16 @@ def render_tracer_video(
         "fps": None,
         "saved_path": None,
     }
+    # ── WHICH TRACER, RESOLVED ONCE ───────────────────────────────
+    #
+    # The caller may name a style, hand one over whole, or say
+    # nothing and get the deployment's own. Resolved here so the
+    # frame loop and the layers branch below cannot end up drawing
+    # two different lines from the same call.
+    _style = (style if isinstance(style, dict)
+              else (tracer_style.get(style) if style
+                    else tracer_style.current()))
+    info["style"] = _style.get("name")
 
     if not HAS_CV:
         info["error"] = "opencv not installed"
@@ -6710,13 +6964,15 @@ def render_tracer_video(
     # line is shown on a given frame, lifted out so both callers read
     # it from one place.
     if layers_only:
-        _lay = (_TracerLayers(
+        _lay = (make_tracer_layers(
             height, width,
             [(int(round(x)), int(round(y))) for _f, x, y in smoothed_points],
             [f for f, _x, _y in smoothed_points],
-            len(smoothed_points), max(3.5, height * 0.008))
+            len(smoothed_points), max(3.5, height * 0.008), _style)
             if smoothed_points else None)
         info["layers"] = _lay if (_lay is not None and _lay.ok) else None
+        info["style"] = _style.get("name")
+        info["has_glow"] = bool(getattr(_lay, "has_glow", True))
         info["visible_count"] = (
             lambda f: _visible_count(f, smoothed_points, reveal_sched))
         info["points"] = len(smoothed_points)
@@ -6840,13 +7096,14 @@ def render_tracer_video(
                 # be built, so a shape nobody anticipated costs speed
                 # rather than the tracer.
                 if _tlayers is None and smoothed_points:
-                    _tlayers = _TracerLayers(
+                    _tlayers = make_tracer_layers(
                         height, width,
                         [(int(round(x)), int(round(y)))
                          for _f, x, y in smoothed_points],
                         [f for f, _x, _y in smoothed_points],
                         len(smoothed_points),
                         max(3.5, height * 0.008),
+                        _style,
                     )
                 if _tlayers is not None and _tlayers.ok:
                     _tlayers.draw(frame, len(visible))

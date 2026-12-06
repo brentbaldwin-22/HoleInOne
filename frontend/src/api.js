@@ -639,6 +639,16 @@ export const api = {
       adminPassword: key,
       timeoutMs: 10 * 60_000,
     }),
+  // The same swing through the same pipeline with three different
+  // tracers. Longer than comparePipelines: three productions rather
+  // than two, and the first pays for the shared clean composite.
+  compareTracerStyles: (key, uploadId, slot, styles) =>
+    request(`/api/admin/long-uploads/${uploadId}/compare-tracer-styles`, {
+      method: "POST",
+      body: { slot, ...(styles ? { styles } : {}) },
+      adminPassword: key,
+      timeoutMs: 15 * 60_000,
+    }),
   flowCuts: (key, { uploadId = 0, produced = "", limit = 80,
                     offset = 0, day = "", zone = null } = {}) => {
     const p = new URLSearchParams({ limit, offset });

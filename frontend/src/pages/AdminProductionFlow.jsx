@@ -508,6 +508,10 @@ export default function AdminProductionFlow() {
   const [cmp, setCmp] = useState(null);      // the result, or null
   const [cmpBusy, setCmpBusy] = useState(null);  // which cut is running
   const [cmpErr, setCmpErr] = useState(null);
+  // The tracer-style bake-off: same swing, same pipeline, three lines.
+  const [sty, setSty] = useState(null);
+  const [styBusy, setStyBusy] = useState(null);
+  const [styErr, setStyErr] = useState(null);
   // WHICH RECORDING'S GREEN IS BEING LOOKED AT. The raw row, because
   // the dialog only needs its id and the clip's length.
   const [restFor, setRestFor] = useState(null);
@@ -1579,6 +1583,33 @@ export default function AdminProductionFlow() {
               }}>
         {cmpBusy === k.id ? "producing both…" : "⇄ compare pipelines"}
       </button>
+      {/* ── COMPARE TRACER STYLES ───────────────────────────────
+          Three productions of this swing through the SAME pipeline,
+          differing only in the line drawn on it: the glow we ship,
+          and two tapered broadcast ribbons. Longer than the pipeline
+          comparison, and the first of the three pays for the clean
+          composite the other two read. */}
+      <button type="button" className="btn ghost small"
+              style={{ marginTop: 5, width: "100%" }}
+              disabled={!!styBusy || !!cmpBusy}
+              title={"Produce this swing three times through the single "
+                     + "pass with three different tracers — the current "
+                     + "glow and two tapered broadcast styles — and show "
+                     + "them together with what each costs. Nothing is "
+                     + "overwritten and nothing is saved. Press it twice: "
+                     + "the first run writes the shared clean composite, "
+                     + "so only the second has all three on a cache hit."}
+              onClick={async () => {
+                setStyBusy(k.id); setStyErr(null); setSty(null);
+                try {
+                  setSty(await api.compareTracerStyles(
+                    adminPassword, k.long_upload_id, k.idx));
+                } catch (e) {
+                  setStyErr(e?.message || String(e));
+                } finally { setStyBusy(null); }
+              }}>
+        {styBusy === k.id ? "drawing three…" : "✎ compare tracer styles"}
+      </button>
       {k.produce_error && (
         <div className="tiny err-text" style={{ marginTop: 4 }}>
           {k.produce_error}
@@ -2479,6 +2510,92 @@ export default function AdminProductionFlow() {
       {/* ── BOTH PIPELINES, SIDE BY SIDE ──────────────────────────
           A temporary diagnostic, and it says so. Neither of these
           videos is the Draft Produced one; neither was saved. */}
+      {(sty || styErr) && (
+        <div onClick={() => { setSty(null); setStyErr(null); }}
+             style={{ position: "fixed", inset: 0, zIndex: 86,
+                      background: "rgba(0,0,0,0.7)", display: "flex",
+                      alignItems: "center", justifyContent: "center",
+                      padding: 10 }}>
+          <div onClick={(e) => e.stopPropagation()} className="card"
+               style={{ width: "100%", maxWidth: 1700, maxHeight: "96vh",
+                        overflow: "auto", margin: 0 }}>
+            <div className="row" style={{ justifyContent: "space-between",
+                                          marginBottom: 6 }}>
+              <div className="small"><b>Compare tracer styles</b>{" "}
+                {sty && (
+                  <span className="muted tiny">
+                    #{sty.upload_id} swing {sty.slot + 1}
+                    {sty.current && `  ·  this server draws: ${sty.current}`}
+                  </span>
+                )}
+              </div>
+              <button type="button" className="btn ghost"
+                      style={{ width: "auto" }}
+                      onClick={() => { setSty(null); setStyErr(null); }}>
+                Close ✕
+              </button>
+            </div>
+            {styErr && <div className="card err-text small">{styErr}</div>}
+            {sty && (
+              <>
+                <div className="tiny muted" style={{ marginBottom: 8 }}>
+                  {sty.note}
+                </div>
+                <div style={{ display: "grid", gap: 10,
+                              gridTemplateColumns:
+                                `repeat(${Math.max(1,
+                                  (sty.styles || []).length)}, 1fr)` }}>
+                  {(sty.styles || []).map((sr) => (
+                    <div key={sr.name}>
+                      <div className="small" style={{ marginBottom: 4 }}>
+                        <b>{sr.label || sr.name}</b>
+                        {sr.ok && (
+                          <>
+                            <span className="muted">
+                              {"  "}{sr.seconds}s
+                              {sr.cache && `  ·  ${sr.cache}`}
+                              {sr.layers != null
+                                && `  ·  ${sr.layers} layer(s)`}
+                            </span>
+                            {/* AGAINST THE GLOW, which is the only
+                                comparison anyone is making here. */}
+                            {sr.vs_glow_pct != null && (
+                              <span className={sr.vs_glow_pct > 0
+                                ? "ok-text" : "err-text"}>
+                                {"  "}{sr.vs_glow_pct > 0 ? "−" : "+"}
+                                {Math.abs(sr.vs_glow_pct)}% vs glow
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                      {sr.ok ? (
+                        <>
+                          <video src={sr.url} controls preload="metadata"
+                                 style={{ width: "100%", background: "#000",
+                                          borderRadius: 6 }} />
+                          <div className="row" style={{ gap: 4,
+                                                        marginTop: 4 }}>
+                            {(sr.stills || []).map((f) => (
+                              <img key={f} alt="" src={`${sty.url_base}/${f}`}
+                                   style={{ width: "calc(50% - 2px)",
+                                            borderRadius: 4 }} />
+                            ))}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="card err-text tiny">
+                          {sr.why || "this style did not render"}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
       {(cmp || cmpErr) && (
         <div onClick={() => { setCmp(null); setCmpErr(null); }}
              style={{ position: "fixed", inset: 0, zIndex: 85,

@@ -133,7 +133,16 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
     vc = (tracer or {}).get("visible_count")
     if L is not None and vc is not None:
         _lw, _lh = L.x1 - L.x0, L.y1 - L.y0
-        _zg, _zc = _zero(_lw * _lh * 3), _zero(_lw * _lh * 4)
+        # ── NO GLOW MEANS NO SCREEN LAYER, NOT AN EMPTY ONE ───────
+        #
+        # A broadcast tracer is one filled ribbon with straight
+        # alpha. Piping an all-zero glow beside it and screening it
+        # would be a no-op on the picture and would still cost the
+        # whole blend -- 12.90s of a 23.61s render, which is the
+        # entire reason the style exists. So the layer is not made.
+        _has_glow = bool(getattr(L, "has_glow", True))
+        _zg = _zero(_lw * _lh * 3) if _has_glow else b""
+        _zc = _zero(_lw * _lh * 4)
         _cbuf = {}
 
         def _glow(i, _L=L, _vc=vc, _z=_zg, _f0=_tee_f0):
@@ -155,9 +164,12 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
             _cbuf["b"] = _a
             return _a.tobytes()
 
-        layers.append(onepass.Layer("screen", L.x0, L.y0, _lw, _lh, _glow))
+        if _has_glow:
+            layers.append(
+                onepass.Layer("screen", L.x0, L.y0, _lw, _lh, _glow))
         layers.append(onepass.Layer("over", L.x0, L.y0, _lw, _lh, _core))
         rep["tracer_box"] = [int(L.x0), int(L.y0), int(_lw), int(_lh)]
+        rep["tracer_glow"] = _has_glow
         rep["tee_first_frame"] = _tee_f0
     if comet_points and _green_frames:
         from .green_flight import comet_layer_frames

@@ -43726,6 +43726,145 @@ def email_send_templates(
     }
 
 
+@router.post("/long-uploads/{upload_id}/compare-tracer-styles")
+def compare_tracer_styles(upload_id: int, payload: dict = Body(default={}),
+                          db: Session = Depends(get_db)):
+    """The same swing, the same pipeline, three tracers.
+
+    WHAT THIS IS FOR. The glow is 12.90s of a 23.61s render on one
+    core, because a screen blend has to leave yuv and come back.
+    A tapered ribbon is one alpha layer. Whether it also looks more
+    like televised coverage is a question about pictures, so this
+    makes the pictures.
+
+    EVERYTHING BUT THE STYLE IS HELD STILL. One reading of the
+    swing's geometry, one set of boundaries, one comet, one set of
+    panels, the single pass in every case. The flight path, the
+    reveal schedule and the cutover are not style's business and
+    are not touched.
+
+    THE FIRST ROW PAYS FOR THE CACHE. The clean composite is the
+    picture WITHOUT the tracer, so all three styles share one -- the
+    first run writes it and the other two read it. Press the button
+    a second time and all three are hits, which is the comparison
+    worth reading. Said on the panel rather than hidden by
+    re-running things here.
+
+    IT WRITES NOTHING. Three files under `_compare/`, swept after a
+    day. No clip row, no swing record, no production status.
+    """
+    from ..services import pipeline_compare as _cmp
+    from ..services import tracer_style as _ts
+    from ..services.produce_onepass import build_clip as _build
+
+    row = db.get(LongVideoUpload, upload_id)
+    if not row:
+        raise HTTPException(404, "long upload not found")
+    _slot = int(payload.get("slot") or 0)
+    _sw = next((s for s in ((row.edit_metrics or {}).get("swings") or [])
+                if int(s.get("idx", -1)) == _slot), None)
+    if _sw is None:
+        raise HTTPException(404, "no swing %d on this recording" % _slot)
+    _want = payload.get("styles") or ["glow", "broadcast-orange",
+                                      "broadcast-blue"]
+    _want = [n for n in _want if n in _ts.STYLES][:4]
+    if not _want:
+        raise HTTPException(400, "no known tracer style was asked for")
+
+    src_path = _local_tee(row)
+    if not src_path or not Path(src_path).exists():
+        raise HTTPException(409, "this recording's tee video is gone")
+    green_path = _local_green(row)
+    green_path = green_path if (green_path and Path(green_path).exists()) \
+        else None
+
+    _dir = _cmp.compare_dir(CLIPS_DIR)
+    _cmp.sweep(CLIPS_DIR)
+    _tok = secrets.token_hex(3)
+    try:
+        _inp = _compare_inputs(db, row, _sw, _slot, src_path, green_path)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            409, "could not work out this swing's geometry: %s" % exc)
+    if not _inp.get("pts"):
+        raise HTTPException(
+            409, "this swing has no ball track near its strike, so there "
+                 "is no tracer to compare — plot one in the edit wizard "
+                 "first")
+
+    out = {"ok": True, "upload_id": row.id, "slot": _slot,
+           "styles": [], "current": _ts.current().get("name"),
+           "note": ("One swing, one pipeline, three tracers. Everything "
+                    "but the line itself is identical. The first style "
+                    "run writes the shared clean composite and the rest "
+                    "read it, so press this twice: the second press is "
+                    "the one where all three are cache hits.")}
+
+    for _name in _want:
+        _st = _ts.get(_name)
+        _path = _dir / ("sty-%d-%d-%s-%s.mp4"
+                        % (row.id, _slot, _tok, _name))
+        # THE SAME CALL, ONE ARGUMENT DIFFERENT. Re-deriving the
+        # geometry per style costs well under a second and means
+        # there is no second code path for a style to diverge down.
+        _tr = render_tracer_video(
+            src_path, None, _inp["ball"], _inp["impact"], _inp["pts"],
+            layers_only=True,
+            size_hint=(_inp["w"], _inp["h"], _inp["fps"]), style=_st)
+        if not _tr.get("ok"):
+            out["styles"].append({"name": _name, "label": _st.get("label"),
+                                  "ok": False,
+                                  "why": _tr.get("error") or "no layers"})
+            continue
+        _t = time.monotonic()
+        _op = _build(
+            out_path=_path, tee_src=src_path, tee_start=_inp["t0"],
+            tee_dur=_inp["tee_dur"], green_src=green_path,
+            green_start=_inp["g0"], green_dur=_inp["green_sec"],
+            fps=_inp["fps"], width=_inp["w"], height=_inp["h"],
+            tracer=_tr, comet_points=_inp["comet"],
+            comet_first_frame=_inp["comet_first"],
+            panels_dir=_dir / ("panels-%s-%s" % (_tok, _name)),
+            panel_spec=_inp["panels"], audio_src=src_path,
+            audio_start=_inp["t0"], clean_dir=CLIPS_DIR,
+            upload_id=row.id, slot=_slot, force=True)
+        _sec = round(time.monotonic() - _t, 2)
+        _row = {"name": _name, "label": _st.get("label"),
+                "ok": bool(_op.get("ok")), "seconds": _sec,
+                "cache": _op.get("cache"),
+                "layers": _op.get("layers"),
+                "glow": _op.get("tracer_glow"),
+                "draw_sec": _op.get("draw_sec"),
+                "why": _op.get("why") or _op.get("error")}
+        if _op.get("ok"):
+            _row["probe"] = _cmp.probe(_path)
+            _row["url"] = ("%s/uploads/clips/%s/%s"
+                           % (settings.app_base_url, _cmp.COMPARE_DIRNAME,
+                              _path.name))
+            # A frame where the line is well under way, and one just
+            # before the cutover: a tracer is a moving picture and a
+            # single still flatters whichever style has the bolder
+            # colour.
+            _c = float(_inp["tee_dur"])
+            _at = [max(0.0, _c * 0.45), max(0.0, _c - 0.08)]
+            _row["stills_at"] = [round(x, 3) for x in _at]
+            _row["stills"] = _cmp.stills(_path, _dir, _at,
+                                         "sty-%s-%s" % (_tok, _name))
+        out["styles"].append(_row)
+
+    out["url_base"] = ("%s/uploads/clips/%s"
+                       % (settings.app_base_url, _cmp.COMPARE_DIRNAME))
+    _okr = [r for r in out["styles"] if r.get("ok")]
+    _base = next((r for r in _okr if r["name"] == "glow"), None)
+    if _base and _base.get("seconds"):
+        for r in _okr:
+            if r is not _base and r.get("seconds"):
+                r["vs_glow_pct"] = round(
+                    100.0 * (_base["seconds"] - r["seconds"])
+                    / _base["seconds"], 1)
+    return out
+
+
 @router.post("/long-uploads/{upload_id}/compare-pipelines")
 def compare_pipelines(upload_id: int, payload: dict = Body(default={}),
                       db: Session = Depends(get_db)):
