@@ -142,9 +142,19 @@ ok_("the scan reports both", '"band_from": _band_from' in _src
 ok_("...declared before anything can fail",
     _src.index("_band_from = None")
     < _src.index("_a, _b, _map = _green_land_band("))
-ok_("and the caption prints where the strike mapped to",
-    "the strike maps to green f" in PAGE
-    and "out.band_from" in PAGE)
+# BOTH ENDS OF THE MAPPING, which is the point of the caption. It
+# used to print only where the strike LANDED, so the one arithmetic
+# anybody would check -- tee frame over tee fps, less the delta --
+# needed a second dialog to do. The wording moved when the strike's
+# own frame was added; what is pinned is that both frames and both
+# clock readings are on it.
+ok_("the caption names the frame the strike is on",
+    "the strike is tee f" in PAGE and "_m.tee_frame" in PAGE)
+ok_("...and the green frame it maps to",
+    "it maps to green f" in PAGE and "_m.green_frame" in PAGE)
+ok_("...with both clock readings, so the offset can be checked",
+    "_m.tee_sec" in PAGE and "_m.green_sec" in PAGE)
+ok_("...on the band the scan actually ran", "out.band_from" in PAGE)
 ok_("...naming the gap maps separately from the offset",
     "between the cameras" in PAGE
     and "footage the " in PAGE and "ring never wrote" in PAGE)
