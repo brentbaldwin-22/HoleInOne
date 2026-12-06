@@ -15324,6 +15324,21 @@ def _green_map_detail(db, row, tee_sec, green_sec, gfps, clamped,
             if _g_at else None,
             "clock_gap_sec": (round((_g_at - _t_at).total_seconds(), 3)
                               if (_t_at and _g_at) else None),
+            # ── ONE FRAME IS NOT SKEW ─────────────────────────────
+            #
+            # The green answer is a FRAME, so it is the nearest frame
+            # at or after the instant: up to one frame period of
+            # rounding, by construction, on a perfectly synced pair.
+            # I shipped a warning that fired at 2ms and it cried
+            # "THESE DO NOT MATCH, 0.017s apart" on a 60fps green --
+            # which is 1.02 frames. A diagnostic that flags correct
+            # behaviour teaches people to ignore it, and this one had
+            # exactly one job.
+            #
+            # Anything inside a frame is quantisation. Beyond it the
+            # two cameras really do disagree about when now is.
+            "clock_tolerance_sec": (round(1.0 / float(gfps), 4)
+                                    if gfps else None),
             # ── THE END THE MAPPING STARTS FROM ───────────────────
             #
             # The caption named where the strike LANDED on the green

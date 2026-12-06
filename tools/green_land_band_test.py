@@ -192,6 +192,21 @@ ok_("...and the instant of the green frame it mapped to",
     "_m.green_at" in PAGE)
 ok_("...and shouts when the two do not match, which is clock skew",
     "THESE DO NOT MATCH" in PAGE and "clock_gap_sec" in PAGE)
+# ── ONE FRAME IS NOT SKEW ───────────────────────────────────────────
+#
+# The green answer is a FRAME, so it is the nearest frame at or after
+# the instant: up to one frame period of rounding, by construction,
+# on a perfectly synced pair. I shipped the warning at a 2ms
+# threshold and it cried "THESE DO NOT MATCH, 0.017s apart" on a
+# 60fps green -- 1.02 frames, which is the arithmetic working. A
+# diagnostic that flags correct behaviour teaches people to ignore
+# it, and this one has exactly one job.
+ok_("the tolerance is one green frame, not a fixed millisecond count",
+    "clock_tolerance_sec" in PAGE and "1.0 / float(gfps)" in _SRC_A)
+ok_("...and a within-frame difference reads as the same instant",
+    "the same instant, to the frame" in PAGE)
+ok_("...and the shout names what it would mean",
+    "clock skew between the two rigs" in PAGE)
 _SRC_A = (ROOT / "backend/app/routers/admin.py").read_text()
 ok_("the instants come from each camera's own first-frame stamp",
     "_d3_first_frame_instants(db, row)" in _SRC_A

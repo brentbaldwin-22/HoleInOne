@@ -3416,10 +3416,12 @@ export function ClickToPlotModal({
         ? ` · strike at ${String(_m.tee_at).slice(11, 23)} on the tee`
           + ` clock → the green frame at ${
               String(_m.green_at || "").slice(11, 23)}`
-          + (Math.abs(Number(_m.clock_gap_sec || 0)) >= 0.002
+          + (Math.abs(Number(_m.clock_gap_sec || 0))
+             > Number(_m.clock_tolerance_sec || 0) + 1e-6
               ? ` — THESE DO NOT MATCH, ${
-                  Number(_m.clock_gap_sec).toFixed(3)}s apart`
-              : "")
+                  Number(_m.clock_gap_sec).toFixed(3)}s apart,`
+                + " which is clock skew between the two rigs"
+              : " — the same instant, to the frame")
         : "";
       const _where = _m
         ? (_m.tee_frame != null
