@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""The landing scan looks at the flight, and says where it looked.
+
+#2071: the operator is parked on green f7716 and the scan reports
+"2000 dots over f3876–f4099 ... stopped at the 2000-dot cap,
+f4099–f4776 not scanned". Two faults, and they are independent.
+
+THE WINDOW WAS THE CLIP, NOT THE FLIGHT. It ran from the strike to
+the end of the green half plus a pad -- 900 frames after the hard
+cap -- and the dot budget is spent in frame order. The first three
+seconds of a ball climbing off the tee used all two thousand dots,
+the scan stopped at f4099, and the frames the ball lands in were
+never looked at. A band that reaches the landing beats a window that
+would have, had it got there.
+
+THE TWO MAPPINGS DISAGREED. `_default_end_frame`, which puts the
+operator on a frame, did `(impact / tee_fps) - delta`. The scan
+window went through `_d3_tee_to_green`, which also carries the gap
+maps. On a clip with holes those are different numbers for the same
+instant -- f7716 against f3876 here, fifty-eight seconds apart --
+and nothing on screen said which was which. They go through the one
+helper now, right or wrong together: if the gap map is lying, the
+green view is of a moment the ball is not in, and that is a thing an
+operator can see.
+
+And the scan says where the window came from, because "why is it
+scanning the 3000s" was not answerable from the app.
+
+    python3 tools/green_land_band_test.py
+"""
+import ast
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ADMIN = ROOT / "backend/app/routers/admin.py"
+PAGE = (ROOT / "frontend/src/pages/AdminProduction.jsx").read_text()
+
+FAIL = []
+RAN = []
+
+
+def ok_(name, cond, detail=""):
+    print("%-4s %s%s" % ("ok" if cond else "FAIL", name,
+                         "" if cond else "  (%s)" % detail))
+    RAN.append(name)
+    if not cond:
+        FAIL.append(name)
+
+
+print(__doc__.strip().splitlines()[0])
+sys.path.insert(0, str(ROOT / "backend"))
+from app.routers.admin import (  # noqa: E402
+    GREEN_LAND_SCAN_FROM_SEC, GREEN_LAND_SCAN_TO_SEC, _green_map_detail,
+)
+
+# ── 1. THE BAND IS THE FLIGHT, AND IT FITS THE BUDGET ───────────────
+_span = GREEN_LAND_SCAN_TO_SEC - GREEN_LAND_SCAN_FROM_SEC
+ok_("the band starts after the ball has left", GREEN_LAND_SCAN_FROM_SEC > 0,
+    "%.1fs" % GREEN_LAND_SCAN_FROM_SEC)
+ok_("and ends inside a normal flight", 5.0 <= GREEN_LAND_SCAN_TO_SEC <= 12.0,
+    "%.1fs" % GREEN_LAND_SCAN_TO_SEC)
+ok_("about 300 frames at 60fps", abs(_span * 60 - 300) < 1,
+    "%d frames" % round(_span * 60))
+# THE POINT OF THE CHANGE. The cap is 2000 dots spent in frame order,
+# so a window that cannot be scanned whole is a window whose tail is
+# never looked at -- which is what happened.
+_CAP = 2000
+ok_("...so the dot cap allows six on every frame of it",
+    _CAP / (_span * 60.0) >= 6.0,
+    "%.1f dots a frame" % (_CAP / (_span * 60.0)))
+
+# ── 2. ONE MAPPING, BOTH HELPERS ────────────────────────────────────
+_tree = ast.parse(ADMIN.read_text())
+_fns = {n.name: n for n in ast.walk(_tree)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def _calls_in(fn, name):
+    return [n.lineno for n in ast.walk(_fns[fn])
+            if isinstance(n, ast.Call)
+            and ((isinstance(n.func, ast.Name) and n.func.id == name)
+                 or (isinstance(n.func, ast.Attribute)
+                     and n.func.attr == name))]
+
+
+for _f in ("_default_end_frame", "_green_land_band", "_green_scan_window"):
+    ok_("%s is still here" % _f, _f in _fns)
+
+ok_("the frame the operator is parked on goes through the one helper",
+    bool(_calls_in("_default_end_frame", "_d3_tee_to_green")))
+# THE REGRESSION, NAMED. The plain subtraction is what made the two
+# disagree; a file that reintroduces it anywhere near this function
+# puts the operator back on a different clock from the scan.
+_src = ADMIN.read_text()
+_body = _src[_src.index("def _default_end_frame"):]
+_body = _body[:_body.index("\n@router")]
+ok_("...and not the plain subtraction beside it",
+    "/ tee_fps) - float(delta)" not in _body)
+ok_("the landing band goes through it too",
+    bool(_calls_in("_green_land_band", "_d3_tee_to_green")))
+
+# ── 3. THE WINDOW SAYS WHERE IT CAME FROM ───────────────────────────
+#
+# Run, not read: the detail is what the caption prints, so a shape
+# change here is a caption that silently loses a field.
+# The real function, with the one thing it reaches out for stubbed:
+# the offset between the cameras and where it came from. Everything
+# else it reports is arithmetic over its arguments.
+import app.routers.admin as _admin  # noqa: E402
+
+_admin._d3_green_delta_sec = lambda db, row: (11.04, "camera_event")
+_green_map_detail = _admin._green_map_detail
+_d = _green_map_detail(None, None, 128.60, 64.60, 60.0, False)
+ok_("the mapping detail is computed without a database",
+    _d is not None and _d.get("green_frame") == 3876,
+    "%r" % _d)
+if _d:
+    ok_("...and separates the gap maps from the offset",
+        "gap_shift_sec" in _d and "delta_sec" in _d and "delta_source" in _d,
+        "%r" % sorted(_d))
+    # THE NUMBERS FROM THE CLIP THIS CAME FROM. The plain subtraction
+    # puts the strike at 128.60 - 11.04 = 117.56s; the mapping says
+    # 64.60s. The 53s between them is the gap maps' doing and nothing
+    # to do with the offset, which is the distinction the caption has
+    # to draw -- a mapping that is wrong is usually wrong in exactly
+    # one of them.
+    ok_("...and attributes the shift to the right one",
+        abs(_d["gap_shift_sec"] - (64.60 - (128.60 - 11.04))) < 0.01
+        and abs(_d["delta_sec"] - 11.04) < 0.01,
+        "shift %.2f, delta %.2f" % (_d["gap_shift_sec"], _d["delta_sec"]))
+    ok_("...with the green frame it actually scanned from",
+        _d["green_frame"] == int(round(_d["green_sec"] * 60)))
+    ok_("and says when the instant falls inside a hole",
+        _green_map_detail(None, None, 1.0, 1.0, 60.0, True)["in_a_hole"])
+
+ok_("the scan reports both", '"band_from": _band_from' in _src
+    and '"mapping": _map' in _src)
+# AGAINST THE CALL, not the definition: the helper is defined above
+# the endpoint, so comparing with the first occurrence of its name
+# passed whatever the endpoint did.
+ok_("...declared before anything can fail",
+    _src.index("_band_from = None")
+    < _src.index("_a, _b, _map = _green_land_band("))
+ok_("and the caption prints where the strike mapped to",
+    "the strike maps to green f" in PAGE
+    and "out.band_from" in PAGE)
+ok_("...naming the gap maps separately from the offset",
+    "between the cameras" in PAGE
+    and "footage the " in PAGE and "ring never wrote" in PAGE)
+
+# ── 4. THE AUTOMATIC SEARCH KEEPS ITS WIDE WINDOW ───────────────────
+#
+# #1780, at that call site: a fixed five-to-eight band placed
+# f1326-f1626 and missed a landing at f1572-f1763 -- a hundred and
+# thirty-seven frames of it never looked at. That search has a whole
+# clip's budget and no cap to spend, so it keeps the wide window; the
+# narrowing here is only for the capped, operator-facing scan.
+_step3 = _src[_src.index("FIVE-TO-EIGHT IS A GUESS ABOUT THE SHOT"):]
+_step3 = _step3[:3000]
+ok_("the automatic descent search still scans the whole green window",
+    "_green_scan_window(" in _step3 and "_green_land_band(" not in _step3)
+
+print("\n%s  %d check(s)%s"
+      % ("FAILED" if FAIL else "all good", len(RAN),
+         ": %s" % ", ".join(FAIL) if FAIL else ""))
+sys.exit(1 if FAIL else 0)

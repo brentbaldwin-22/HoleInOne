@@ -9734,8 +9734,26 @@ def _default_end_frame(db, row, green_path, impact_frame, green_total):
         green_fps = float(probe_fps(green_path) or 0.0)
         if tee_fps <= 0 or green_fps <= 0:
             return None
-        delta, _ = _d3_green_delta_sec(db, row)
-        t_impact_green = (float(impact_frame) / tee_fps) - float(delta)
+        # THROUGH THE ONE HELPER, like every other tee->green
+        # conversion. This did `(impact / tee_fps) - delta` inline --
+        # the plain subtraction, with no idea that a stream-copied
+        # clip runs contiguously over a dropped segment.
+        #
+        # IT IS NOT AN ACADEMIC DIFFERENCE. `_green_scan_window` next
+        # door already went through the helper, so on a clip with
+        # holes these two put the SAME tee instant at two different
+        # green frames: on #2071 the operator was parked on f7716 by
+        # this function while the scan, asked about the same strike,
+        # looked at f3876. Fifty-eight seconds apart, with nothing on
+        # screen to say which was which, and one of them necessarily
+        # showing the wrong moment of the hole.
+        #
+        # They agree now, right or wrong together. If the gap map is
+        # lying the green view shows it -- the picture is of a moment
+        # the ball is not in -- which is a thing an operator can see
+        # and report. Two numbers that quietly disagree is not.
+        t_impact_green = _d3_tee_to_green(
+            db, row, float(impact_frame) / tee_fps)[0]
         n = int(round((t_impact_green + D3_GREEN_SEC) * green_fps))
         if green_total:
             n = max(0, min(int(green_total) - 1, n))
@@ -14602,6 +14620,94 @@ def map_landing_to_tee(
     return {"tee_xy": xy, "reason": reason}
 
 
+# HOW FAR EITHER SIDE OF THE STRIKE THE OPERATOR'S LANDING SCAN
+# LOOKS, in seconds of flight. A ball is nowhere near the green for
+# the first few seconds and down well inside eight, so this is the
+# stretch of the green file worth turning into clickable dots.
+#
+# NOT THE SAME WINDOW THE AUTOMATIC SEARCH USES, deliberately. That
+# one runs impact-to-clip-end because a fixed band missed a real
+# landing once (#1780, in the comment at its call site) and it has a
+# whole clip's worth of budget to spend. This one is capped at 2000
+# dots, and the cap is spent in order: on #2071 the first three
+# seconds of a climbing ball filled it and the scan stopped at f4099
+# without ever reaching the green. A band that reaches the landing
+# beats a window that would have, had it got there.
+GREEN_LAND_SCAN_FROM_SEC = 3.0
+GREEN_LAND_SCAN_TO_SEC = 8.0
+
+
+def _green_land_band(db, row, green_path, impact_frame, green_total):
+    """(first, last) green frames a landing scan should cover.
+
+    The flight, not the clip: `GREEN_LAND_SCAN_FROM_SEC` to
+    `GREEN_LAND_SCAN_TO_SEC` after the strike, on the GREEN file's
+    own clock. About 300 frames at 60fps, which fits inside the
+    scan's dot budget with room to spare.
+
+    Returns (first, last, detail) where `detail` says where the
+    strike mapped to and what moved it -- see `_green_map_detail`.
+    None for the frames when there is no impact frame or no clock to
+    reckon from; the caller then falls back to the wide window.
+    """
+    if impact_frame is None:
+        return None, None, None
+    try:
+        gfps = float(probe_fps(green_path) or 0.0)
+        tee_path = _local_tee(row)
+        tee_fps = float(probe_fps(tee_path) or 0.0) if tee_path else 0.0
+        if gfps <= 0 or tee_fps <= 0:
+            return None, None, None
+        _tee_sec = float(impact_frame) / tee_fps
+        _g_sec, _clamped = _d3_tee_to_green(db, row, _tee_sec)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("green land band for %s failed: %s",
+                  getattr(row, "id", None), exc)
+        return None, None, None
+    _a = int(round((_g_sec + GREEN_LAND_SCAN_FROM_SEC) * gfps))
+    _b = int(round((_g_sec + GREEN_LAND_SCAN_TO_SEC) * gfps))
+    if green_total:
+        _a = min(_a, int(green_total) - 1)
+        _b = min(_b, int(green_total) - 1)
+    return (max(0, _a), max(0, _b),
+            _green_map_detail(db, row, _tee_sec, _g_sec, gfps, _clamped))
+
+
+def _green_map_detail(db, row, tee_sec, green_sec, gfps, clamped):
+    """Where a tee instant landed on the green clock, and what moved it.
+
+    WORKED OUT SO THE SCREEN CAN SAY IT. "Why is it scanning frames in
+    the 3000s when I am looking at 7716" is a question nobody could
+    answer from the app: the caption gave the frames and not one word
+    about where they came from, so the only way to tell a sound
+    mapping from one walked by a bad gap map was to reason about it
+    from a screenshot. The delta, its source, and the gap map's own
+    contribution are all known here at the moment the answer is
+    computed. Never raises -- it is a label, not a calculation
+    anything depends on.
+    """
+    try:
+        _delta, _src = _d3_green_delta_sec(db, row)
+        _plain = float(tee_sec) - float(_delta or 0.0)
+        _moved = float(green_sec) - _plain
+        return {
+            "tee_sec": round(float(tee_sec), 3),
+            "green_sec": round(float(green_sec), 3),
+            "green_frame": int(round(float(green_sec) * float(gfps or 0.0))),
+            "delta_sec": round(float(_delta or 0.0), 3),
+            "delta_source": _src,
+            # WHAT THE GAP MAPS DID, as seconds, separately from the
+            # offset. These are two different claims -- "the cameras
+            # started 11s apart" and "14s of this file was never
+            # written" -- and a mapping that is wrong is usually wrong
+            # in exactly one of them.
+            "gap_shift_sec": round(_moved, 3),
+            "in_a_hole": bool(clamped),
+        }
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _green_scan_window(db, row, green_path, impact_frame, green_total, pad_sec):
     """(first, last) green frames worth scanning for the landing.
 
@@ -14729,6 +14835,12 @@ def scan_plot_region(
     _probe = None
     _probe_rows: list = []
     _pr = 14.0
+    # WHERE THE WINDOW CAME FROM, declared with the rest for the same
+    # reason: the return at the bottom reads them, so leaving them to
+    # be created inside the green branch turns a tee scan into a
+    # NameError.
+    _map = None
+    _band_from = None
     _green = str(payload.get("which") or "tee").lower() == "green"
     _cam = "green" if _green else "tee"
     if _green:
@@ -14760,12 +14872,35 @@ def scan_plot_region(
             _end_raw = payload.get("end_frame")
             _pad = max(0.0, min(10.0, float(payload.get("pad_sec") or 2.0)))
             if _green and (_start_raw is None or _end_raw is None):
-                # THE CLIP'S OWN GREEN WINDOW, worked out here because
-                # the tee->green offset lives on this side. The caller
-                # sends the tee impact frame -- the one thing it knows --
-                # and gets back the same span produce would cut, padded.
-                _a, _b = _green_scan_window(
-                    db, row, src, payload.get("impact_frame"), nb, _pad)
+                # THE FLIGHT, NOT THE CLIP. This took the span produce
+                # would cut -- the strike through the end of the green
+                # half, padded -- which is the right window for the
+                # automatic search and the wrong one here, for a
+                # reason that only shows on a busy clip: the dot cap
+                # is spent in frame order. On #2071 the first three
+                # seconds of a ball climbing off the tee used all two
+                # thousand dots, the scan stopped at f4099 and said
+                # so, and the frames the ball actually lands in were
+                # never looked at.
+                #
+                # `_green_land_band` is three to eight seconds after
+                # the strike: roughly 300 frames, comfortably inside
+                # the budget, and centred on the only part of the
+                # flight the green camera can see. The wide window
+                # stays as the fallback for a swing with no impact
+                # frame or no clock to reckon from, where there is
+                # nothing to anchor a band on.
+                _a, _b, _map = _green_land_band(
+                    db, row, src, payload.get("impact_frame"), nb)
+                if _a is None or _b is None or _b <= _a:
+                    _a, _b = _green_scan_window(
+                        db, row, src, payload.get("impact_frame"), nb, _pad)
+                    _band_from = ("the whole green window — no strike "
+                                  "or no clock to put a band around")
+                else:
+                    _band_from = ("%.0f–%.0fs after the strike"
+                                  % (GREEN_LAND_SCAN_FROM_SEC,
+                                     GREEN_LAND_SCAN_TO_SEC))
                 if _start_raw is None:
                     _start_raw = _a
                 if _end_raw is None:
@@ -14998,6 +15133,22 @@ def scan_plot_region(
         "n_frames": end - start + 1,
         "start_frame": start,
         "end_frame": end,
+        # ── WHERE THESE FRAMES CAME FROM ───────────────────────────
+        #
+        # "Why are we scanning frames in the 3000s here? the current
+        # frame is 7716" could not be answered from the app. The
+        # caption named the frames and nothing else, so a sound
+        # mapping and one walked sixty seconds by a bad gap map
+        # looked identical -- a number, with no working.
+        #
+        # The working is all here at the moment the window is chosen:
+        # which band was asked for, where the strike mapped to on the
+        # green clock, the offset between the cameras and where that
+        # offset came from, and how far the gap maps moved it on top.
+        # A mapping that is wrong is usually wrong in exactly one of
+        # those, and now it says which.
+        "band_from": _band_from,
+        "mapping": _map,
         "region": {"x": x, "y": y, "w": w, "h": h},
     }
 

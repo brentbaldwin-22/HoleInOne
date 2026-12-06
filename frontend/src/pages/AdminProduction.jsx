@@ -3294,11 +3294,35 @@ export function ClickToPlotModal({
       const found = out.dots || [];
       setGreenDots(found);
       setGreenLevel(level);
+      // WHERE THE WINDOW CAME FROM, on the caption. "Why are we
+      // scanning frames in the 3000s when I am looking at 7716" is a
+      // question this line could not answer: it named the frames and
+      // nothing about how they were arrived at, so a sound mapping
+      // and one walked a minute by a bad gap map read the same.
+      const _m = out.mapping;
+      const _where = _m
+        ? ` · the strike maps to green f${_m.green_frame}`
+          + ` (${_m.delta_sec >= 0 ? "+" : ""}${
+              Number(_m.delta_sec).toFixed(2)}s between the cameras,`
+          + ` from ${_m.delta_source}`
+          + (Math.abs(Number(_m.gap_shift_sec || 0)) >= 0.05
+              ? `, ${Number(_m.gap_shift_sec) > 0 ? "+" : ""}${
+                  Number(_m.gap_shift_sec).toFixed(2)}s for footage the `
+                + "ring never wrote"
+              : "")
+          + ")"
+          + (_m.in_a_hole
+              ? " — that instant is inside a hole in the green file,"
+                + " so this is the first frame after it"
+              : "")
+        : "";
       setGreenNote(
         found.length
           ? `${found.length} dots over f${out.start_frame}–f${
               out.truncated ? out.scanned_to_frame : out.end_frame} `
-            + `(level ${level}) — click the one where it lands`
+            + `(level ${level}${out.band_from ? `, ${out.band_from}` : ""})`
+            + " — click the one where it lands"
+            + _where
             // THE CAP ENDS THE SCAN, it does not thin it. Without this
             // the frames past it look empty, and empty reads as "the
             // ball is not there" rather than "nobody went and looked".
