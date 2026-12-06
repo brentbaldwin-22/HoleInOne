@@ -42,7 +42,65 @@ import logging
 log = logging.getLogger(__name__)
 
 __all__ = ["parse_gaps", "total_missing", "wall_at", "file_at",
-           "map_across"]
+           "map_across", "unit_mismatch"]
+
+# HOW MANY EVENLY-SPACED, IDENTICAL HOLES BEFORE IT IS NOT A
+# RECORDING ANY MORE. Two or three in a row is a rig having a bad
+# minute; dozens, all the same width, at every segment boundary, is
+# arithmetic. See `unit_mismatch`.
+UNIFORM_MIN = 8
+# Milliseconds of slack when calling two of them "the same". The ring
+# rounds to 3dp, so this is a rounding tolerance, not a judgement.
+UNIFORM_TOL = 0.002
+
+
+def unit_mismatch(gaps) -> "str | None":
+    """Why this gap map is arithmetic rather than a recording, or None.
+
+    THE BUG THIS CATCHES IS ONE OF OURS. `gap_map` measures a hole as
+    `(start[i] - start[i-1]) - unit`, and `unit` used to come from
+    the `copy_segment_seconds` SETTING. `-segment_time` is a lower
+    bound under `-c:v copy` -- ffmpeg cuts at the next keyframe -- so
+    a camera whose GOV is 2s writes 2s segments however the setting
+    reads. Measure those against a configured 1s and EVERY boundary
+    becomes a 1.000s hole: a clean recording reported as half
+    missing. `segment_unit` fixes it at the source by measuring the
+    unit, and that fix ships with the agent.
+
+    WHICH IS NOT THE SAME AS IT BEING FIXED. Every clip already
+    recorded carries a map built the old way, and those maps are in
+    the database being used. On #2071 the green's map claimed 64.8s
+    absent before the strike, so the conversion put a tee instant at
+    green f3876 while the frame it is actually on is f7762 -- a
+    minute out, on a map nobody could see. The produced green cut is
+    placed through the same conversion.
+
+    So the artefact is refused on sight, by its shape. Dozens of
+    holes, all the same width to the millisecond, evenly spaced at
+    every segment boundary, is not how a ring drops segments -- a
+    real one loses them where the disk or the network happened to
+    stall, in runs of different lengths at irregular places. This is
+    the signature of a subtraction against the wrong unit, and
+    nothing else makes it.
+
+    Refusing costs the plain `green = tee - delta` the pipeline used
+    before gap maps existed, which is right on a clean recording and
+    was the behaviour for every clip until last week. Accepting a
+    bad one moves every cut.
+    """
+    if not gaps or len(gaps) < UNIFORM_MIN:
+        return None
+    _miss = [float(g[1]) for g in gaps]
+    if max(_miss) - min(_miss) > UNIFORM_TOL:
+        return None
+    _at = [float(g[0]) for g in gaps]
+    _steps = [_at[i] - _at[i - 1] for i in range(1, len(_at))]
+    if not _steps or max(_steps) - min(_steps) > UNIFORM_TOL:
+        return None
+    return ("%d holes of exactly %.3fs, one every %.3fs — that is a "
+            "segment length measured against the wrong unit, not a "
+            "recording with %.1fs missing"
+            % (len(gaps), _miss[0], _steps[0], sum(_miss)))
 
 
 def parse_gaps(raw) -> "list | None":
@@ -89,6 +147,14 @@ def parse_gaps(raw) -> "list | None":
             return None
         last = at
         out.append([at, miss])
+    # ...AND ONE LAST REFUSAL, on the shape of the whole map rather
+    # than on any entry of it. See `unit_mismatch`: every entry here
+    # is individually well-formed, and together they are a sum, not a
+    # recording.
+    _why = unit_mismatch(out)
+    if _why:
+        log.warning("timeline: ignoring a gap map — %s", _why)
+        return None
     return out
 
 
