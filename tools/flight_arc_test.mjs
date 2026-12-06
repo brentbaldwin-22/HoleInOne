@@ -185,9 +185,23 @@ console.log("\n5b. and it lasts as long as the shot does");
         /askFlightSec\(\);\s*\n\s*setPlaceOnTee/.test(src));
   check("the operator can overrule it", /setArcFlight\(v\); setArcFlightFrom\("you"\);/
     .test(src));
-  check("...and changing it re-draws the arc",
-        /buildArc\(arcEnd, arcApex\);\s*\n\s*\/\/ eslint-disable-next-line[\s\S]{0,60}\}, \[arcSec\]\);/
-          .test(src));
+  // THE DEPENDENCY, NOT THE LINE. This pinned the exact text down to
+  // the eslint comment and `}, [arcSec]);` -- so adding the flight
+  // parts to the same effect, which is MORE of what this is checking,
+  // read as the re-draw having been removed. What matters is that the
+  // effect redraws and that the flight time is one of the things that
+  // sets it off.
+  {
+    const _eff = /buildArc\(arcEnd, arcApex\);[\s\S]{0,120}?\}, \[([^\]]*)\]\);/
+      .exec(src);
+    // `check`'s third argument is the EXPECTED value, not a note --
+    // passing the dependency list there compared true against a
+    // string and failed a check that had just been made to pass.
+    if (!_eff) console.log("    (no buildArc effect found)");
+    else console.log(`    (deps: ${_eff[1].replace(/\s+/g, " ").trim()})`);
+    check("...and changing it re-draws the arc",
+          !!_eff && /\barcSec\b/.test(_eff[1]));
+  }
   // IN ITS OWN FIELD NOW, not inside the arc block: the arc's POINTS
   // are saved with the swing and its handles are not, so reopening a
   // plotted clip used to bring back three hundred tracer frames and

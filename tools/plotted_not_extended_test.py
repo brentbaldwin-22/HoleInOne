@@ -66,14 +66,24 @@ ok_("...and says why, where the tail would have been reported",
 ok_("the line still ends on the last plotted point",
     "smoothed_points.append((f_last, x_last, y_last))" in manual)
 
-print("\n2. the fitted branch keeps its tail")
-# THE HALF THAT MUST NOT GO. MOG2 loses the ball and the landing is
-# known from the other camera; carrying the fragment there is the
-# whole reason this function exists.
-ok_("the extender is still called for a fitted flight",
-    "_extend_to_target(" in fitted)
-ok_("...exactly once in the file now",
-    SRC.count("_extend_to_target(") == 2,   # the def, and that one call
+print("\n2. and neither does the fitted branch, now")
+# THIS SECTION SAID THE OPPOSITE, and was right for a day.
+#
+# The argument for keeping the extender here was that MOG2 loses the
+# ball while the landing is known from the other camera, so carrying
+# a measured fragment to a known endpoint is the whole reason the
+# function exists. What settled it was #2071 swing 1002: `manual_
+# render` needs `n_auto_pts == 0`, so a flight the operator plotted
+# WITH MOG2 points beside it came down this branch and was extended
+# anyway -- the fix of the day before did nothing for the swing it
+# was reported on. "We should never use the extender."
+#
+# The function is left in place; nothing calls it. `no_extender_test`
+# is what enforces that across both files.
+ok_("no tail is drawn for a fitted flight either",
+    "_extend_to_target(" not in fitted)
+ok_("...and the file holds only the definition",
+    SRC.count("_extend_to_target(") == 1,
     "%d occurrences" % SRC.count("_extend_to_target("))
 ok_("and the function itself is still there",
     "def _extend_to_target(" in SRC)

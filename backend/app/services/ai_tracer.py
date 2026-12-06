@@ -6308,23 +6308,42 @@ def render_tracer_video(
                     )
                 _prev_raw = (xf, yf, inside)
 
-            # ON TO THE TARGET, from the curve that was just sampled.
-            # Fitting the continuation to `smoothed_points` rather than
-            # to the raw anchors is deliberate: these ARE the line about
-            # to be drawn, so the tail inherits its slope exactly and
-            # the join cannot show.
+            # ── AND IT STOPS THERE ──────────────────────────────────
             #
-            # BEFORE the reveal schedule, not after. That schedule says
-            # how much of the line is visible on each frame, and one
-            # built from a shorter list would draw the tail and then
-            # never uncover it -- the same symptom as not drawing it at
-            # all, and far harder to see the cause of.
+            # This ran `_extend_to_target`: take the curve just
+            # sampled, and carry it on toward where the other camera
+            # says the ball came down. The argument for it was that
+            # MOG2 gives the first part of a flight and loses the ball
+            # -- against trees, against sky, off the top of the frame
+            # -- while the landing is known, so a measured fragment
+            # could be carried to a known endpoint.
+            #
+            # It is a guess either way, and it reads as one: on #2074
+            # and again on #2071 it bent the line right in its last
+            # half second, on swings where the operator had plotted
+            # the flight themselves and the line had nothing left to
+            # learn. "We should never use the extender."
+            #
+            # THE EARLIER FIX WAS HALF OF THIS ONE. `manual_render`
+            # ends the line where the plotting ends, but that branch
+            # needs `n_auto_pts == 0` -- a plot with so much as one
+            # MOG2 dot beside it comes HERE instead, where the manual
+            # anchors are pinned inside the fit and the tail was still
+            # drawn. #2071 swing 1002 is exactly that: 282 plotted
+            # frames, MOG2 points as well, and the extender ran.
+            #
+            # So no branch of this renderer invents a continuation.
+            # The line ends at the last frame something was measured
+            # or plotted on, and the clip is cut before that anyway --
+            # the cutover is a second before the OTHER camera picks
+            # the ball up, which is earlier than the ascent's own end.
+            # A line that simply stops is honest in a way an invented
+            # continuation is not.
             _crest = {}
-            _tail, _bt, _twhy = _extend_to_target(
-                smoothed_points, target_xy, fps, width, height,
-                land_frame=target_frame, apex_lift=apex_lift,
-                apex_at=apex_at, crest_out=_crest,
-            )
+            _tail, _bt, _twhy = [], None, (
+                "a tracer is not extended past the last frame the ball "
+                "was measured or plotted on; the clip cuts to the green "
+                "before the line runs out")
             if _tail:
                 smoothed_points = _join_tail(smoothed_points, _tail)
                 # RECORDED, NOT JUST LOGGED. Every round of "the tracer

@@ -14262,7 +14262,7 @@ def tracer_shape(
     Cheap: no video is opened and nothing is rendered. It is arithmetic
     over the track that is already in hand.
     """
-    from ..services.ai_tracer import _extend_to_target, predicted_landing
+    from ..services.ai_tracer import predicted_landing
     from ..services.ai_tracer import flight_seconds_for_yardage
 
     row = db.get(LongVideoUpload, upload_id)
@@ -14404,9 +14404,28 @@ def tracer_shape(
                               "work from"}
         end_xy = _guessed
 
-    tail, kind, why = _extend_to_target(pts, end_xy, _fps, _w, _h,
-                                        land_frame=_lf, apex_lift=lift,
-                                        apex_at=at)
+    # ── THE EDITOR SHOWS WHAT THE RENDERER DRAWS, AND IT DRAWS NO
+    #    CONTINUATION ─────────────────────────────────────────────
+    #
+    # This called `_extend_to_target` for the reason in the docstring
+    # above: the shape the operator drags has to be the shape that
+    # gets rendered, and a second implementation in the browser would
+    # have guaranteed two models drifting apart.
+    #
+    # That reasoning is why this changes with the renderer rather
+    # than after it. `render_tracer_video` no longer extends a line
+    # past its last measured or plotted frame -- on any branch -- so
+    # a tail offered here would be a curve the clip will not have,
+    # which is the exact failure the shared call was protecting
+    # against, only inverted.
+    #
+    # Everything else this endpoint answers is still real and still
+    # used: where the ball is predicted to land, how long it was in
+    # the air, and the track itself.
+    tail, kind = [], None
+    why = ("the tracer is no longer continued past the last frame the "
+           "ball was measured or plotted on — plot the flight with "
+           "click-to-plot and the line follows what you plotted")
     # Subsampled the same way the renderer records it: the editor is
     # drawing a line, not animating one.
     step = max(1, len(tail) // 60)
@@ -40279,6 +40298,39 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                 landing = dict(landing)
                 landing["first_sec"] = _descent_first_sec
 
+            # ── WHERE THE TWO HALVES MEET, WORKED OUT ONCE ────────
+            #
+            # The cutover is one thing: a lead before the other camera
+            # first sees the ball. The wizard prints it from the two
+            # chains -- "cut to green at 12.22s — 1.00s before f793,
+            # where the green first sees it" -- and the produce has to
+            # land on that same instant or the panel is describing a
+            # clip nobody is making.
+            #
+            # IT WAS WORKED OUT IN TWO PLACES AND NEITHER WAS THIS ONE.
+            # The tee half's end came from `flight_sec` less a 1.5s
+            # cutover lead, then got HELD past that to the landing; the
+            # green half's start came from the saved descent chain, but
+            # only inside `if green_path is not None`, and the rule
+            # that pulls the tee back to meet it was inside that same
+            # branch. So a swing produced without a green half ran the
+            # tee to the landing plus a tail -- on #2071 swing 1002,
+            # 6.24s after the strike against a flight whose ascent is
+            # plotted to 4.75s. The last second and a half had nothing
+            # left to draw, which is what the extender was filling in.
+            #
+            # One number, before anything can hold anything open. The
+            # green half starts here, the tee half ends here, and
+            # neither reads `flight_sec` to find it.
+            _cutover_green = None
+            if _descent_first_sec is not None:
+                try:
+                    _cutover_green = max(
+                        0.0,
+                        float(_descent_first_sec) - D3_DESCENT_LEAD_SEC)
+                except (TypeError, ValueError):
+                    _cutover_green = None
+
             # HOW LONG TO HOLD THE TEE SHOT ON SCREEN.
             #
             # The landing second when there is one; the descent's first
@@ -40339,6 +40391,16 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                 # inside the try with "unsupported operand" against a
                 # clip that had rendered perfectly.
                 _g_start = max(0.0, float(_hold_sec) - D3_LANDING_LEAD_SEC)
+            # ...AND THE DESCENT CHAIN BEATS BOTH. `D3_LANDING_LEAD_SEC`
+            # is for a swing with no descent plotted at all: it guesses
+            # how long before the touchdown the green should open. With
+            # a chain there is nothing to guess -- its first frame IS
+            # when that camera can see the ball, which is what the lead
+            # is measured from. Refined below off the green file's own
+            # frame rate where there is a green file; this is the same
+            # number for the case where there is not.
+            if _cutover_green is not None:
+                _g_start = _cutover_green
             # BRACKET THE COMET. Where the descent is drawn is known
             # exactly when the operator plotted it, so the green half
             # has no excuse for cutting across it. Measured on a real
@@ -40409,6 +40471,10 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     # with no descent at all.
                     _cand = _c0
                     _g_start = max(0.0, _cand - D3_DESCENT_LEAD_SEC)
+                    # THE SAME VARIABLE THE TEE END READS. Measured off
+                    # this file's own frame rate, so it supersedes the
+                    # one worked out above from the caller's seconds.
+                    _cutover_green = _g_start
                     if abs(_g_start - _g_was) > 0.05:
                         log.info(
                             "d3 produce: swing %s green half starts %.2fs "
@@ -40448,16 +40514,33 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # t1 keeps its old value: it is how long the tee is RENDERED,
             # which has to carry the audio bed under the green half.
             # Only the visible portion moves.
-            if green_path is not None:
-                _cut_tee = _g_start + float(delta)
-                _want_dur = max(D3_MIN_GREEN_SEC, _cut_tee - t0)
+            # ...AND WHENEVER THERE IS A CUTOVER, not only when a green
+            # half is being rendered. This was `if green_path is not
+            # None`, which reads as "there is nothing to cut to, so let
+            # the tee run" and is right about the first half and wrong
+            # about the second: the tee running on past the flight is
+            # bad on its own terms, because the line has nothing left
+            # to draw and whatever filled the gap was invented.
+            #
+            # The floor was `D3_MIN_GREEN_SEC`, a green-side minimum
+            # used as a tee-side one. It is replaced by the thing it
+            # was standing in for: a tee half never shorter than the
+            # follow-through after the strike.
+            if _cutover_green is not None or green_path is not None:
+                _cut_tee = (_cutover_green + float(delta)
+                            if _cutover_green is not None
+                            else _g_start + float(delta))
+                _floor = (t_impact + D3_MIN_FOLLOW_THROUGH_SEC) - t0
+                _want_dur = max(_floor, _cut_tee - t0)
                 if _want_dur < tee_video_dur - 0.01:
                     log.info(
                         "d3 produce: swing %s tee half %.2fs -> %.2fs so it "
-                        "ends where the green begins (%.2fs green-clock); "
-                        "the last %.2fs was being shown on both cameras",
-                        i, tee_video_dur, _want_dur, _g_start,
-                        tee_video_dur - _want_dur,
+                        "ends where the green begins (%.2fs green-clock, "
+                        "%.2fs tee-clock, %.2fs after the strike); the last "
+                        "%.2fs was being shown on both cameras or drawn "
+                        "past the flight",
+                        i, tee_video_dur, _want_dur, _g_start, _cut_tee,
+                        _cut_tee - t_impact, tee_video_dur - _want_dur,
                     )
                     tee_video_dur = _want_dur
 
