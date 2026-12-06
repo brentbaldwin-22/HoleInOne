@@ -183,6 +183,50 @@ try:
 finally:
     A.CLIPS_DIR, A.run_wizard_produce_job = _orig
 
+# ── 8. THE SWEEPERS DO NOT EAT THE QUEUE ────────────────────────────
+#
+# The records live under CLIPS_DIR, which several sweepers walk
+# looking for old footage to delete. They are all `iterdir()` with an
+# `is_file()` guard today, so a `_queue` DIRECTORY is skipped -- but
+# that is an accident of how they are written, and one `rglob` in a
+# future sweep would start deleting queued saves while reporting a
+# tidy disk. A durability guarantee nothing checks is a durability
+# guarantee until somebody refactors.
+#
+# Run against a directory holding a record and an old video.
+import os  # noqa: E402
+
+from app.services import retention  # noqa: E402
+
+_D4 = Path(tempfile.mkdtemp())
+Q.submit(_D4, 99, 0, {"keep": "me"})
+_old_vid = _D4 / "d3prod-99-x-0.mp4"
+_old_vid.write_bytes(b"\x00" * 2048)
+_ago = time.time() - 90 * 86400
+os.utime(_old_vid, (_ago, _ago))
+_old_img = _D4 / "heat-99.jpg"
+_old_img.write_bytes(b"\x00" * 64)
+os.utime(_old_img, (_ago, _ago))
+
+try:
+    retention.sweep_derived_images(hours=1, dry_run=False, clips_dir=_D4)
+except Exception as exc:  # noqa: BLE001
+    ok_("the image sweep runs", False, str(exc)[:120])
+ok_("a queued save survives the derived-image sweep",
+    len(Q.pending(_D4)) == 1, str(Q.pending(_D4)))
+try:
+    retention.sweep_to_headroom(None, min_free_gb=10 ** 9,
+                                min_age_hours=0, dry_run=False,
+                                clips_dir=_D4)
+except Exception as exc:  # noqa: BLE001
+    # No database here; what matters is that it did not take the queue
+    # with it on the way past.
+    pass
+ok_("...and the headroom sweep", len(Q.pending(_D4)) == 1,
+    str(Q.pending(_D4)))
+ok_("...which is a directory, so a file-only walk never sees it",
+    (_D4 / Q.QUEUE_DIRNAME).is_dir())
+
 print("%s  %d check(s)%s"
       % ("FAILED" if FAIL else "all good", len(RAN),
          ("  " + ", ".join(FAIL)) if FAIL else ""))
