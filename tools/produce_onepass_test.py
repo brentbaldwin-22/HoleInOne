@@ -55,6 +55,11 @@ from app.services.ai_tracer import render_tracer_video  # noqa: E402
 # Every precondition missing is a reason, not an exception, because
 # the caller's answer to "no" is to run the path that was there
 # before -- and a path that raises cannot be fallen back from.
+# ASKED FOR FIRST. The flag defaults to off now that this is wired
+# into the produce, so every one of these would otherwise decline
+# with "GR_ONE_PASS is off" and prove nothing about the precondition
+# it is named for -- a test passing for the wrong reason.
+os.environ["GR_ONE_PASS"] = "1"
 _r = PO.build_clip(out_path="/tmp/x.mp4", tee_src="/nope/missing.mp4",
                    tee_start=0.0, tee_dur=4.0)
 ok_("a missing recording is declined, not raised", _r["ok"] is False)
@@ -63,7 +68,8 @@ with tempfile.NamedTemporaryFile(suffix=".mp4") as _f:
     _r = PO.build_clip(out_path="/tmp/x.mp4", tee_src=_f.name,
                        tee_start=0.0, tee_dur=0.0)
     ok_("a clip with no frames is declined",
-        _r["ok"] is False and "no frames" in (_r.get("why") or ""))
+        _r["ok"] is False and "no frames" in (_r.get("why") or ""),
+        str(_r.get("why")))
     _old = os.environ.get("GR_ONE_PASS")
     try:
         os.environ["GR_ONE_PASS"] = "0"

@@ -12395,6 +12395,218 @@ def _green_frame_size(path):
         return None
 
 
+def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
+                    t0, tee_video_dur, g0, green_sec, fps, src_w, src_h,
+                    pts, ball, rest_f, target_xy, target_frame, apex_lift,
+                    apex_at, landing, final, audio_at, hole, course, t1,
+                    _pt):
+    """Everything the single pass needs from the produce, then the pass.
+
+    THE ORDER IS THE WHOLE POINT. The intro panels are overlays in
+    the same filtergraph as the picture, and the left panel carries
+    the player's name -- so the clip row and the participant match,
+    which the legacy path does AFTER its composite, have to happen
+    BEFORE this one encodes. The row does not depend on the file, so
+    that is only a reordering and not a new risk; the row is left in
+    place if this declines, and the legacy path adopts it rather
+    than making a second one.
+
+    WHAT IT WILL NOT DO. A descent that would have to be SEARCHED
+    for. The legacy path runs a green search when nothing was
+    plotted and draws whatever it finds; this one draws the
+    operator's own chain. Producing without a comet that the other
+    path would have drawn is a silent difference between two clips,
+    which is the one kind this cutover cannot have -- so it declines
+    and says so.
+    """
+    from ..services.onepass import enabled as _op_enabled
+
+    _t0 = time.monotonic()
+    out_rep = {"requested": True, "used": "legacy", "why": None}
+
+    def _stop(why):
+        out_rep["why"] = why
+        out_rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
+        return out_rep
+
+    if not _op_enabled():
+        return _stop("GR_ONE_PASS is off")
+    try:
+        _gfps = float(probe_fps(green_path) or 0.0) if green_path else 0.0
+        _saved = (_saved_green_track(row, slot, _gfps)
+                  if (green_path and _gfps > 0) else None)
+        if green_path is not None and not _saved and landing:
+            return _stop("the descent would have to be searched for, and "
+                         "this path draws only a plotted one")
+        # ── THE ROW AND THE NAME, BEFORE THE ENCODE ───────────────
+        _url = f"{settings.app_base_url}/uploads/clips/{final.name}"
+        clip = VideoClip(
+            course_id=row.course_id, hole_number=int(hole),
+            camera_type=row.camera_type,
+            captured_at=(row.base_captured_at + timedelta(seconds=t0)),
+            source_url=_url, tracer_url=_url, long_upload_id=row.id,
+            processing_status=ClipProcessingStatus.received.value,
+        )
+        with _pt("database"):
+            db.add(clip)
+            db.flush()
+            participant = match_clip(db, clip)
+        out_rep["clip"] = clip
+        out_rep["participant"] = participant
+        # ── THE PLATE, MEASURED THE WAY IT ALWAYS WAS ─────────────
+        _plate = {}
+
+        def _collect(_path, _text, rest_at_sec=None):
+            _plate["text"] = _text
+            _plate["rest_at_sec"] = rest_at_sec
+            return True
+
+        _rest_at = _plate_rest_at(landing, green_path, tee_video_dur, g0)
+        _why = _apply_distance_plate(db, row, clip, final, slot, rep=out,
+                                     rest_at_sec=_rest_at, stamp=_collect)
+        if _why:
+            out.setdefault("distance_notes", []).append(
+                {"swing": int(slot), "reason": _why})
+        _cname, _par, _yardage, _note = hole_facts(db, course, hole)
+        _res = _d3_one_pass(
+            db=db, row=row, slot=slot, src_path=src_path,
+            green_path=green_path, t0=t0, tee_video_dur=tee_video_dur,
+            g0=g0, green_sec=green_sec, fps=fps, src_w=src_w, src_h=src_h,
+            pts=pts, ball=ball, rest_f=rest_f, target_xy=target_xy,
+            target_frame=target_frame, apex_lift=apex_lift,
+            apex_at=apex_at, comet_points=_saved,
+            comet_first_frame=int(round(float(g0) * _gfps)) if _gfps else 0,
+            final=final, audio_at=audio_at, hole=int(hole),
+            course_name=_cname, par=_par, yardage=_yardage,
+            player_name=(participant.name if participant
+                         else placeholder_player_name(final.name)),
+            plate_text=_plate.get("text"),
+            plate_rest_at=_plate.get("rest_at_sec"),
+            tail_dir=CLIPS_DIR / "_panels" / ("%d-%d" % (row.id, slot)))
+        out_rep.update({k: v for k, v in _res.items() if k != "requested"})
+        out_rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
+        # THE FILE IS NOT THE PROOF. ffmpeg exiting zero and writing
+        # bytes has never meant the clip is the right length -- a
+        # truncated input gives a short output and no error anywhere
+        # -- so the one thing that is cheap to check is checked
+        # before this is called a success.
+        if out_rep.get("ok") and not _d3_one_pass_sane(final, out_rep, fps):
+            out_rep["ok"] = False
+            out_rep["used"] = None
+            out_rep.setdefault("why", "the clip it wrote did not check out")
+        return out_rep
+    except Exception as exc:  # noqa: BLE001
+        log.exception("one-pass wrapper raised for swing %s: %s", slot, exc)
+        return _stop("%s: %s" % (type(exc).__name__, exc))
+
+
+def _d3_one_pass_sane(final, rep, fps) -> bool:
+    """Is what the single pass wrote a usable clip. Never raises.
+
+    Not SSIM and not "ffmpeg returned zero". Three things that are
+    cheap and that a broken produce actually gets wrong: the file has
+    bytes, it has the duration the pass was asked for, and it has the
+    frames that duration implies.
+    """
+    try:
+        from ..services.video import probe_video_info
+
+        if not Path(final).exists() or Path(final).stat().st_size <= 0:
+            rep["sane_why"] = "no file"
+            return False
+        _i = probe_video_info(Path(final), use_cache=False) or {}
+        _d = float(_i.get("duration") or 0.0)
+        if _d <= 0:
+            rep["sane_why"] = "no duration"
+            return False
+        _want = float(rep.get("frames") or 0) / float(fps or 60.0)
+        if _want > 0 and abs(_d - _want) > 0.25:
+            rep["sane_why"] = ("%.2fs against the %.2fs it was asked for"
+                               % (_d, _want))
+            return False
+        rep["out_duration_sec"] = round(_d, 3)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        rep["sane_why"] = "could not be probed: %s" % exc
+        return False
+
+
+def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
+                 g0, green_sec, fps, src_w, src_h, pts, ball, rest_f,
+                 target_xy, target_frame, apex_lift, apex_at,
+                 comet_points, comet_first_frame, final, audio_at,
+                 hole, course_name, par, yardage, player_name,
+                 plate_text, plate_rest_at, tail_dir, timing=None):
+    """Produce one clip in a single ffmpeg invocation, or say why not.
+
+    THE CUTOVER'S ONE CALL SITE. Everything this needs is a local the
+    produce already has at the point it is called, passed in rather
+    than looked up again -- a second derivation of where a swing's
+    boundaries are is how the two pipelines would come to produce
+    different clips from the same swing, which is the one thing a
+    comparison between them must not have to allow for.
+
+    Returns a report. `ok` False means the caller runs the legacy
+    path, and `why` says what stopped this one; it never raises for
+    anything short of a bug, because a path that raises cannot be
+    fallen back from.
+    """
+    from ..services import onepass as _op
+    from ..services.produce_onepass import build_clip as _build
+
+    rep = {"requested": True, "used": None, "why": None}
+    _t0 = time.monotonic()
+    try:
+        if not pts:
+            rep["why"] = "no flight points — nothing to draw"
+            return rep
+        # THE GEOMETRY, WITHOUT OPENING THE RECORDING. Same function
+        # the legacy path renders with, asked for its layers instead
+        # of a video. `size_hint` is the source's own size, which the
+        # produce has already probed.
+        _tr = render_tracer_video(
+            src_path, None, (float(ball[0]), float(ball[1])) if ball else None,
+            rest_f, pts, target_xy=target_xy, target_frame=target_frame,
+            apex_lift=apex_lift, apex_at=apex_at,
+            layers_only=True, size_hint=(int(src_w), int(src_h), float(fps)))
+        if not _tr.get("ok"):
+            rep["why"] = "the tracer geometry declined: %s" % _tr.get("error")
+            return rep
+        _r = _build(
+            out_path=final, tee_src=src_path, tee_start=t0,
+            tee_dur=tee_video_dur,
+            green_src=green_path, green_start=g0, green_dur=green_sec,
+            fps=float(fps), width=int(src_w), height=int(src_h),
+            tracer=_tr, comet_points=comet_points,
+            comet_first_frame=comet_first_frame,
+            panels_dir=tail_dir, panel_spec=dict(
+                player_name=player_name, course_name=course_name,
+                hole_number=hole, par=par, yardage=yardage,
+                target_xy=target_xy, plate_text=plate_text,
+                plate_rest_at_sec=plate_rest_at),
+            audio_src=src_path, audio_start=audio_at,
+            clean_dir=CLIPS_DIR, upload_id=row.id, slot=slot,
+            cache_extra={"delta": round(float(
+                _d3_green_delta_sec(db, row)[0] or 0.0), 3)},
+            timing=timing)
+        rep.update(_r)
+        rep["requested"] = True
+        rep["used"] = "one-pass" if _r.get("ok") else None
+        if not _r.get("ok") and not rep.get("why"):
+            rep["why"] = _r.get("error") or "the single pass did not finish"
+        return rep
+    except Exception as exc:  # noqa: BLE001
+        # A BUG HERE IS NOT A LOST CLIP. The legacy path has produced
+        # every clip this course has; this one falls back to it and
+        # the report says what happened rather than the operator
+        # finding a swing with no draft and no explanation.
+        log.exception("one-pass produce raised for swing %s: %s", slot, exc)
+        rep["why"] = "%s: %s" % (type(exc).__name__, exc)
+        return rep
+    finally:
+        rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
+
+
 def _render_green_comet(green_path, green_seg, g0, land_sec, land_xy, idx,
                         green_sec=None,
                         saved_track=None):
@@ -41263,6 +41475,68 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     _rest_f = min(int(_if), launch_f)
             except (TypeError, ValueError):
                 _rest_f = launch_f
+            # WHERE THE CLIP GOES, settled before either pipeline
+            # begins. It used to be worked out after the tracer
+            # render, which is fine for a path that writes `final` at
+            # the very end and useless for one that writes it first.
+            # It depends on the upload, a token and the swing index,
+            # all of which were settled hundreds of lines ago.
+            final = CLIPS_DIR / f"d3prod-{row.id}-{tok}-{i}.mp4"
+
+            # ══ THE SINGLE PASS, WHEN IT IS TURNED ON ═════════════
+            #
+            # Four encodes of these six seconds become one ffmpeg
+            # invocation. Everything it needs is a local in scope
+            # right here, which is why the call is here and not in a
+            # function that would have to re-derive the swing's
+            # boundaries -- two derivations is how the two pipelines
+            # would produce different clips from one swing.
+            #
+            # OFF BY DEFAULT. `GR_ONE_PASS=1` asks for it; anything
+            # else runs the path below, untouched. And asking is not
+            # getting: every precondition it cannot meet is a reason
+            # on the report and a fall through to the legacy path, so
+            # the worst case here is the speed this already was.
+            clip = None
+            participant = None
+            _op = {"requested": False, "used": "legacy", "why": None}
+            _op_ok = False
+            from ..services import onepass as _onepass
+            if _onepass.enabled():
+                _op = _d3_one_pass_at(
+                    db=db, row=row, slot=_slot, i=i, out=out, rep=rep,
+                    src_path=src_path, green_path=green_path, t0=t0,
+                    tee_video_dur=tee_video_dur, g0=_g_start,
+                    green_sec=_green_sec, fps=fps, src_w=_src_w,
+                    src_h=_src_h, pts=pts, ball=ball, rest_f=_rest_f,
+                    target_xy=_target_xy, target_frame=_target_frame,
+                    apex_lift=_apex_lift, apex_at=_apex_at,
+                    landing=landing, final=final, audio_at=_audio_at,
+                    hole=_hole, course=course, t1=t1, _pt=_pt)
+                _op_ok = bool(_op.get("ok"))
+                clip = _op.get("clip")
+                participant = _op.get("participant")
+            # WHICH PIPELINE RAN, ON THE RECORD, whether or not it is
+            # the one that was asked for. A fallback nobody can see is
+            # a performance change nobody can measure and a regression
+            # nobody can attribute.
+            out.setdefault("pipeline", {})[str(_slot)] = {
+                k: v for k, v in _op.items()
+                if k not in ("clip", "participant")}
+            if _op_ok:
+                log.info("d3 produce: swing %s produced by the single pass "
+                         "in %.2fs (cache %s, %d invocation(s), %d encoder "
+                         "output(s))", i, _op.get("seconds", 0.0),
+                         _op.get("cache"), _op.get("ffmpeg_invocations", 0),
+                         _op.get("encoder_outputs", 0))
+            elif _op.get("requested"):
+                log.warning("d3 produce: swing %s falling back to the legacy "
+                            "pipeline after %.2fs — %s", i,
+                            _op.get("attempt_sec", 0.0), _op.get("why"))
+
+            if _op_ok:
+                pass            # the clip is written; the legacy tail below
+                                # is what this pass replaced.
             # ── NO CHAIN IS NOT NO CLIP ────────────────────────────
             #
             # A swing the ascent search found no ball for used to
@@ -41281,7 +41555,7 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # it ends at `pts[-1]` -- and teaching it to would put a
             # no-op branch in the renderer every clip pays for. The
             # branch belongs here, where the decision is.
-            if pts:
+            elif pts:
                 _rv = render_tracer_video(
                     src_path, _tee,
                     (float(ball[0]), float(ball[1])),
@@ -41329,12 +41603,16 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # can be made once, on the file that actually ships, and only
             # when nothing else has already delivered it.
 
-            final = CLIPS_DIR / f"d3prod-{row.id}-{tok}-{i}.mp4"
             green_seg = None
             # Set only where a comet is drawn; read at the splice, which
             # every path reaches.
             _glayer = None
-            if green_path is not None:
+            # THE SINGLE PASS ALREADY DREW THE GREEN. Its comet is a
+            # piped layer and its green half is a trim in the same
+            # filtergraph, so there is no file to cut here and nothing
+            # for the splice to join. Guarded rather than deleted:
+            # this is exactly what runs whenever that path declined.
+            if green_path is not None and not _op_ok:
                 # The real instant at the cutover is t1 on the tee
                 # clock; on the green clock that same instant is
                 # t1 − delta. Seconds throughout — no frame rounding.
@@ -41453,7 +41731,9 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                             g0, g0 + _green_sec, len(_saved_gt or []),
                         )
 
-            if green_seg is not None:
+            if _op_ok:
+                pass            # one invocation already wrote `final`
+            elif green_seg is not None:
                 # ── THE GREEN HALF, AND HOW IT GETS ITS COMET ──────
                 #
                 # With a layer there is no cut of the green to hand
@@ -41486,21 +41766,37 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     (landing.get("xy") or [0, 0])[0],
                     (landing.get("xy") or [0, 0])[1],
                 )
-            _url = f"{settings.app_base_url}/uploads/clips/{final.name}"
-            clip = VideoClip(
-                course_id=row.course_id,
-                hole_number=int(_hole),
-                camera_type=row.camera_type,
-                captured_at=(row.base_captured_at + timedelta(seconds=t0)),
-                source_url=_url,
-                tracer_url=_url,
-                long_upload_id=row.id,
-                processing_status=ClipProcessingStatus.received.value,
-            )
-            with _pt("database"):
-                db.add(clip)
-                db.flush()
-                participant = match_clip(db, clip)
+            # ── ONCE, WHICHEVER PATH GOT HERE ──────────────────────
+            #
+            # The single pass draws the intro panels in the same
+            # encode as the picture, and the left panel carries the
+            # player's name -- so when that path runs it has to make
+            # this row BEFORE the encode rather than after it, and it
+            # does. The row does not depend on the file: it is built
+            # from the upload, the hole and the swing's start, all of
+            # which are settled long before either pipeline begins.
+            #
+            # So this creates it only if nothing has. A second row
+            # here would be a duplicate clip for one swing, which is
+            # the failure the cuts column exists to make visible.
+            if clip is None:
+                _url = (f"{settings.app_base_url}/uploads/clips/"
+                        f"{final.name}")
+                clip = VideoClip(
+                    course_id=row.course_id,
+                    hole_number=int(_hole),
+                    camera_type=row.camera_type,
+                    captured_at=(row.base_captured_at
+                                 + timedelta(seconds=t0)),
+                    source_url=_url,
+                    tracer_url=_url,
+                    long_upload_id=row.id,
+                    processing_status=ClipProcessingStatus.received.value,
+                )
+                with _pt("database"):
+                    db.add(clip)
+                    db.flush()
+                    participant = match_clip(db, clip)
 
             # ── AND TIE IT BACK TO THE SWING IT WAS CUT FROM ──────
             #
@@ -41594,32 +41890,44 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                 _plate_spec["rest_at_sec"] = rest_at_sec
                 return True
 
-            _rest_at = _plate_rest_at(landing, green_seg, tee_video_dur,
-                                      _g_start)
-            _dist_why = _apply_distance_plate(db, row, clip, final, _slot,
-                                              rep=out, rest_at_sec=_rest_at,
-                                              stamp=_collect_plate)
-            if _dist_why:
-                log.info("d3 produce: swing %s no distance plate — %s",
-                         i, _dist_why)
-                out.setdefault("distance_notes", []).append(
-                    {"swing": int(_slot), "reason": _dist_why})
-            _intro_ok = apply_intro_overlay_inplace(
-                final,
-                plate_text=_plate_spec.get("text"),
-                plate_rest_at_sec=_plate_spec.get("rest_at_sec"),
-                player_name=(
-                    participant.name if participant
-                    # Seeded on the output filename: unique per swing,
-                    # and already settled by the time we get here, where
-                    # clip.id is not until the session flushes.
-                    else placeholder_player_name(final.name)
-                ),
-                course_name=_cname,
-                hole_number=int(_hole),
-                par=_par,
-                yardage=_yardage,
-            )
+            # ── MEASURED AND DRAWN ALREADY, ON THE SINGLE PASS ─────
+            #
+            # That path needs the plate's text BEFORE it encodes --
+            # the plate is one of the overlays in its filtergraph --
+            # so it runs this same measurement itself and reports
+            # what it found. Running it twice would be harmless and
+            # re-stamping the clip would not: the overlay below is a
+            # whole second decode and encode of a finished file,
+            # which is the fourth of the four this replaces.
+            _intro_ok = True
+            if not _op_ok:
+                _rest_at = _plate_rest_at(landing, green_seg, tee_video_dur,
+                                          _g_start)
+                _dist_why = _apply_distance_plate(
+                    db, row, clip, final, _slot, rep=out,
+                    rest_at_sec=_rest_at, stamp=_collect_plate)
+                if _dist_why:
+                    log.info("d3 produce: swing %s no distance plate — %s",
+                             i, _dist_why)
+                    out.setdefault("distance_notes", []).append(
+                        {"swing": int(_slot), "reason": _dist_why})
+                _intro_ok = apply_intro_overlay_inplace(
+                    final,
+                    plate_text=_plate_spec.get("text"),
+                    plate_rest_at_sec=_plate_spec.get("rest_at_sec"),
+                    player_name=(
+                        participant.name if participant
+                        # Seeded on the output filename: unique per
+                        # swing, and already settled by the time we
+                        # get here, where clip.id is not until the
+                        # session flushes.
+                        else placeholder_player_name(final.name)
+                    ),
+                    course_name=_cname,
+                    hole_number=int(_hole),
+                    par=_par,
+                    yardage=_yardage,
+                )
             # THE ONE PLACE H.264 IS ACTUALLY GUARANTEED.
             #
             # Every path that gets here has normally already re-encoded:

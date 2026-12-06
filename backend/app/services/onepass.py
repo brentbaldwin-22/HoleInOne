@@ -79,13 +79,21 @@ CLEAN_DIRNAME = "_clean"
 
 
 def enabled() -> bool:
-    """Whether the single pass is used at all.
+    """Whether the single pass is used at all. OFF until it is proven.
 
-    THE ROLLBACK PATH IS A VARIABLE. `GR_ONE_PASS=0` puts every
-    produce back on the four-encode path, which is still there and
-    still tested, without a deploy.
+    DEFAULTS TO OFF ON PURPOSE. The four-encode path has produced
+    every clip this course has; this one has produced none. It is
+    faster on a benchmark, and a benchmark cannot tell whether a
+    clip's two halves line up on the right frame. So production
+    stays where it is until somebody has looked at a clip from each
+    pipeline side by side, and the variable is how they turn it on
+    for one deployment at a time.
+
+    `GR_ONE_PASS=1` enables it; anything else, including absent,
+    does not. The legacy path is not deleted and not conditional on
+    this -- it is simply what runs.
     """
-    return os.environ.get("GR_ONE_PASS", "1") not in ("0", "false", "no")
+    return os.environ.get("GR_ONE_PASS", "0") in ("1", "true", "yes", "on")
 
 
 # ── WHAT THE CLEAN COMPOSITE IS OF ─────────────────────────────────

@@ -253,17 +253,30 @@ else:
     print("ok   (PIL unavailable — panel plan not exercised)")
 
 # ── 5. THE ROLLBACK PATH ────────────────────────────────────────────
-ok_("the single pass is on by default", OP.enabled())
-_old = os.environ.get("GR_ONE_PASS")
+# OFF UNTIL SOMEBODY HAS LOOKED AT A CLIP FROM EACH. This asserted
+# the opposite while the module was being built and benchmarked, and
+# the default flipped when it was wired into the produce: the
+# four-encode path has produced every clip this course has and this
+# one has produced none. Being faster on a benchmark is not evidence
+# that a clip's two halves line up on the right frame.
+_old = os.environ.pop("GR_ONE_PASS", None)
 try:
+    import importlib
+    importlib.reload(OP)
+    ok_("the single pass is off until it is asked for", not OP.enabled())
+    os.environ["GR_ONE_PASS"] = "1"
+    importlib.reload(OP)
+    ok_("...and one variable turns it on for a deployment", OP.enabled())
     os.environ["GR_ONE_PASS"] = "0"
-    ok_("...and one variable puts every produce back on four encodes",
+    importlib.reload(OP)
+    ok_("...and another puts every produce back on four encodes",
         not OP.enabled())
 finally:
-    if _old is None:
-        os.environ.pop("GR_ONE_PASS", None)
-    else:
+    os.environ.pop("GR_ONE_PASS", None)
+    if _old is not None:
         os.environ["GR_ONE_PASS"] = _old
+    import importlib
+    importlib.reload(OP)
 
 # ── 6. THE CLEAN COMPOSITE IS NOT ENCODED LIKE AN INTERMEDIATE ──────
 #
