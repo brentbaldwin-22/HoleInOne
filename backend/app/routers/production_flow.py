@@ -2368,8 +2368,8 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
 
     from ..services.video import cut_segment, probe_video_info
     from .admin import (
-        CLIPS_DIR, _audio_lag_sec, _clip_url_for, _local_green, _local_tee,
-        _trigger_zone, probe_fps,
+        CLIPS_DIR, _clip_url_for, _local_green, _local_tee, _trigger_zone,
+        probe_fps,
     )
 
     row = db.get(LongVideoUpload, upload_id)
@@ -2488,10 +2488,29 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
         fps = float(probe_fps(src) or 0.0) or 30.0
     except Exception:  # noqa: BLE001
         fps = 30.0
-    try:
-        _lag = float(_audio_lag_sec(db, row))
-    except Exception:  # noqa: BLE001
-        _lag = 0.0
+    # ── NO LAG ON A FRAME SOMEBODY CHOSE ───────────────────────────
+    #
+    # `audio_lag_sec` is how far a MICROPHONE's peak trails the
+    # strike: the sound has to cross the air to the mic, and the mic,
+    # the encoder and the ring buffer each add their own delay, so a
+    # peak heard at 72.40s is a ball hit at 71.40s. Subtracting it
+    # from a heard peak is a correction for a measurement error that
+    # really happened.
+    #
+    # There is no such error here. The operator stopped the video on
+    # the frame the ball is struck and pressed a button about THAT
+    # frame; nothing travelled, nothing buffered. This recorded the
+    # hole's lag all the same, `_cut_frames` dutifully subtracted it,
+    # and "Produce Clip" handed the wizard `impact_frame` -- so a
+    # mark on f4405 opened the wizard on f4345, a full second and
+    # sixty frames before the swing, and the card said so in the same
+    # breath: "less 1.00s lag (60f) → strike f4345".
+    #
+    # The number was right about the microphone and applied to
+    # something that is not one. Nothing to correct, so nothing is
+    # subtracted -- and because the column is kept as it was AT CUT
+    # TIME, the cut now records that it had none.
+    _lag = 0.0
 
     # ── WHERE THE STRIKE IS, BECAUSE SOMEBODY SAID SO ──────────────
     #

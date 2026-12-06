@@ -1360,6 +1360,10 @@ export default function AdminProductionFlow() {
     // the stage settles afterwards there is no way to tell what
     // happened.
     const making = producingCut?.cutId === k.id;
+    /* WHETHER A MICROPHONE OR A PERSON SAID WHERE THE STRIKE IS. The
+       two numbers below are read differently and only one of them is
+       ever corrected, so which kind this is has to be on the card. */
+    const hand = k.detector === "manual";
     return (
     <div key={k.id} className="card tight"
          style={{ margin: 0, opacity: making ? 0.55 : 1 }}>
@@ -1401,7 +1405,8 @@ export default function AdminProductionFlow() {
             which is the microphone's peak -- the strike plus whatever
             the mic, the encoder and the ring buffer add. Calling it
             the impact is how a lag of zero goes unnoticed. */}
-        peak at {k.peak_time_sec?.toFixed?.(2) ?? "—"}s
+        {hand ? "marked at " : "peak at "}
+        {k.peak_time_sec?.toFixed?.(2) ?? "—"}s
         {k.ratio != null ? ` · ×${Number(k.ratio).toFixed(1)}` : ""}
         {k.attack_ms != null
           ? ` · ${Number(k.attack_ms).toFixed(0)}ms attack` : ""}
@@ -1421,6 +1426,18 @@ export default function AdminProductionFlow() {
               {" "}· less {Number(k.lag_sec).toFixed(2)}s lag
               {" "}({k.lag_frames}f) →{" "}
               <b>strike f{k.impact_frame}</b>
+            </span>
+          ) : hand ? (
+            /* NOTHING TO CORRECT, which is a different sentence from
+               "the correction is zero". A lag is how far a
+               microphone's peak trails the strike; this frame was
+               chosen by somebody watching the ball being hit, so
+               there is no delay in it to subtract and a card reading
+               "lag 0.00s" invited the question of whether the hole's
+               lag had simply never been set. */
+            <span className="muted">
+              {" "}· marked by hand, so the{" "}
+              <b>strike is f{k.impact_frame}</b>
             </span>
           ) : (
             <span className="muted">
@@ -2396,15 +2413,23 @@ export default function AdminProductionFlow() {
       {/* ── THE CUTTING ROOM ───────────────────────────────────────
           Full-screen, like the plot map: it holds a video being
           watched end to end and a list that grows while it plays,
-          and neither of those fits beside four columns. */}
+          and neither of those fits beside four columns.
+
+          AND AS MUCH OF THE SCREEN AS THERE IS. The work here is
+          finding the frame the ball is hit on, by eye, in a video of
+          a tee box thirty yards away -- so the video is the dialog's
+          one job and every pixel not spent on it is spent against
+          it. It was 1280px wide inside a 16px margin on a monitor
+          twice that, with the player capped at half the window
+          height; the rest was the page greyed out behind it. */}
       {cutRoom && (
         <div onClick={() => { setCutRoom(null); load(); }}
              style={{ position: "fixed", inset: 0, zIndex: 80,
                       background: "rgba(0,0,0,0.65)", display: "flex",
                       alignItems: "center", justifyContent: "center",
-                      padding: 16 }}>
+                      padding: 8 }}>
           <div onClick={(e) => e.stopPropagation()} className="card"
-               style={{ width: "100%", maxWidth: 1280, maxHeight: "92vh",
+               style={{ width: "100%", maxWidth: 2000, maxHeight: "98vh",
                         overflow: "auto", margin: 0 }}>
             <div className="row" style={{ justifyContent: "space-between",
                                           gap: 12, marginBottom: 8 }}>

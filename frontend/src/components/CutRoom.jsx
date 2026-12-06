@@ -45,7 +45,15 @@ const POST_SEC = 8;
 /* How far back a press lands, because a human reacts after they see
  * it. Tuned to nothing -- it is zero -- and kept as a named constant
  * so that "my marks all land half a second late" has somewhere
- * obvious to be fixed rather than being hunted through the handler. */
+ * obvious to be fixed rather than being hunted through the handler.
+ *
+ * AND IT STAYS ZERO UNLESS SOMEBODY ASKS FOR IT. "When I manually
+ * mark an impact frame, cut it at the moment the impact frame is
+ * marked -- don't account for any lag." The operator is not pressing
+ * a button as a ball flies past; they are stepping a paused video to
+ * a frame and marking THAT frame. There is no reaction time in a
+ * paused video to correct for, and a correction applied to a
+ * deliberate choice does not improve it -- it moves it. */
 const REACTION_LEAD_SEC = 0;
 
 /* How often the pass is asked whether it has finished. */
@@ -183,7 +191,12 @@ export default function CutRoom({ uploadId, adminPassword, onOpenVideo,
   const [running, setRunning] = useState(false);
   const [stage, setStage] = useState(null);
   const [deleting, setDeleting] = useState(0);
-  const [now, setNow] = useState(0);
+  /* THE DURATION ONLY. `now` lived here too, set from the player's
+     `timeupdate` four times a second, and the one thing it was for
+     was a sentence under the button saying which seconds a press
+     would take -- which is gone. Keeping it would re-render the
+     dialog, the cut list and every row in it several times a second
+     to compute nothing. */
   const [dur, setDur] = useState(0);
 
   const video = useRef(null);
@@ -375,7 +388,6 @@ export default function CutRoom({ uploadId, adminPassword, onOpenVideo,
   }, [cutHere]);
 
   const open = onOpenVideo || (() => {});
-  const left = dur ? Math.max(0, dur - now) : null;
 
   return (
     <div style={{ display: "grid", gap: 12, minHeight: 0,
@@ -403,30 +415,47 @@ export default function CutRoom({ uploadId, adminPassword, onOpenVideo,
               controls
               playsInline
               preload="auto"
+              /* AS TALL AS THE DIALOG ALLOWS. The operator is
+                 looking for the frame a ball is struck on, in a
+                 video of a tee box thirty yards away; a player at
+                 half the window height was the single thing making
+                 that hard that did not have to be. */
               style={{ width: "100%", borderRadius: 6, background: "#000",
-                       display: "block", maxHeight: "52vh" }}
+                       display: "block", maxHeight: "82vh" }}
               onLoadedMetadata={(e) => setDur(e.target.duration || 0)}
-              onTimeUpdate={(e) => setNow(e.target.currentTime || 0)}
             />
+            {/* ── THE BUTTON, AND NOTHING UNDER IT ────────────────
+                There was a paragraph here: what the button does, the
+                window it takes, the seconds that window would be at
+                the playhead, that the space bar does the same, and
+                how much of the recording was left. All true, and all
+                of it read once. After that it was four lines of
+                standing text under the only control on the screen,
+                pushing the video up and re-rendering the dialog
+                every time the playhead moved to keep its seconds
+                current.
+
+                WHAT IT SAID IS NOT LOST, it is just not printed. The
+                window is on each mark the moment one is made --
+                "strike at 1:24.3 · 1:20.3 → 1:32.3", in the list
+                beside the video, about a press that actually
+                happened. The keyboard shortcut is on the button's
+                own tooltip, where a shortcut belongs. And "how much
+                is left to watch" is the player's scrubber, which is
+                six inches above where this was saying it in
+                words. */}
             <button type="button" className="btn"
                     style={{ width: "100%", marginTop: 8,
                              padding: "12px 0", fontSize: "1.05rem" }}
+                    title={"Stop on the frame the ball is struck and press "
+                           + "this — the clip is cut around it the way the "
+                           + `listener cuts one, ${PRE_SEC}s before and `
+                           + `${POST_SEC}s after. The space bar does the `
+                           + "same thing, and the video keeps playing while "
+                           + "each cut is made."}
                     onClick={cutHere}>
               ⌖ Mark impact frame
             </button>
-            <div className="tiny muted" style={{ marginTop: 6 }}>
-              Stop on the frame the ball is struck and press this — the
-              {" "}clip is cut around it the way the listener cuts one,
-              {" "}{PRE_SEC}s before and {POST_SEC}s after. At
-              {" "}{fmtClock(now)} that is
-              {" "}{fmtClock(Math.max(0, now - PRE_SEC))} →
-              {" "}{fmtClock(dur ? Math.min(now + POST_SEC, dur)
-                : now + POST_SEC)}. The space bar does the same thing,
-              {" "}and the video keeps playing while each cut is made.
-              {left !== null && (
-                <> · {fmtClock(left)} left to watch</>
-              )}
-            </div>
           </>
         )}
       </div>
