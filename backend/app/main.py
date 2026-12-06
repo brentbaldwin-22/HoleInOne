@@ -528,6 +528,29 @@ def _startup() -> None:
         _load_produce_paused()
     except Exception as exc:  # noqa: BLE001
         _glog.warning("startup: could not restore the produce pause: %s", exc)
+    # ── AND THE SAVES THAT WERE STILL QUEUED ───────────────────────
+    #
+    # THE WHOLE POINT OF PUTTING THE QUEUE ON DISK. Records written
+    # before a deploy, a crash or an out-of-memory kill are still
+    # there; without this they would sit looking queued until somebody
+    # happened to save something else, and an operator who saved and
+    # went home would find the clip missing with nothing saying why.
+    #
+    # Started even when the queue is empty: the thread is what makes
+    # the NEXT save run, and a save must never be the thing that
+    # discovers the worker is not there.
+    try:
+        from .routers.admin import CLIPS_DIR as _cd
+        from .routers.admin import _pq_ensure_worker
+        from .services import produce_queue as _pq
+
+        _n = len(_pq.pending(_cd))
+        _pq_ensure_worker()
+        if _n:
+            _glog.info("startup: %d queued save(s) survived the restart "
+                       "and are being produced", _n)
+    except Exception as exc:  # noqa: BLE001
+        _glog.warning("startup: could not resume the save queue: %s", exc)
     # FIRST, so it is watching while the rest of startup runs. A
     # migration that takes eight seconds is a health check Render will
     # have already failed, and this is the only thing that would say so.

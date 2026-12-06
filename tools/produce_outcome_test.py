@@ -115,10 +115,20 @@ check("...and what was not a timed helper", '"untimed_sec"' in job)
 # WAITING IS NOT WORKING. One clip is built at a time site-wide, so a
 # produce behind another can sit for minutes doing nothing -- a
 # different problem from a slow encode, wanting a different fix.
-wiz = inspect.getsource(A.wizard_produce)
-check("the queue wait is measured too",
-      "_produce_clock.queued_sec = round(time.monotonic() - _t_queued, 2)"
-      in wiz)
+# IT MOVED, AND IT IS MEASURED FROM A BETTER PLACE. Save used to
+# start a thread and time the wait from the moment the thread was
+# created; it now writes a durable queue record and a drain worker
+# picks it up, so the wait is measured from `enqueued_at` -- the
+# instant the operator pressed Save -- and survives a restart along
+# with the record. Checked where it happens rather than by the line
+# it used to be written on.
+_runner = inspect.getsource(A._pq_run_one)
+check("the queue wait is still measured",
+      "_produce_clock.queued_sec" in _runner)
+check("...from when the operator pressed Save, not when a thread started",
+      "_q_mono(rec)" in _runner)
+check("...and `enqueued_at` is what that reads",
+      "enqueued_at" in inspect.getsource(A._q_mono))
 check("...and reported", '"queued_sec": getattr(_produce_clock' in job)
 # `n_clips`, NOT `clips`: the panel reads `rep.clips` as a LIST and
 # maps over it, so a count under that name is a TypeError in the one

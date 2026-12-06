@@ -16626,7 +16626,12 @@ def wizard_produce(
             _flight_sec = None
     except (TypeError, ValueError):
         _flight_sec = None
-    _n_out = _produce_began(upload_id)
+    # COUNTED WHEN THE QUEUE GROWS, not when Save is pressed. A
+    # second save of the same swing REPLACES the first, so the queue
+    # is no longer than it was and counting it again would leave the
+    # page reporting work that nothing will ever finish. Deferred
+    # until the record is written, just below.
+    _n_out = produce_inflight(upload_id)
     # STARTED FROM THE FLOW PAGE? Then the clip it writes belongs in
     # that page's column, and saying so here means the stamp does not
     # depend on the operator leaving the tab open. See
@@ -16634,11 +16639,6 @@ def wizard_produce(
     if payload.get("claim_for_flow"):
         with _produce_inflight_lock:
             _produce_claim_for_flow.add(int(upload_id))
-    _debugx_set("produce", upload_id, done=0, total=0,
-                running=True, error=None,
-                stage=("Queued" if _n_out <= 1 else
-                       "Queued — %d to produce on this recording"
-                       % _n_out))
     # BY NAME, NOT BY POSITION. This was a ten-item tuple lined up
     # against the job's signature, and the signature then gained
     # `descent_first_frame` in the middle of it -- so `solo` became the
@@ -16649,30 +16649,28 @@ def wizard_produce(
     #
     # Keywords cannot do that. A new parameter anywhere in the
     # signature is then a default, which is what a default is for.
-    _t_queued = time.monotonic()
+    # ── ON DISK BEFORE THE OPERATOR IS TOLD IT IS SAFE ────────────
+    #
+    # This used to start a thread per save. Two things that could not
+    # do: survive a restart, and notice that the same swing had been
+    # saved twice.
+    #
+    # A deploy or a crash took every queued produce with it and said
+    # nothing -- the save simply never happened and the first anybody
+    # knew was a missing clip. And an operator who corrected a tracer
+    # and saved again queued BOTH: the stale one spent twenty seconds
+    # of the one core drawing a line they had already fixed, and
+    # which of the two landed on the record was decided by a race.
+    #
+    # `produce_queue.submit` replaces any pending save of the same
+    # swing and bumps a revision. The record is fsynced and renamed
+    # into place before this returns, so "started: true" is a claim
+    # about something durable.
+    from ..services import produce_queue as _pq
 
-    def _produce_then_count(**kw):
-        """The job, then the count. See `_produce_inflight`."""
-        # ── HOW LONG IT WAITED FOR ITS TURN ────────────────────────
-        #
-        # By the time this runs the heavy gate is in hand: one clip is
-        # built at a time site-wide, so a produce behind another one,
-        # or behind a Pi upload's re-encode, can sit here for minutes
-        # doing nothing. That is a completely different problem from a
-        # slow encode and wants a completely different fix, and the
-        # breakdown could not tell them apart because the job's own
-        # clock starts after the wait.
-        #
-        # The thread is the same one the job runs on, so this reaches
-        # it without a parameter nothing else would ever pass.
-        _produce_clock.queued_sec = round(time.monotonic() - _t_queued, 2)
-        try:
-            run_wizard_produce_job(**kw)
-        finally:
-            _produce_ended(upload_id)
-
-    _heavy_thread(
-        _produce_then_count,
+    _qrec = _pq.submit(
+        CLIPS_DIR, upload_id, swing_idx,
+        label="wizard-produce-%s" % upload_id,
         kwargs={
             "upload_id": upload_id,
             "ball_xy": (bx, by),
@@ -16699,16 +16697,27 @@ def wizard_produce(
             # here would refuse to look on the one path where
             # looking works best.
             "no_tracer": None,
-        },
-        name=f"wizard-produce-{upload_id}",
-    )
+        })
+    if not _qrec.get("replaced"):
+        _n_out = _produce_began(upload_id)
+    _debugx_set("produce", upload_id, done=0, total=0,
+                running=True, error=None,
+                stage=("Queued" if _n_out <= 1 else
+                       "Queued — %d to produce on this recording" % _n_out))
+    _pq_ensure_worker()
     log.info(
         "wizard produce: upload=%s queued with ball=(%.0f,%.0f) impact=f%d "
-        "(%s)", upload_id, bx, by, impact_frame,
+        "(%s) — revision %d", upload_id, bx, by, impact_frame,
         f"swing {swing_idx} only, keeping the other clips" if solo
-        else "replacing every clip on the upload",
+        else "replacing every clip on the upload", _qrec["revision"],
     )
     return {"ok": True, "started": True, "upload_id": upload_id,
+            # WHICH SAVE THIS IS. A second save of the same swing
+            # replaces the first rather than queueing behind it, and
+            # the page can say "replaced your previous save" instead
+            # of letting the operator wonder which one will win.
+            "revision": _qrec["revision"],
+            "queued_behind": max(0, len(_pq.pending(CLIPS_DIR)) - 1),
             "ball": [bx, by], "impact_frame": impact_frame,
             # WHAT THE OPERATOR IS WAITING BEHIND. One produce at a
             # time, site-wide (`_produce_gate`), so a second plot on
@@ -38637,6 +38646,123 @@ def _heavy_thread(target, *, name: str, args=(), kwargs=None,
     t = threading.Thread(target=_run, daemon=True, name=name)
     t.start()
     return t
+
+
+# ── THE SAVE QUEUE: DURABLE, ONE PER SWING, NEWEST WINS ────────────
+#
+# Save has returned immediately for a long time; what it could not do
+# was survive a restart or notice that the operator had saved the same
+# swing twice. See `services/produce_queue.py` for the protocol. This
+# is the worker that drains it.
+_pq_worker: "threading.Thread | None" = None
+_pq_worker_lock = threading.Lock()
+_pq_wake = threading.Event()
+
+
+def _pq_run_one(rec: dict) -> None:
+    """Produce one queued save. Never raises -- the loop must not die."""
+    from ..services import produce_queue as _pq
+
+    _uid, _slot = int(rec["upload_id"]), int(rec["slot"])
+    _kw = dict(rec.get("kwargs") or {})
+    try:
+        _debugx_set("produce", _uid, done=0, total=0, running=True,
+                    error=None, stage="Producing")
+        # HOW LONG IT WAITED FOR ITS TURN, measured from when the
+        # operator pressed Save and not from when this thread picked
+        # it up. A produce behind another one is a completely
+        # different problem from a slow encode and the breakdown has
+        # to be able to tell them apart.
+        _produce_clock.queued_sec = round(
+            max(0.0, time.monotonic() - _q_mono(rec)), 2)
+        run_wizard_produce_job(**_kw)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("produce queue: upload=%s swing=%s failed: %s",
+                      _uid, _slot, exc)
+        _debugx_set("produce", _uid, running=False, error=str(exc))
+
+
+def _q_mono(rec: dict) -> float:
+    """`enqueued_at` as a monotonic instant, best effort.
+
+    The record carries wall time because it has to survive a restart,
+    and wall time is not what elapsed is measured in. Converting once
+    here keeps every clock reading downstream monotonic.
+    """
+    try:
+        return time.monotonic() - max(0.0, time.time()
+                                      - float(rec.get("enqueued_at") or 0))
+    except Exception:  # noqa: BLE001
+        return time.monotonic()
+
+
+def _pq_loop() -> None:
+    """Drain the save queue, one produce at a time, forever."""
+    from ..services import produce_queue as _pq
+
+    workload.deprioritize()
+    while True:
+        try:
+            rec = _pq.claim(CLIPS_DIR)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("produce queue: could not read the queue: %s", exc)
+            rec = None
+        if rec is None:
+            # Woken by a submit, and on a timer as well: the wake is an
+            # optimisation and the timer is what makes a lost wake cost
+            # a few seconds rather than a save.
+            _pq_wake.wait(timeout=20.0)
+            _pq_wake.clear()
+            continue
+        # ── SUPERSEDED WORK IS NOT PRODUCED ───────────────────────
+        #
+        # The operator saved this swing again while it sat in the
+        # queue. Rendering the older numbers would spend twenty
+        # seconds of the one core on a tracer they have already
+        # corrected, and then be overwritten by the newer one.
+        if _pq.superseded(CLIPS_DIR, rec):
+            log.info("produce queue: upload=%s swing=%s revision %s was "
+                     "replaced before it ran — not producing it",
+                     rec["upload_id"], rec["slot"], rec.get("revision"))
+            # NOT `complete`, and not an ended count. The newer record
+            # is sitting in that same file and is the one that will
+            # run; `complete` would refuse to remove it anyway, and
+            # counting this as finished would take the page's
+            # outstanding tally below what is actually left to do.
+            continue
+        with workload.heavy("wizard-produce-%s" % rec["upload_id"]):
+            _pq_run_one(rec)
+        # ── THE COUNT FOLLOWS THE QUEUE, NOT THE PRODUCE ──────────
+        #
+        # `complete` removes the record unless a newer save arrived
+        # while this one was running -- in which case the swing still
+        # has outstanding work and must still be counted as such.
+        # One `_produce_ended` per record that actually leaves.
+        try:
+            if _pq.complete(CLIPS_DIR, rec):
+                _produce_ended(int(rec["upload_id"]))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("produce queue: could not clear upload=%s swing=%s "
+                        "after producing it: %s — it may run again",
+                        rec["upload_id"], rec["slot"], exc)
+
+
+def _pq_ensure_worker() -> None:
+    """Start the drain thread if it is not running, and poke it.
+
+    CHECKED ON EVERY SUBMIT rather than started once at import. A
+    thread that died takes the queue with it silently, and the
+    records would sit on disk looking queued forever; this way the
+    next save revives it, and the records are still there to run.
+    """
+    global _pq_worker
+    with _pq_worker_lock:
+        if _pq_worker is None or not _pq_worker.is_alive():
+            _pq_worker = threading.Thread(target=_pq_loop, daemon=True,
+                                          name="produce-queue")
+            _pq_worker.start()
+            log.info("produce queue: drain thread started")
+    _pq_wake.set()
 
 
 def _produce_worker_loop() -> None:
