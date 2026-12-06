@@ -36,11 +36,16 @@ BLUE_BGR = (255, 138, 37)
 
 #: Every style, by the name `GR_TRACER_STYLE` takes.
 STYLES: dict[str, dict] = {
-    # ── WHAT SHIPS TODAY, and the default until somebody says
-    # otherwise. Named so that choosing it is a choice. ───────────
+    # ── KEPT, CONFIGURABLE, AND NO LONGER THE DEFAULT ─────────────
+    #
+    # Still selectable with GR_TRACER_STYLE=glow and still rendered
+    # by both paths. It is not being optimised further: the screen
+    # blend costs 12.90s of a 23.61s render and the only way to make
+    # it cheaper is to stop screening, which is what the broadcast
+    # style is.
     "glow": {
         "kind": "glow",
-        "label": "glowing (current)",
+        "label": "glowing (legacy style)",
     },
     # ── THE BROADCAST LOOK ────────────────────────────────────────
     #
@@ -67,7 +72,14 @@ STYLES: dict[str, dict] = {
     },
 }
 
-DEFAULT = "glow"
+#: WHAT THE CLIPS LOOK LIKE unless a deployment says otherwise.
+#:
+#: Chosen on the pictures, not on the clock: the owner compared all
+#: three on real footage and picked this one. That it is also 57.9%
+#: faster than the glow -- 9.79s against 23.28s on one core, one
+#: alpha layer against a screen blend and a Gaussian -- is why the
+#: question was asked, not why it was answered.
+DEFAULT = "broadcast-orange"
 
 
 def names() -> list[str]:

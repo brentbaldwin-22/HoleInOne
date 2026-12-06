@@ -93,10 +93,16 @@ with tempfile.NamedTemporaryFile(suffix=".mp4") as _f:
 TRACK = [{"frame": 300 + i, "found": True,
           "x": 900 + i * 7.0, "y": 900 - i * 11.0 + 0.04 * i * i}
          for i in range(40)]
+# NAMED, NOT INHERITED. This block is specifically about the glow's
+# two layers composing back into `draw`'s picture, so it asks for the
+# glow rather than for whatever this deployment happens to draw --
+# the default is `broadcast-orange` now and a test that silently
+# changed subject with it would be checking nothing in particular.
 _t = render_tracer_video(input_path=None, output_path=None,
                          ball_rest_xy_native=(900.0, 900.0),
                          impact_frame_idx=300, track_frames=TRACK,
-                         layers_only=True, size_hint=(1920, 1080, 60.0))
+                         layers_only=True, size_hint=(1920, 1080, 60.0),
+                         style="glow")
 L = _t.get("layers")
 ok_("the tracer plans without a video", _t.get("ok") and L is not None)
 if L is not None:
@@ -129,6 +135,39 @@ if L is not None:
         int(d.max()) <= 1, "max %d, mean %.4f" % (int(d.max()), d.mean()))
     ok_("...which is under what the encode quantises away anyway",
         float(d.mean()) < 0.01, "%.4f" % float(d.mean()))
+
+# ── 3b. AND THE RIBBON IS THE SAME PICTURE TOO ──────────────────────
+#
+# The broadcast style is one straight-alpha layer, so the single
+# pass's whole composite is `overlay`. Same obligation as the glow's:
+# what ffmpeg puts on the clip must be what `draw` puts on a frame.
+_tb = render_tracer_video(input_path=None, output_path=None,
+                          ball_rest_xy_native=(900.0, 900.0),
+                          impact_frame_idx=300, track_frames=TRACK,
+                          layers_only=True, size_hint=(1920, 1080, 60.0),
+                          style="broadcast-orange")
+_Lb = _tb.get("layers")
+ok_("the ribbon plans without a video too",
+    _tb.get("ok") and _Lb is not None)
+if _Lb is not None:
+    import cv2  # noqa: E402,F811
+    ok_("...and declares no glow, so no screen layer is ever made",
+        _tb.get("has_glow") is False and _Lb.glow_bytes(10) is None)
+    _bw, _bh = _Lb.x1 - _Lb.x0, _Lb.y1 - _Lb.y0
+    ok_("the ribbon's box has even sides", _bw % 2 == 0 and _bh % 2 == 0,
+        "%dx%d" % (_bw, _bh))
+    _n = _tb["visible_count"](339)
+    _c = _Lb.core_bytes(_n)
+    _frame = np.zeros((1080, 1920, 3), np.uint8)
+    _frame[_Lb.y0:_Lb.y1, _Lb.x0:_Lb.x1] = 90
+    _Lb.draw(_frame, _n)
+    _want = _frame[_Lb.y0:_Lb.y1, _Lb.x0:_Lb.x1]
+    _a = _c[:, :, 3:4].astype(np.float32) / 255.0
+    _got = (np.full((_bh, _bw, 3), 90, np.float32) * (1 - _a)
+            + _c[:, :, :3].astype(np.float32) * _a).astype(np.uint8)
+    _d = cv2.absdiff(_want, _got)
+    ok_("alphaing the ribbon over gives `draw`'s picture",
+        int(_d.max()) <= 1, "max %d, mean %.4f" % (int(_d.max()), _d.mean()))
 
 # ── 4. THE COMET IS A LAYER TOO, AND A SMALL ONE ────────────────────
 from app.services.green_flight import comet_layer_frames  # noqa: E402

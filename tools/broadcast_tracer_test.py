@@ -51,8 +51,10 @@ BASE = 8.0
 # ── 1. THE REGISTRY ─────────────────────────────────────────────────
 ok_("the shipped glow is still a style you can ask for",
     T.get("glow")["kind"] == "glow")
-ok_("a typo falls back to the glow rather than to nothing",
-    T.get("not-a-style")["name"] == "glow")
+ok_("a typo falls back to the default rather than to nothing",
+    T.get("not-a-style")["name"] == T.DEFAULT)
+ok_("...and the default is a style that exists",
+    T.DEFAULT in T.STYLES)
 ok_("#FF5722 is carried as BGR, because every array here is OpenCV's",
     T.get("broadcast-orange")["bgr"] == (34, 87, 255))
 ok_("...and #258AFF likewise",
