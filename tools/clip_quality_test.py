@@ -110,20 +110,38 @@ print("\n3. every encode in the chain names its quality")
 # because some unrelated number in them happened to contain it. A
 # check that reports success without looking at the thing it names is
 # the one kind of test worse than no test.
+#
+# ...AND NOT BY THE CONSTANT'S NAME EITHER, NOW. The settings moved
+# into `encode`, which names the CRF and the preset together, because
+# an intermediate and a final are not the same job and were being
+# encoded as though they were. This pinned the literal
+# `str(H264_CRF_INTERMEDIATE)` and so reported four encodes as having
+# stopped naming a quality on the commit that gave all of them one
+# from a single place. What this section is for is that NO encode
+# runs at x264's unstated default, and that is what it asks now.
+_PROFILE = {"intermediate": "_venc()", "final": "_venc(final=True)"}
 for _name, _fn, _want in (
-        ("the accurate cut", video.cut_segment, "H264_CRF_INTERMEDIATE"),
-        ("the composite", video.splice_impact_clip,
-         "H264_CRF_INTERMEDIATE"),
-        ("the wizard's concat", video.concat_two_clips,
-         "H264_CRF_INTERMEDIATE"),
+        ("the accurate cut", video.cut_segment, "intermediate"),
+        ("the composite", video.splice_impact_clip, "intermediate"),
+        ("the wizard's concat", video.concat_two_clips, "intermediate"),
         ("the distance plate", intro_overlay.apply_distance_plate,
-         "H264_CRF_INTERMEDIATE"),
-        ("the intro overlay", intro_overlay.apply_intro_overlay,
-         "H264_CRF_FINAL"),
-        ("the web transcode", video.transcode_for_web, "H264_CRF_FINAL")):
+         "intermediate"),
+        ("the intro overlay", intro_overlay.apply_intro_overlay, "final"),
+        ("the web transcode", video.transcode_for_web, "final")):
     _s = inspect.getsource(_fn)
-    check("%s sets -crf from %s" % (_name, _want),
-          '"-crf"' in _s and ("str(%s)" % _want) in _s)
+    _named = ('"-crf"' in _s and ("str(H264_CRF_%s)" % _want.upper()) in _s)
+    _shared = _PROFILE[_want] in _s
+    check("%s is encoded as %s, with a stated quality"
+          % (_name, "an intermediate" if _want == "intermediate"
+             else "the final"), _named or _shared)
+
+# AND THE TWO PROFILES REALLY DIFFER, which is the point of splitting
+# them: an intermediate is deleted and a final is served.
+from app.services import encode as _enc  # noqa: E402
+check("an intermediate and a final are not encoded alike",
+      _enc.video_args() != _enc.video_args(final=True))
+check("...and every one of them still names a CRF",
+      "-crf" in _enc.video_args() and "-crf" in _enc.video_args(final=True))
 
 print("\n4. and it holds when ffmpeg actually runs")
 if not HAVE_FFMPEG:

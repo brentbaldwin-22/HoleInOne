@@ -43,6 +43,18 @@ AUDIO_KBPS = 96
 # that is where a delivery-sized number belongs. Squeezing the
 # intermediates buys bytes nobody keeps and costs quality everybody
 # sees.
+# ── HOW ffmpeg IS INVOKED, FROM ONE PLACE ─────────────────────
+#
+# Every encode below named its own preset and none named a thread
+# count, so the production box ran sixteen x264 threads inside a
+# one-core quota, at a preset chosen for a stage that has since
+# been joined by three others. See `encode`: an intermediate is
+# deleted minutes later and a final is served, and they are not
+# the same job.
+from .encode import AUDIO as _AUD
+from .encode import thread_args as _thr
+from .encode import video_args as _venc
+
 H264_CRF_INTERMEDIATE = 18
 H264_CRF_FINAL = 20
 MAX_VIDEO_KBPS = 4000  # cap so short clips don't waste bytes
@@ -126,7 +138,7 @@ def cut_segment(
         # Fast seek: -ss before -i jumps to nearest keyframe without
         # decoding, then -c copy streams bytes through.
         cmd = [
-            "ffmpeg", "-y", "-loglevel", "error",
+            "ffmpeg", "-y", "-loglevel", "error", *_thr(),
             "-ss", str(float(start_sec)),
             "-i", str(input_path),
             "-t", str(duration),
@@ -137,11 +149,11 @@ def cut_segment(
     else:
         _enc = [
             "-t", str(duration),
-            "-c:v", "libx264", "-preset", "veryfast",
             # The produce cuts its green half with this and then
-            # composites, plates and overlays on top of it.
-            "-crf", str(H264_CRF_INTERMEDIATE),
-            "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+            # composites, plates and overlays on top of it -- an
+            # intermediate, three times over.
+            *_venc(),
+            *_AUD,
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             str(output_path),
@@ -151,7 +163,7 @@ def cut_segment(
             # Two-stage: cheap keyframe jump, then an accurate walk of
             # `_pad` seconds. See the docstring.
             cmd = [
-                "ffmpeg", "-y", "-loglevel", "error",
+                "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                 "-ss", str(float(start_sec) - _pad),
                 "-i", str(input_path),
                 "-ss", str(_pad),
@@ -159,7 +171,7 @@ def cut_segment(
             ]
         else:
             cmd = [
-                "ffmpeg", "-y", "-loglevel", "error",
+                "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                 "-i", str(input_path),
                 "-ss", str(float(start_sec)),
                 *_enc,
@@ -204,7 +216,7 @@ class FrameWriter:
     """
 
     def __init__(self, path, fps: float, size, crf: int | None = None,
-                 preset: str = "veryfast"):
+                 preset: str | None = None):
         self.path = Path(path)
         self.width, self.height = int(size[0]), int(size[1])
         self.fps = float(fps) if fps and float(fps) > 0 else 30.0
@@ -212,13 +224,20 @@ class FrameWriter:
         self._proc = None
         self._cv = None
         self._expect = self.height * self.width * 3
-        _crf = H264_CRF_INTERMEDIATE if crf is None else int(crf)
+        # EVERY FILE THIS WRITES IS AN INTERMEDIATE. The tracer half
+        # it produces is composited, plated and overlaid afterwards,
+        # so three more encodes read it and none of its bytes survive.
+        # Defaults come from `encode`; a caller that names a preset or
+        # a CRF still gets what it asked for.
+        _venc_args = _venc(crf=None if crf is None else int(crf))
+        _preset = preset or _venc_args[3]
+        _crf = int(_venc_args[5])
         if self.width <= 0 or self.height <= 0:
             self.ok = False
             return
         if have_ffmpeg():
             cmd = [
-                "ffmpeg", "-y", "-loglevel", "error",
+                "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                 "-f", "rawvideo", "-pix_fmt", "bgr24",
                 "-s", "%dx%d" % (self.width, self.height),
                 "-r", "%.6f" % self.fps,
@@ -231,7 +250,7 @@ class FrameWriter:
             if self.width % 2 or self.height % 2:
                 cmd += ["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"]
             cmd += [
-                "-c:v", "libx264", "-preset", preset, "-crf", str(_crf),
+                "-c:v", "libx264", "-preset", _preset, "-crf", str(_crf),
                 "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                 str(self.path),
             ]
@@ -372,7 +391,7 @@ def make_vertical(
         )
     tmp = out.with_suffix(".tmp.mp4")
     cmd = [
-        "ffmpeg", "-y", "-loglevel", "error",
+        "ffmpeg", "-y", "-loglevel", "error", *_thr(),
         "-i", str(src),
         "-filter_complex", filt,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
@@ -537,7 +556,7 @@ def make_vertical_pan(
         return True
     tmp_o = out.with_suffix(".tmp.mp4")
     cmd = [
-        "ffmpeg", "-y", "-loglevel", "error",
+        "ffmpeg", "-y", "-loglevel", "error", *_thr(),
         "-i", str(tmp_v), "-i", str(src),
         "-map", "0:v:0", "-map", "1:a:0?",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
@@ -696,7 +715,7 @@ def transcode_for_web(path: Path) -> bool:
         # would otherwise flood uvicorn's console at 30 fps.
         subprocess.run(
             [
-                "ffmpeg", "-y", "-loglevel", "error",
+                "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                 "-i", str(path),
                 "-c:v", "libx264",
                 "-preset", "veryfast",
@@ -767,7 +786,7 @@ def mux_audio_into_video(video_path: Path, audio_source: Path) -> bool:
     try:
         subprocess.run(
             [
-                "ffmpeg", "-y", "-loglevel", "error",
+                "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                 "-i", str(video_path),    # input 0 — video we want to keep
                 "-i", str(audio_source),  # input 1 — audio we want to add
                 "-c:v", "copy",
@@ -887,7 +906,7 @@ def concat_two_clips(
         try:
             subprocess.run(
                 [
-                    "ffmpeg", "-y", "-loglevel", "error",
+                    "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                     "-i", str(first_path),
                     "-i", str(second_path),
                     "-filter_complex", filter_complex,
@@ -1124,16 +1143,15 @@ def splice_impact_clip(
             _ain2 = ["-ss", "%.3f" % max(0.0, float(audio_start_sec)),
                      "-t", "%.3f" % total_dur, "-i", str(audio_path)]
         cmd = [
-            "ffmpeg", "-y", "-loglevel", "error",
+            "ffmpeg", "-y", "-loglevel", "error", *_thr(),
             "-i", str(tee_long_path),
             *_ain2,
             "-t", str(total_dur),
             *(["-map", "0:v", "-map", "1:a?"] if _ain2 else []),
-            "-c:v", "libx264", "-preset", "veryfast",
             # An intermediate: the distance plate and the intro overlay
             # both re-encode this file in place afterwards.
-            "-crf", str(H264_CRF_INTERMEDIATE),
-            "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+            *_venc(),
+            *_AUD,
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             str(output_path),
@@ -1204,7 +1222,7 @@ def splice_impact_clip(
             f"[v0][v1]concat=n=2:v=1:a=0[out_v]"
         )
     cmd = [
-        "ffmpeg", "-y", "-loglevel", "error",
+        "ffmpeg", "-y", "-loglevel", "error", *_thr(),
         "-i", str(tee_long_path),
         *_gin,
         "-i", str(green_seg_path),
@@ -1213,11 +1231,10 @@ def splice_impact_clip(
         "-filter_complex", filter_complex,
         "-map", "[out_v]",
         "-map", _amap,   # '?' = keep going if that input has no audio
-        "-c:v", "libx264", "-preset", "veryfast",
         # An intermediate: the distance plate and the intro overlay
         # both re-encode this file in place afterwards.
-        "-crf", str(H264_CRF_INTERMEDIATE),
-        "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+        *_venc(),
+        *_AUD,
         "-pix_fmt", "yuv420p",
         "-movflags", "+faststart",
         str(output_path),
@@ -1246,7 +1263,7 @@ def extract_thumbnail(video_path: Path) -> Path | None:
     try:
         subprocess.run(
             [
-                "ffmpeg", "-y", "-loglevel", "error",
+                "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                 "-i", str(video_path),
                 "-ss", "00:00:00.001",
                 "-frames:v", "1",
@@ -1549,7 +1566,7 @@ def _encode(input_path: Path, video_kbps: int, target_mb: int) -> bool:
     try:
         subprocess.run(
             [
-                "ffmpeg", "-y", "-loglevel", "error",
+                "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                 "-i", str(input_path),
                 # Cap the long edge at 1280px, preserving aspect, even dims.
                 "-vf",

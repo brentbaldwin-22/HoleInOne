@@ -27,6 +27,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .encode import thread_args as _thr
+from .encode import video_args as _venc
 from .video import H264_CRF_FINAL, H264_CRF_INTERMEDIATE
 from typing import Optional
 
@@ -639,16 +641,16 @@ def apply_intro_overlay(
             )
             _n += 1
         cmd = [
-            "ffmpeg", "-y", "-loglevel", "error",
+            "ffmpeg", "-y", "-loglevel", "error", *_thr(),
             *inputs,
             "-filter_complex", filter_complex,
-            "-c:v", "libx264", "-preset", "veryfast",
             # ── THE LAST ENCODE, so this one decides what the
-            # clip looks like. None of the produce's encodes
-            # named a quality, so every one ran at x264's
-            # default CRF 23 and four generations compounded
-            # it. See H264_CRF_FINAL.
-            "-crf", str(H264_CRF_FINAL),
+            # clip looks like, and the only one whose bytes are
+            # kept. None of the produce's encodes named a quality
+            # once, so every one ran at x264's default CRF 23 and
+            # four generations compounded it. It is the one encode
+            # that still earns a slower preset -- see `encode`.
+            *_venc(final=True),
             "-c:a", "copy",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
@@ -875,17 +877,16 @@ def apply_distance_plate(
         # GolfReelz mark in the corner.
         y_expr = _y_expr_distance(28, start_t)
         cmd = [
-            "ffmpeg", "-y", "-loglevel", "error",
+            "ffmpeg", "-y", "-loglevel", "error", *_thr(),
             "-i", str(input_video), "-i", str(png),
             "-filter_complex",
             ((f"[0:v]tpad=stop_mode=clone:stop_duration={_tail}[vv];"
               f"[vv][1:v]overlay=x=(W-w)/2:y='{y_expr}':eval=frame")
              if _tail > 0 else
              (f"[0:v][1:v]overlay=x=(W-w)/2:y='{y_expr}':eval=frame")),
-            "-c:v", "libx264", "-preset", "veryfast",
             # An intermediate: the intro overlay re-encodes
             # this file in place after the plate is burned in.
-            "-crf", str(H264_CRF_INTERMEDIATE),
+            *_venc(),
             "-c:a", "copy", "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             str(output_video),
