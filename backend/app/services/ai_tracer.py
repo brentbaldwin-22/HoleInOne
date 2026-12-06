@@ -5999,20 +5999,28 @@ def render_tracer_video(
         if 0 <= x_last < width and 0 <= y_last < height:
             smoothed_points.append((f_last, x_last, y_last))
 
-        # Continue past the last plotted point toward the target/landing
-        # spot on a smooth ballistic arc — but ONLY if a target was marked.
-        # A golf shot flies away and lands downrange near the horizon, not
-        # back in the foreground, so we aim the descent at the plotted
-        # landing point instead of fabricating a flat parabola that dives
-        # in front of the golfer. The curve leaves the last plotted point
-        # along the ball's current direction, then bends to the target
-        # (quadratic Bézier), so there's no kink/squiggle at the join. With
-        # no target we simply stop at the last plotted point.
+        # ── A PLOTTED FLIGHT IS NOT EXTENDED ──────────────────────
+        #
+        # This continued past the last plotted point toward the marked
+        # landing on a Bezier, which is right when the points came from
+        # MOG2 and it lost the ball -- the first part of the flight is
+        # measured and the rest has to be carried somehow.
+        #
+        # It is wrong when a PERSON drew the line. On #2074 swing 1001
+        # the operator plotted 281 frames, f1141 to f1426, all the way
+        # over the apex and down the far side; the render then carried
+        # it further still and bent it right, toward a landing the
+        # drawn arc had already answered. "The whole point of drawing
+        # the flight arc is that we don't need the app to guess."
+        #
+        # So on this branch the line ends where the plotting ended. The
+        # tee half is cut at the cutover anyway, which is normally
+        # earlier again -- and where it is not, a line that stops is
+        # honest in a way an invented continuation is not.
         _crest = {}
-        _tail, _bt, _twhy = _extend_to_target(
-            pts, target_xy, fps, width, height, land_frame=target_frame,
-            apex_lift=apex_lift, apex_at=apex_at, crest_out=_crest,
-        )
+        _tail, _bt, _twhy = [], None, (
+            "the operator plotted this flight; it ends where they "
+            "stopped rather than being extrapolated")
         if not _tail:
             info["tail"] = {
                 "kind": None, "frames": 0, "why": _twhy,
