@@ -170,10 +170,35 @@ from app.services import cpu as _cpu_t  # noqa: E402
 
 ok_("a throttle delta with nothing to compare against is None",
     _cpu_t.throttled_since(None, 10.0) is None)
-_fake = {"nr_periods": 100, "nr_throttled": 4, "throttled_sec": 2.0}
-_d = _cpu_t.throttled_since(_fake, 10.0)
-ok_("...and a real one reports the share of the stretch it cost",
-    _d is not None and _d["throttled_pct"] is not None, str(_d))
+# THE "NOW" READ HAS TO BE FAKED TOO. A delta against the real
+# counters on a machine with none is zero, which is a test that
+# passes on an empty measurement -- the shape this file exists to
+# catch elsewhere.
+_before = {"nr_periods": 0, "nr_throttled": 0, "throttled_sec": 0.0,
+           "cpu_sec": 0.0}
+_after = {"nr_periods": 100, "nr_throttled": 4, "throttled_sec": 2.0,
+          "cpu_sec": 9.0}
+_real_stat, _real_quota = _cpu_t.throttle_stat, _cpu_t.cgroup_quota
+try:
+    _cpu_t.throttle_stat = lambda: _after
+    _cpu_t.cgroup_quota = lambda: 1.0
+    _d = _cpu_t.throttled_since(_before, 10.0)
+finally:
+    _cpu_t.throttle_stat, _cpu_t.cgroup_quota = _real_stat, _real_quota
+# WHAT IT REPORTS NOW, after 299.4% proved the old shape wrong:
+# throttling as a share of PERIODS (how often the ceiling was hit),
+# the cumulative seconds named as cumulative, and utilisation as the
+# share of the quota that became work.
+ok_("...and a real one reports how often the ceiling was hit",
+    _d is not None and _d["throttled_pct_of_periods"] == 4.0, str(_d))
+ok_("...the cumulative seconds, labelled as cumulative",
+    _d is not None and _d["throttled_sec_cumulative"] == 2.0, str(_d))
+ok_("...and never a percentage that can exceed 100 of the wall clock",
+    "throttled_pct" not in (_d or {}), str(_d))
+# THE EFFICIENCY NUMBER, which is the one that answers "is the quota
+# hurting us". 9 CPU-seconds out of 10 available on a 1-core quota.
+ok_("...and what share of the quota became work",
+    _d is not None and _d["utilisation_pct"] == 90.0, str(_d))
 
 # ── 8. AND THE PANEL SHOWS THEM ─────────────────────────────────────
 _PAGE = (ROOT / "frontend/src/pages/AdminProduction.jsx").read_text()
@@ -181,7 +206,13 @@ for _needle, _what in (("clean composite ", "the cache state"),
                        ("encoder output", "the encoder outputs"),
                        ("of video", "the output duration"),
                        ("real time", "the encode speed"),
-                       ("held off the CPU", "the throttling")):
+                       ("throttled, cumulative across", "the throttling"),
+                       # Contiguous in the source: the quota phrase
+                       # is split across JSX lines and greps as absent.
+                       ("converted into work", "the utilisation"),
+                       ("CPU period", "the period count"),
+                       ("ffmpeg threads: asked for", "the thread count"),
+                       ("· {sw.style}", "the tracer style")):
     ok_("the report shows %s" % _what, _needle in _PAGE, _needle)
 ok_("...and says when throttling could not be measured at all",
     "not measurable on this host" in _PAGE)

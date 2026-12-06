@@ -90,7 +90,12 @@ def throttle_stat() -> dict | None:
                 return {"nr_periods": _d.get("nr_periods"),
                         "nr_throttled": _d.get("nr_throttled"),
                         "throttled_sec": round(
-                            _d.get("throttled_usec", 0) / 1e6, 3)}
+                            _d.get("throttled_usec", 0) / 1e6, 3),
+                        # CPU actually burned, which is the other half
+                        # of the story: time stopped means nothing
+                        # without the time spent running.
+                        "cpu_sec": round(
+                            _d.get("usage_usec", 0) / 1e6, 3)}
         p1 = Path("/sys/fs/cgroup/cpu/cpu.stat")
         if p1.exists():
             _d = {}
@@ -101,36 +106,84 @@ def throttle_stat() -> dict | None:
                 except ValueError:
                     continue
             if "throttled_time" in _d or "nr_throttled" in _d:
+                _use = Path("/sys/fs/cgroup/cpuacct/cpuacct.usage")
+                _cpu = None
+                try:
+                    if _use.exists():
+                        _cpu = round(int(_use.read_text().strip()) / 1e9, 3)
+                except (OSError, ValueError):
+                    _cpu = None
                 return {"nr_periods": _d.get("nr_periods"),
                         "nr_throttled": _d.get("nr_throttled"),
                         "throttled_sec": round(
-                            _d.get("throttled_time", 0) / 1e9, 3)}
+                            _d.get("throttled_time", 0) / 1e9, 3),
+                        "cpu_sec": _cpu}
     except (OSError, ValueError) as exc:
         log.debug("could not read the cgroup throttle stats: %s", exc)
     return None
 
 
 def throttled_since(before, wall_sec=None) -> dict | None:
-    """What was thrown away between `before` and now.
+    """What the quota did to a stretch of work, between two reads.
 
-    `before` is an earlier `throttle_stat()`. Returns the delta, and
-    -- when told how long the stretch was on the wall clock -- what
-    share of it was spent stopped. None when the counters are not
-    available at either end, because a missing measurement must not
-    read as a measured zero.
+    THE NUMBER THIS REPLACES WAS NONSENSE. It divided cumulative
+    throttled time by wall time and called the result a percentage,
+    which reported 299.4% on a real production run. `throttled_usec`
+    is summed across every throttled PERIOD and has no ceiling at
+    the wall clock: a container stopped for 90ms in each of 258
+    periods books 23 seconds of throttling inside 26 seconds of
+    work, and it can exceed the wall clock outright. It is a
+    cumulative total, not a share of anything, and labelling it as a
+    share invited exactly the conclusion it got.
+
+    What actually answers "is the quota hurting us":
+
+      periods / throttled / throttled_pct_of_periods
+          How often the container hit its ceiling. A quota that is
+          fully used will throttle in most periods and that is
+          CORRECT BEHAVIOUR, not a fault -- it is what a quota is.
+      throttled_sec_cumulative
+          The old number, kept and named for what it is.
+      cpu_sec
+          CPU actually burned. The thing being paid for.
+      utilisation_pct
+          `cpu_sec` against `wall_sec * quota`: the share of the
+          quota that was converted into work. THIS is the efficiency
+          number. Near 100% means the core is being used as fully as
+          it can be and throttling is just the ceiling doing its
+          job; well under it means the work is waiting on something
+          -- contention, a stall, a pipe -- and the quota is not the
+          binding constraint.
+
+    None when the counters are missing at either end: a measurement
+    that could not be taken must not render as a measured zero.
     """
     now = throttle_stat()
     if not before or not now:
         return None
+    _periods = max(0, (now.get("nr_periods") or 0)
+                   - (before.get("nr_periods") or 0))
+    _thr = max(0, (now.get("nr_throttled") or 0)
+               - (before.get("nr_throttled") or 0))
     _sec = round(max(0.0, (now.get("throttled_sec") or 0.0)
                      - (before.get("throttled_sec") or 0.0)), 3)
-    _n = max(0, (now.get("nr_throttled") or 0)
-             - (before.get("nr_throttled") or 0))
-    out = {"throttled_sec": _sec, "nr_throttled": _n,
-           "periods": max(0, (now.get("nr_periods") or 0)
-                          - (before.get("nr_periods") or 0))}
-    if wall_sec and wall_sec > 0:
-        out["throttled_pct"] = round(100.0 * _sec / float(wall_sec), 1)
+    _cpu = None
+    if now.get("cpu_sec") is not None and before.get("cpu_sec") is not None:
+        _cpu = round(max(0.0, now["cpu_sec"] - before["cpu_sec"]), 3)
+    out = {
+        "periods": _periods,
+        "nr_throttled": _thr,
+        "throttled_pct_of_periods": (round(100.0 * _thr / _periods, 1)
+                                     if _periods else None),
+        "throttled_sec_cumulative": _sec,
+        "cpu_sec": _cpu,
+    }
+    _q = cgroup_quota()
+    out["quota_cpus"] = _q
+    if _cpu is not None and wall_sec and wall_sec > 0:
+        _avail = float(wall_sec) * float(_q or effective_cpus())
+        out["utilisation_pct"] = (round(100.0 * _cpu / _avail, 1)
+                                  if _avail > 0 else None)
     return out
 
 

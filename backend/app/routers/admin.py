@@ -40998,6 +40998,12 @@ def _produce_timing_report(out, total_sec, marks=None) -> dict:
             # ffmpeg's own units. Under 1.0 means slower than the
             # clip plays, which on one core at 1080p60 is expected.
             "speed_x": _p.get("speed_x"),
+            # WHAT ffmpeg ACTUALLY STARTED, not what it was asked
+            # for. `-threads` is a codec option and reaches only the
+            # codec it sits in front of, so those are two different
+            # claims and only one of them is a measurement.
+            "ffmpeg_threads_asked": _p.get("ffmpeg_threads_asked"),
+            "ffmpeg_peak_threads": _p.get("ffmpeg_peak_threads"),
             # None, not zero, where the counters do not exist: a
             # missing measurement must not read as a measured zero.
             "throttle": _p.get("throttle"),

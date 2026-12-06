@@ -58,7 +58,10 @@ import time
 from pathlib import Path
 
 from . import cpu as _cpu
-from .encode import AUDIO, thread_args, video_args
+from .encode import AUDIO, codec_threads, thread_args, video_args
+# ALIASED. `run` has a local called `threads` (the feeder threads),
+# and the shadow turned a config read into a TypeError.
+from .encode import threads as _enc_threads
 
 log = logging.getLogger("golfreelz.onepass")
 
@@ -481,7 +484,9 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
     cmd = ["ffmpeg", "-y", "-loglevel", "error", *thread_args()]
     for s in sources:
         cmd += list(s.get("args") or [])
-        cmd += ["-i", str(s["path"])]
+        # The DECODER's threads, for this input. The flags at the
+        # front of the command reach the first input only.
+        cmd += [*codec_threads(), "-i", str(s["path"])]
     # The piped layers: the first on stdin, any others on a fifo.
     _tmp = Path(out_path).parent / ("_fifo-%d" % os.getpid())
     _fifos = []
@@ -514,7 +519,8 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
                          if audio else "0:a?")]
         if duration:
             cmd += ["-t", "%.3f" % float(duration)]
-        cmd += ["-c:v", "libx264", "-preset", CLEAN_PRESET,
+        cmd += [*codec_threads(),
+                "-c:v", "libx264", "-preset", CLEAN_PRESET,
                 "-crf", str(CLEAN_CRF), *AUDIO, "-pix_fmt", "yuv420p",
                 "-movflags", "+faststart", str(clean_out)]
 
@@ -530,10 +536,35 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
     # tell that apart from work that simply took longer. Two reads
     # and a subtraction answer it.
     _thr0 = _cpu.throttle_stat()
+    _peak = {"threads": None}
+    _watch_stop = threading.Event()
+
+    def _watch(pid):
+        """Peak thread count of the encode, sampled from /proc.
+
+        ASKED BECAUSE THE ANSWER WAS A GUESS. `-threads` is a codec
+        option and reaches only the codec it sits in front of, so
+        "we set it to one" and "it ran one thread" are different
+        claims. This measures the second one.
+        """
+        while not _watch_stop.wait(0.25):
+            try:
+                with open("/proc/%d/status" % pid, "r") as fh:
+                    for line in fh:
+                        if line.startswith("Threads:"):
+                            _n = int(line.split()[1])
+                            if (_peak["threads"] or 0) < _n:
+                                _peak["threads"] = _n
+                            break
+            except (OSError, ValueError, IndexError):
+                return
+
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                 stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE)
+        threading.Thread(target=_watch, args=(proc.pid,),
+                         daemon=True).start()
         for f, lay in _fifos:
             th = threading.Thread(
                 target=lambda f=f, lay=lay: _feed(open(f, "wb"), lay,
@@ -563,6 +594,7 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
         log.warning("one-pass produce raised: %s", exc)
         return rep
     finally:
+        _watch_stop.set()
         for f, _ in _fifos:
             f.unlink(missing_ok=True)
 
@@ -584,6 +616,8 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
     if duration and _wall > 0:
         rep["speed_x"] = round(float(duration) / _wall, 3)
     rep["throttle"] = _cpu.throttled_since(_thr0, _wall)
+    rep["ffmpeg_peak_threads"] = _peak["threads"]
+    rep["ffmpeg_threads_asked"] = _enc_threads()
     if clean_out and Path(clean_out).exists():
         rep["wrote_clean"] = True
         rep["clean_bytes"] = Path(clean_out).stat().st_size

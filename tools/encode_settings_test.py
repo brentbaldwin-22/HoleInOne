@@ -57,7 +57,13 @@ _f = encode.video_args(final=True)
 ok_("an intermediate and a final are encoded differently", _i != _f,
     "%r" % _i)
 ok_("both are h264, because the browser has not changed",
-    _i[:2] == ["-c:v", "libx264"] and _f[:2] == ["-c:v", "libx264"])
+    # BY CONTENT, NOT BY INDEX. This read position 0 and 1, which
+    # broke the moment `-threads N` was put in front of the codec --
+    # the same positional coupling that made `video.py` call
+    # `int('ultrafast')`. What matters is that both encode h264.
+    "libx264" in _i and "libx264" in _f
+    and _i[_i.index("-c:v") + 1] == "libx264"
+    and _f[_f.index("-c:v") + 1] == "libx264")
 ok_("the final's preset still earns its time",
     encode.FINAL_PRESET in ("veryfast", "faster", "fast", "medium"),
     encode.FINAL_PRESET)
@@ -131,8 +137,15 @@ for _what, _needle in (
 ):
     _blk = _V[_V.index(_needle):]
     _blk = _blk[:_blk.index("\ndef ", 10) if "\ndef " in _blk[10:] else None]
+    # EITHER DOOR INTO THE SAME ROOM. `_venc()` hands back a command
+    # line; `_profile()` hands back the preset and crf as values. The
+    # writer needs the values -- it builds its own command -- and used
+    # to get them by INDEXING the command line, which is what broke
+    # when `-threads N` went in front of the codec. What this pins is
+    # that the settings come from `encode` and are not named here.
     ok_("%s asks the shared settings for its encoder" % _what,
-        "_venc(" in _blk, "still names its own preset")
+        "_venc(" in _blk or "_profile(" in _blk,
+        "still names its own preset")
 ok_("the final encode asks for the final profile",
     "_venc(final=True)" in _O)
 ok_("...and nothing else in the pipeline claims to be final",

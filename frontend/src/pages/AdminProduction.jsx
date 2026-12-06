@@ -12783,6 +12783,11 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                   <span className="muted">
                     {" · "}{sw.ffmpeg_invocations} ffmpeg
                   </span>)}
+                {/* WHICH LINE WAS DRAWN. The styles do not cost the
+                    same, so a timing report that does not name the
+                    style cannot be compared against another day's. */}
+                {sw.style && (
+                  <span className="muted"> · {sw.style}</span>)}
                 <div className="muted" style={{ marginLeft: 0 }}>
                   {sw.out_duration_sec != null && (
                     <>{Number(sw.out_duration_sec).toFixed(3)}s of video
@@ -12803,16 +12808,57 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                     means the counters were not readable -- which is
                     not the same as a measured zero, and is not shown
                     as one. */}
-                {sw.throttle && sw.throttle.throttled_pct != null && (
-                  <div className={sw.throttle.throttled_pct >= 5
-                    ? "err-text" : "muted"}>
-                    {sw.throttle.throttled_pct > 0
-                      ? `held off the CPU for ${
-                          Number(sw.throttle.throttled_sec).toFixed(1)}s — ${
-                          sw.throttle.throttled_pct}% of this swing (${
-                          sw.throttle.nr_throttled} period${
-                          sw.throttle.nr_throttled === 1 ? "" : "s"})`
-                      : "no CPU throttling"}
+                {/* ── THE QUOTA, AND WHETHER IT IS THE PROBLEM ───
+                    A quota that is being fully used throttles in
+                    most periods. THAT IS THE CEILING WORKING, not a
+                    fault, and the previous version of this line
+                    invited the opposite reading by dividing
+                    cumulative throttled time by wall time and
+                    printing 299.4%. `throttled_usec` is summed over
+                    every throttled period and has no ceiling at the
+                    wall clock.
+
+                    `utilisation` is the number that answers the
+                    question: CPU burned against the quota available
+                    over the same stretch. Near 100% means the core
+                    is as busy as it is allowed to be and throttling
+                    is just enforcement; well under it means the work
+                    is waiting on something and the quota is not the
+                    binding constraint. */}
+                {sw.throttle && (
+                  <div className="muted">
+                    {sw.throttle.periods != null && (
+                      <>{sw.throttle.periods} CPU period
+                        {sw.throttle.periods === 1 ? "" : "s"}
+                        {sw.throttle.throttled_pct_of_periods != null
+                          ? `, ${sw.throttle.nr_throttled} throttled (${
+                              sw.throttle.throttled_pct_of_periods}%)`
+                          : ""}</>)}
+                    {sw.throttle.throttled_sec_cumulative != null && (
+                      <> · {Number(sw.throttle.throttled_sec_cumulative)
+                             .toFixed(1)}s throttled, cumulative across
+                        periods</>)}
+                    {sw.throttle.cpu_sec != null && (
+                      <> · {Number(sw.throttle.cpu_sec).toFixed(1)}s of CPU
+                        used</>)}
+                    {sw.throttle.utilisation_pct != null && (
+                      <span className={sw.throttle.utilisation_pct >= 85
+                        ? "ok-text" : "err-text"}>
+                        {" · "}{sw.throttle.utilisation_pct}% of the
+                        {sw.throttle.quota_cpus != null
+                          ? ` ${sw.throttle.quota_cpus}-core` : ""} quota
+                        converted into work
+                      </span>)}
+                  </div>)}
+                {(sw.ffmpeg_peak_threads != null
+                  || sw.ffmpeg_threads_asked != null) && (
+                  <div className="muted">
+                    ffmpeg threads: asked for {sw.ffmpeg_threads_asked ?? "?"}
+                    {sw.ffmpeg_peak_threads != null
+                      ? `, peaked at ${sw.ffmpeg_peak_threads}` : ""}
+                    {/* Not equal, and that is fine: ffmpeg always runs
+                        a handful of its own (demux, mux, filter) on
+                        top of the codec pool this setting bounds. */}
                   </div>)}
                 {sw.throttle == null && (
                   <div className="muted">

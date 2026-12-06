@@ -52,6 +52,8 @@ AUDIO_KBPS = 96
 # deleted minutes later and a final is served, and they are not
 # the same job.
 from .encode import AUDIO as _AUD
+from .encode import codec_threads as _enc_thr
+from .encode import profile as _profile
 from .encode import thread_args as _thr
 from .encode import video_args as _venc
 
@@ -229,9 +231,14 @@ class FrameWriter:
         # so three more encodes read it and none of its bytes survive.
         # Defaults come from `encode`; a caller that names a preset or
         # a CRF still gets what it asked for.
-        _venc_args = _venc(crf=None if crf is None else int(crf))
-        _preset = preset or _venc_args[3]
-        _crf = int(_venc_args[5])
+        # BY NAME, NOT BY POSITION. These were `_venc_args[3]` and
+        # `[5]`; putting `-threads N` in front of that list made the
+        # preset the thread count and the crf the preset, and the
+        # render died on `int('ultrafast')`. A command line's order
+        # belongs to ffmpeg.
+        _pf = _profile(crf=None if crf is None else int(crf))
+        _preset = preset or _pf["preset"]
+        _crf = int(_pf["crf"])
         if self.width <= 0 or self.height <= 0:
             self.ok = False
             return
@@ -250,6 +257,7 @@ class FrameWriter:
             if self.width % 2 or self.height % 2:
                 cmd += ["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"]
             cmd += [
+                *_enc_thr(),
                 "-c:v", "libx264", "-preset", _preset, "-crf", str(_crf),
                 "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                 str(self.path),
@@ -394,6 +402,7 @@ def make_vertical(
         "ffmpeg", "-y", "-loglevel", "error", *_thr(),
         "-i", str(src),
         "-filter_complex", filt,
+        *_enc_thr(),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
         "-c:a", "aac", "-b:a", "96k",
         "-pix_fmt", "yuv420p",
@@ -559,6 +568,7 @@ def make_vertical_pan(
         "ffmpeg", "-y", "-loglevel", "error", *_thr(),
         "-i", str(tmp_v), "-i", str(src),
         "-map", "0:v:0", "-map", "1:a:0?",
+        *_enc_thr(),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
         "-c:a", "aac", "-b:a", "96k",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
@@ -717,6 +727,7 @@ def transcode_for_web(path: Path) -> bool:
             [
                 "ffmpeg", "-y", "-loglevel", "error", *_thr(),
                 "-i", str(path),
+                *_enc_thr(),
                 "-c:v", "libx264",
                 "-preset", "veryfast",
                 # ONLY FILES THAT ARE NOT WEB-READY REACH THIS, so
@@ -911,6 +922,7 @@ def concat_two_clips(
                     "-i", str(second_path),
                     "-filter_complex", filter_complex,
                     *map_args,
+                    *_enc_thr(),
                     "-c:v", "libx264", "-preset", "veryfast",
                     # The wizard plates and overlays on top of this,
                     # so it is an intermediate too.
@@ -1571,6 +1583,7 @@ def _encode(input_path: Path, video_kbps: int, target_mb: int) -> bool:
                 # Cap the long edge at 1280px, preserving aspect, even dims.
                 "-vf",
                 "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'",
+                *_enc_thr(),
                 "-c:v", "libx264",
                 "-preset", "veryfast",
                 "-b:v", f"{video_kbps}k",

@@ -16,6 +16,34 @@ from pathlib import Path
 # so this has to land before any cv2.VideoCapture call.
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
 
+# ── AND THE OTHER POOLS NOBODY SIZED ───────────────────────────────
+#
+# OpenCV's thread count is set at startup from the cgroup quota. The
+# numerical libraries underneath numpy are not: OpenBLAS, MKL and
+# OpenMP each read the HOST's core count at import and size a pool
+# from it. On a box showing 32 cores with one core of quota that is
+# three more pools of 32 threads, started before anything has had a
+# chance to tell them otherwise.
+#
+# THEY ARE READ AT IMPORT, so this has to happen before anything
+# pulls in numpy -- which is every service module. `cpu` imports
+# nothing but os, pathlib and logging, so it is safe this early.
+#
+# `setdefault`, so a deployment that has made its own decision keeps
+# it, and 0 or an unreadable quota leaves every one of them alone.
+try:
+    from .services.cpu import effective_cpus as _eff
+
+    _n = str(max(1, _eff()))
+    for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+               "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+               "VECLIB_MAXIMUM_THREADS"):
+        os.environ.setdefault(_v, _n)
+except Exception:  # noqa: BLE001
+    # A box we cannot read is a box we leave alone. Guessing here
+    # would be worse than the default.
+    pass
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
