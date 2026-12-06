@@ -82,10 +82,21 @@ check("...and the two are never the same expression",
       /gaps=\{row\.tee_gaps\}[\s\S]*gaps=\{row\.tee_gaps\}/.test(prod), false);
 
 console.log("\n4. the backend sends them");
+// THROUGH THE PARSER, not off the column. These pinned the exact
+// expression -- `"tee_gaps": (` and `"tee_gaps": r.tee_gaps` -- so
+// wrapping them in `parse_gaps`, which is MORE of what this section
+// is checking, read as the fields having been dropped. What matters
+// is that both rows carry both maps and that a map the backend
+// refuses cannot reach the browser, which now does this arithmetic
+// too for the flight time.
 check("upload rows carry both maps",
-      /"tee_gaps": \(/.test(admin) && /"green_gaps": \(/.test(admin));
+      /"tee_gaps": parse_gaps\(/.test(admin)
+      && /"green_gaps": parse_gaps\(/.test(admin));
 check("camera-event rows carry both maps",
-      /"tee_gaps": r\.tee_gaps/.test(admin));
+      /"tee_gaps": parse_gaps\(r\.tee_gaps\)/.test(admin)
+      && /"green_gaps": parse_gaps\(r\.green_gaps\)/.test(admin));
+check("...so a map the produce threw away cannot reach the page",
+      (admin.match(/"(tee|green)_gaps": parse_gaps\(/g) || []).length === 4);
 check("the flow row summarises them", /def _gap_fields\(db, row\)/.test(back));
 check("...and spreads them onto the row", /\*\*_gap_fields\(db, row\),/.test(back));
 check("...reporting seconds and how many stretches",

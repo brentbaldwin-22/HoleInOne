@@ -8413,12 +8413,22 @@ def list_long_uploads(
                 #
                 # Null means nobody measured; [] means measured and
                 # clean. The card says which.
-                "tee_gaps": (
+                #
+                # SERVED THROUGH THE PARSER, not straight off the
+                # column. `parse_gaps` is where a malformed map is
+                # refused and where a map that is a segment length
+                # measured against the wrong unit is refused -- and
+                # the browser now does this arithmetic too, for the
+                # flight time. A raw column here would mean the page
+                # trusting a map the produce has already thrown away,
+                # which is the two-copies-drifting failure with the
+                # copies one HTTP hop apart.
+                "tee_gaps": parse_gaps(
                     cam_event.tee_gaps
                     if cam_event and cam_event.tee_gaps is not None
                     else (r.edit_metrics or {}).get("source_tee_gaps")
                 ),
-                "green_gaps": (
+                "green_gaps": parse_gaps(
                     cam_event.green_gaps
                     if cam_event and cam_event.green_gaps is not None
                     else (r.edit_metrics or {}).get("source_green_gaps")
@@ -8743,8 +8753,8 @@ def list_camera_events(
                 ),
                 # ...and what each file is missing; see the upload rows
                 # above. Null = unmeasured, [] = measured and clean.
-                "tee_gaps": r.tee_gaps,
-                "green_gaps": r.green_gaps,
+                "tee_gaps": parse_gaps(r.tee_gaps),
+                "green_gaps": parse_gaps(r.green_gaps),
                 "green_recording_started_at": (
                     r.green_recording_started_at.isoformat()
                     if r.green_recording_started_at else None

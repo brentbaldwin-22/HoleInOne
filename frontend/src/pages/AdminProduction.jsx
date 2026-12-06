@@ -2364,9 +2364,51 @@ const GREEN_CUT_LEAD_SEC = 1.0;
 // before the tee lost the ball. A total built out of a negative
 // stretch still looks like a measurement, which is the one thing it
 // must not do.
+// ── WHEN A FRAME REALLY HAPPENED ───────────────────────────────
+//
+// The ring concatenates one-second segments with `-c copy`, so a
+// segment it never wrote leaves no trace: the file runs contiguously
+// straight over the hole and "t seconds into this file" stops being
+// "t seconds after it started". Everything missing before t has to be
+// added back.
+//
+// THE SAME ARITHMETIC AS `timeline.wall_at`, and deliberately the
+// same shape, because the produce places the green cut with that one
+// and this places the number the operator reads. The map itself is
+// served already parsed -- a map the backend refuses never reaches
+// here -- so the two cannot disagree about WHICH holes are real,
+// only about nothing.
+function wallAt(fileSec, gaps) {
+  let out = Number(fileSec);
+  for (const g of (gaps || [])) {
+    const at = Number(g[0]);
+    if (at <= Number(fileSec)) out += Number(g[1]);
+    else break;
+  }
+  return out;
+}
+
+// THE WALL CLOCK A FRAME SITS ON, as a readable time, or null when
+// that camera never stamped its first frame. Printed beside the
+// flight so the difference can be checked against two real times
+// rather than taken on trust -- "10:49:52.3 to 10:49:56.7" is a
+// thing an operator can argue with; "between 10.88s" is not.
+function clockAt(startedAt, wallSec) {
+  if (!startedAt || wallSec == null || !Number.isFinite(Number(wallSec))) {
+    return null;
+  }
+  const t = Date.parse(startedAt);
+  if (!Number.isFinite(t)) return null;
+  const d = new Date(t + Number(wallSec) * 1000);
+  return `${String(d.getHours()).padStart(2, "0")}`
+    + `:${String(d.getMinutes()).padStart(2, "0")}`
+    + `:${String(d.getSeconds()).padStart(2, "0")}`
+    + `.${String(Math.floor(d.getMilliseconds() / 100))}`;
+}
+
 function flightFromChains({
   impactFrame, lastAscentFrame, firstDescentFrame, lastDescentFrame,
-  teeFps, greenFps, delta,
+  teeFps, greenFps, delta, teeGaps, greenGaps,
 }) {
   const tf = Number(teeFps) || 0;
   const gf = Number(greenFps) || 0;
@@ -2374,13 +2416,37 @@ function flightFromChains({
   if (impactFrame == null || lastAscentFrame == null) return null;
   if (firstDescentFrame == null || lastDescentFrame == null) return null;
   if (delta == null || !Number.isFinite(Number(delta))) return null;
-  const ascent = (Number(lastAscentFrame) - Number(impactFrame)) / tf;
-  const between = ((Number(firstDescentFrame) / gf) + Number(delta))
-    - (Number(lastAscentFrame) / tf);
-  const descent = (Number(lastDescentFrame) - Number(firstDescentFrame)) / gf;
+  // ── WHEN, NOT WHERE ────────────────────────────────────────────
+  //
+  // Each of these was the frame's POSITION IN ITS FILE, which is the
+  // same thing as the moment it happened only while nothing has been
+  // dropped. #2074 came out at 11.80s -- "nothing hangs for 11.80s"
+  // -- off a tee file with holes in it before the strike: every tee
+  // frame after them is later in real time than its position says,
+  // so the gap to the green read seconds too long.
+  //
+  // "can we not use the actual timestamp of the first descent point
+  // frame and the timestamp of the last ascent point frame". That is
+  // what these four are now.
+  const _imp = wallAt(Number(impactFrame) / tf, teeGaps);
+  const _la = wallAt(Number(lastAscentFrame) / tf, teeGaps);
+  const _fd = wallAt(Number(firstDescentFrame) / gf, greenGaps);
+  const _ld = wallAt(Number(lastDescentFrame) / gf, greenGaps);
+  const ascent = _la - _imp;
+  // `delta` is `green_start - tee_start`, so it is what carries the
+  // two wall offsets onto one clock: the frames either side of this
+  // are counted on different cameras.
+  const between = (_fd + Number(delta)) - _la;
+  const descent = _ld - _fd;
   const total = ascent + between + descent;
   if (!(ascent >= 0) || !(descent >= 0) || !(total > 0)) return null;
-  return { ascent, between, descent, total };
+  return { ascent, between, descent, total,
+           // The two instants themselves, so the panel can print the
+           // clock times the difference was taken between rather than
+           // only their difference.
+           lastAscentWall: _la, firstDescentWall: _fd,
+           missedTee: _la - (Number(lastAscentFrame) / tf),
+           missedGreen: _fd - (Number(firstDescentFrame) / gf) };
 }
 
 // ── HOW MUCH OF THE FLIGHT THE TEE HALF SHOWS ──────────────────
@@ -3767,6 +3833,7 @@ export function ClickToPlotModal({
     const _p = flightFromChains({
       impactFrame, lastAscentFrame, firstDescentFrame, lastDescentFrame,
       teeFps: row.tee_fps, greenFps: row.green_fps, delta: flightDelta,
+      teeGaps: row.tee_gaps, greenGaps: row.green_gaps,
     });
     return _p && {
       ..._p,
@@ -5576,6 +5643,38 @@ export function ClickToPlotModal({
                 <div>
                   the gap between them crossed with {flightParts.deltaFrom}
                 </div>
+                {/* ── THE TWO INSTANTS, AS TIMES ────────────────────
+                    The difference is only as good as the two moments
+                    it is taken between, and neither was on screen.
+                    Both cameras stamp their first frame, so these are
+                    real clock times and an operator can tell at a
+                    glance whether they are minutes apart. */}
+                {(() => {
+                  const _a = clockAt(row.tee_recording_started_at,
+                                     flightParts.lastAscentWall);
+                  const _b = clockAt(row.green_recording_started_at,
+                                     flightParts.firstDescentWall);
+                  return _a && _b ? (
+                    <div>
+                      tee last has it at <b>{_a}</b>, green first sees it
+                      {" "}at <b>{_b}</b>
+                    </div>
+                  ) : null;
+                })()}
+                {/* WHAT THE RING NEVER WROTE, where it moved either
+                    instant. A frame's position in its file is the
+                    moment it happened only while nothing was dropped,
+                    and this is the correction being applied -- said
+                    out loud, because it is the difference between a
+                    counted flight and a wrong one. */}
+                {(Math.abs(flightParts.missedTee) >= 0.05
+                  || Math.abs(flightParts.missedGreen) >= 0.05) && (
+                  <div>
+                    including {flightParts.missedTee.toFixed(2)}s of tee
+                    {" "}and {flightParts.missedGreen.toFixed(2)}s of green
+                    {" "}the ring never wrote before those frames
+                  </div>
+                )}
                 {greenCutSec != null && (
                   <div>
                     cut to green at <b>{greenCutSec.toFixed(2)}s</b> —

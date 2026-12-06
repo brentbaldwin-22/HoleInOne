@@ -51,6 +51,9 @@ function grab(name) {
 }
 const fSrc = grab("flightFromChains");
 const gSrc = grab("greenCutFromDescent");
+// `flightFromChains` calls this now: a frame's position in its file
+// is the moment it happened only while nothing has been dropped.
+const wSrc = grab("wallAt");
 const lead = (src.match(/const GREEN_CUT_LEAD_SEC = ([\d.]+);/) || [])[1];
 
 console.log("With both chains plotted, the flight time is counted, not guessed.");
@@ -60,10 +63,14 @@ check("flightFromChains is defined", !!fSrc);
 check("greenCutFromDescent is defined", !!gSrc);
 check("the green cut lead is a named constant", !!lead);
 
+check("wallAt is defined", !!wSrc);
+
 const scope = new Function(
-  `${fSrc}\n${gSrc}\nconst GREEN_CUT_LEAD_SEC = ${lead};\n`
-  + "return { flightFromChains, greenCutFromDescent, GREEN_CUT_LEAD_SEC };")();
-const { flightFromChains: flight, greenCutFromDescent: cut } = scope;
+  `${wSrc}\n${fSrc}\n${gSrc}\nconst GREEN_CUT_LEAD_SEC = ${lead};\n`
+  + "return { flightFromChains, greenCutFromDescent, wallAt,"
+  + " GREEN_CUT_LEAD_SEC };")();
+const { flightFromChains: flight, greenCutFromDescent: cut,
+        wallAt: wall } = scope;
 
 console.log("\n1. a worked shot");
 // impact f654; tee loses it at f714; green picks it up at f200 and
@@ -264,6 +271,52 @@ check("...and 11.80s trips it", withArc.total > imp);
 check("...while a real shot does not", r.total < imp);
 check("the panel says the ascent is not the culprit",
       /it cancels out/.test(src) && /That is not a golf shot/.test(src));
+
+console.log("\n8. the gap between them is between two REAL instants");
+// THE RING LEAVES NO TRACE OF WHAT IT DROPPED. It concatenates
+// one-second segments with `-c copy`, so the file runs contiguously
+// over a hole and every frame after one is later in real time than
+// its position says. #2074's 11.80s was that: a tee file with holes
+// before the strike, so the gap to the green read seconds too long.
+near("with no holes a frame is where it sits", wall(100.0, null), 100.0);
+near("...and [] is the same answer", wall(100.0, []), 100.0);
+near("a hole before it pushes it later",
+     wall(100.0, [[40.0, 6.5]]), 106.5);
+near("...and one after it does not",
+     wall(100.0, [[140.0, 6.5]]), 100.0);
+
+// #2074 again, now with 6.5s the tee ring never wrote before the
+// strike. Nothing about the plotted frames changes; what changes is
+// when those frames actually happened.
+const holed = flight({
+  ...N, lastAscentFrame: 8060, teeGaps: [[40.0, 6.5]], greenGaps: [],
+});
+const clean = flight({ ...N, lastAscentFrame: 8060 });
+near("the clean read is the impossible 11.80s", clean.total, 11.80, 5e-3);
+near("the same swing off real instants is a golf shot",
+     holed.total, 11.80 - 6.5, 5e-3);
+near("...and the whole correction lands in the gap",
+     clean.between - holed.between, 6.5, 1e-9);
+near("the ascent is untouched by a hole before both ends of it",
+     holed.ascent, clean.ascent, 1e-9);
+check("and the panel can say how much was missed",
+      Math.abs(holed.missedTee - 6.5) < 1e-9 && holed.missedGreen === 0);
+
+console.log("\n9. the browser and the produce read one map");
+// A map the backend refuses must never reach this arithmetic, or the
+// page and the produced clip disagree about which holes are real.
+// The refusal lives in `parse_gaps`, so the rows are served through
+// it rather than straight off the column.
+const admin = readFileSync("backend/app/routers/admin.py", "utf8");
+check("the upload rows serve a parsed map",
+      /"tee_gaps": parse_gaps\(/.test(admin)
+      && /"green_gaps": parse_gaps\(/.test(admin));
+check("...on both serializers",
+      (admin.match(/"tee_gaps": parse_gaps\(/g) || []).length === 2);
+check("the wizard is handed them",
+      /teeGaps: row\.tee_gaps, greenGaps: row\.green_gaps/.test(src));
+check("and prints the two clock times it measured between",
+      /tee last has it at/.test(src) && /green first sees it/.test(src));
 
 console.log(failed.length ? `\n${failed.length} FAILED` : "\nall ok");
 process.exit(failed.length ? 1 : 0);
