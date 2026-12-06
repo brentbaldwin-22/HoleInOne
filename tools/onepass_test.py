@@ -278,10 +278,10 @@ _old = os.environ.pop("GR_ONE_PASS", None)
 try:
     import importlib
     importlib.reload(OP)
-    ok_("the single pass is off until it is asked for", not OP.enabled())
+    ok_("the single pass is what runs now", OP.enabled())
     os.environ["GR_ONE_PASS"] = "1"
     importlib.reload(OP)
-    ok_("...and one variable turns it on for a deployment", OP.enabled())
+    ok_("...and saying so explicitly is the same thing", OP.enabled())
     os.environ["GR_ONE_PASS"] = "0"
     importlib.reload(OP)
     ok_("...and another puts every produce back on four encodes",

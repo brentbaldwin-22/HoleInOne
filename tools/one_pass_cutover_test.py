@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""The produce can take the single pass, and defaults to not.
+"""The produce takes the single pass, and can be put back.
 
-The four-encode path has produced every clip this course has. This
-one has produced none, it is faster on a benchmark, and a benchmark
-cannot tell whether a clip's two halves line up on the right frame.
-So the cutover is wired in and switched OFF, and `GR_ONE_PASS=1`
-turns it on for one deployment at a time.
+It was wired in switched off, because the four-encode path had
+produced every clip this course had and a benchmark cannot tell you
+whether a clip's two halves land on the same instant of golf. Two
+swings were then produced both ways on the real recordings, three
+bugs came out of that, and it is on.
+
+`GR_ONE_PASS=0` puts a deployment back on four encodes, and nothing
+else has to change for that to work. That is what this file is
+mostly about.
 
 WHAT THIS CHECKS is the wiring, which is the part that cannot be
 benchmarked: that the legacy path is still reachable and complete,
@@ -44,19 +48,27 @@ SRC = ADMIN.read_text()
 import app.routers.admin as A  # noqa: E402
 from app.services import onepass as OP  # noqa: E402
 
-# ── 1. OFF UNTIL SOMEBODY HAS LOOKED AT A CLIP ──────────────────────
+# ── 1. ON, WITH A WAY BACK ──────────────────────────────────────────
+#
+# THE WAY BACK IS THE PART THAT MATTERS NOW. Being on is one line;
+# being able to go back without a deploy is the thing that makes
+# being on reasonable, so every spelling of off is checked and the
+# unset case is checked as being ON rather than as being absent.
 _old = os.environ.pop("GR_ONE_PASS", None)
 try:
     import importlib
     importlib.reload(OP)
-    ok_("the single pass is off unless it is asked for", not OP.enabled())
+    ok_("the single pass runs unless a deployment says otherwise",
+        OP.enabled())
     for _v in ("1", "true", "yes", "on"):
         os.environ["GR_ONE_PASS"] = _v
         importlib.reload(OP)
-        ok_("...and GR_ONE_PASS=%s asks for it" % _v, OP.enabled())
-    os.environ["GR_ONE_PASS"] = "0"
-    importlib.reload(OP)
-    ok_("...while 0 does not", not OP.enabled())
+        ok_("...and GR_ONE_PASS=%s asks for it too" % _v, OP.enabled())
+    for _v in ("0", "off", "false", "no", ""):
+        os.environ["GR_ONE_PASS"] = _v
+        importlib.reload(OP)
+        ok_("...while GR_ONE_PASS=%r puts it back on four encodes" % _v,
+            not OP.enabled())
 finally:
     os.environ.pop("GR_ONE_PASS", None)
     if _old is not None:

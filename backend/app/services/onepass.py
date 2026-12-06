@@ -79,21 +79,36 @@ CLEAN_DIRNAME = "_clean"
 
 
 def enabled() -> bool:
-    """Whether the single pass is used at all. OFF until it is proven.
+    """Whether the single pass is used. ON, with a way back.
 
-    DEFAULTS TO OFF ON PURPOSE. The four-encode path has produced
-    every clip this course has; this one has produced none. It is
-    faster on a benchmark, and a benchmark cannot tell whether a
-    clip's two halves line up on the right frame. So production
-    stays where it is until somebody has looked at a clip from each
-    pipeline side by side, and the variable is how they turn it on
-    for one deployment at a time.
+    IT DEFAULTED TO OFF AND THAT WAS RIGHT AT THE TIME. The
+    four-encode path had produced every clip this course had and
+    this one had produced none; a benchmark cannot tell you whether
+    a clip's two halves land on the same instant of golf. So it
+    stayed off until somebody had watched both.
 
-    `GR_ONE_PASS=1` enables it; anything else, including absent,
-    does not. The legacy path is not deleted and not conditional on
-    this -- it is simply what runs.
+    Somebody has. The comparison screen produced #2081 and #2076
+    both ways on the real recordings, and the three bugs that came
+    out of it -- the reveal asked for at the clip's frame number
+    instead of the recording's, the screen blend run in yuv, and a
+    diagnostic that was not drawing the comet on the legacy side at
+    all -- are fixed and pinned. On a cache hit the single pass was
+    32.8% and 38.7% faster than the path it replaces, on the same
+    swings, with the clips side by side.
+
+    `GR_ONE_PASS=0` turns it off again, for one deployment at a
+    time, and nothing else has to change for that to work: the
+    legacy path is not deleted, not deprecated, and not conditional
+    on this. It is what runs when this returns False, and it is
+    still what runs for any swing the single pass declines.
+
+    EVERY DECLINE IS ON THE RECORD. `_d3_one_pass_at` writes which
+    pipeline produced each swing and why into the produce report, and
+    `_d3_one_pass_sane` throws the result away and falls back if the
+    clip that comes out is the wrong length or the wrong shape. A
+    fallback nobody can see is a regression nobody can attribute.
     """
-    return os.environ.get("GR_ONE_PASS", "0") in ("1", "true", "yes", "on")
+    return os.environ.get("GR_ONE_PASS", "1") in ("1", "true", "yes", "on")
 
 
 # ── WHAT THE CLEAN COMPOSITE IS OF ─────────────────────────────────
