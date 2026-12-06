@@ -270,8 +270,8 @@ def _cut_row(k: AudioCut, base: str, zone_label=None,
         # not a reference to anything, so nothing ever takes it back:
         # delete the draft it made and the cut keeps claiming one
         # forever. The card then shows a "→ draft" pill with no draft
-        # under it, and "back to Raw clips" stays disabled behind a
-        # tooltip telling the operator to send back a draft that does
+        # under it, and the cut's delete stays disabled behind a
+        # tooltip telling the operator to delete a draft that does
         # not exist. There is no way out of that from the page -- and
         # the delete endpoint itself has never minded, since it
         # unpoints clips rather than deleting them.

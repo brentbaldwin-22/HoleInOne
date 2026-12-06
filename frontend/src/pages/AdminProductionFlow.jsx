@@ -391,6 +391,13 @@ export default function AdminProductionFlow() {
   const [finals, setFinals] = useState(null);
   const [err, setErr] = useState(null);
   const [acting, setActing] = useState(null);
+  // WHICH DELETE IS ONE PRESS FROM HAPPENING. Only the approved-clip
+  // one arms: the other two replace buttons that already deleted on
+  // a single press, so arming them would slow a path the operator
+  // runs dozens of times an hour to protect against nothing new.
+  // Deleting a clip somebody has signed off is new, and it is the
+  // one that cannot be undone by producing again.
+  const [armedDel, setArmedDel] = useState(null);
   const [runs, setRuns] = useState({});       // uploadId -> status blob
   const [liveDrafts, setLiveDrafts] = useState(null);
   // PER RECORDING, AND OFF. One switch at the top turned on a dozen
@@ -1551,16 +1558,23 @@ export default function AdminProductionFlow() {
           too, or to leave the wrong one in the column and remember
           it was wrong.
 
-          IT REALLY DELETES. "Back" is the direction, not a promise
-          that nothing is lost: the row and both angle files go, and
-          the swing has to be found again by the cutter or by hand.
-          What survives is the recording, which is the stage this
-          sends it back to.
+          AND IT SAYS SO. This was "back to Raw clips" and it did
+          exactly what it does now -- the row and both angle files
+          go, and the swing has to be found again by the cutter or
+          by hand. "Back" described where the operator ends up and
+          hid what it costs to get there, and the recording being
+          untouched is not the same as nothing being lost.
+
+          Three buttons along the row said "back to" something and
+          each deleted a different thing, so the one word an
+          operator could read on all three was the one word none of
+          them meant. They say delete now, and the title says what
+          goes.
 
           NOT WHILE A DRAFT EXISTS. Deleting the cut under a draft
           leaves that draft in the next column pointing at a swing
           that no longer exists -- provenance that reads as real and
-          is not. Send the draft back first; one stage at a time, in
+          is not. Delete the draft first; one stage at a time, in
           the order they were made. */}
       {/* ── DID THIS SWING PUT A BALL ON THE GREEN? ──────────────
           The same finder the raw card runs, pointed at THIS swing's
@@ -1597,12 +1611,11 @@ export default function AdminProductionFlow() {
               disabled={making || !!k.has_live_clip
                         || acting === `cutdel-${k.id}`}
               title={k.has_live_clip
-                ? "this swing has a draft — send that back to Audio "
-                  + "cuts first, then this can go back to the recording"
+                ? "this swing has a draft — delete that first, then this"
                 : "delete this cut and its two angle files; the "
                   + "recording itself is untouched"}
               onClick={() => act(`cutdel-${k.id}`, api.flowDeleteCut, k.id)}>
-        {acting === `cutdel-${k.id}` ? "removing…" : "← back to Raw clips"}
+        {acting === `cutdel-${k.id}` ? "deleting…" : "✕ delete this cut"}
       </button>
     </div>
     );
@@ -1738,32 +1751,34 @@ export default function AdminProductionFlow() {
                 onClick={() => openEditor(c)}>
           {acting === `edit-${c.id}` ? "opening…" : "edit"}
         </button>
-        {/* ── ONE STAGE BACK ───────────────────────────────────
-            This was labelled "delete", which is what it does to the
-            clip and not what it does to the swing: the cut survives
-            and goes back to unproduced, so the tile reappears in
-            Audio cuts with Produce Clip on it. An operator looking
-            for a way to undo a bad produce had no reason to think
-            "delete" was it, and every reason to think it would take
-            the swing with it. The name is the direction now; the
-            title says what is actually thrown away. */}
-        {/* ── ONE STAGE BACK, FROM THE FURTHEST ────────────────
-            Same rule as the cuts column: an approved clip goes back
-            to this column first, from its tile in Final produced.
-            Sending it straight to Audio cuts from here would delete
-            a clip that an administrator has signed off, two stages
-            away, from the tile that looks the least consequential.
-            There is nothing to approve either — it already is. */}
+        {/* ── DELETE THE DRAFT ─────────────────────────────────
+            It said "delete" once, then "back to Audio cuts", and it
+            has done the same thing throughout: the draft and its
+            file go, the CUT survives and goes back to unproduced,
+            and the tile reappears in Audio cuts with Produce Clip
+            on it.
+
+            Both names were half right and the title carried the
+            other half. "Delete" alone read as taking the swing with
+            it; "back to Audio cuts" read as nothing being lost. So
+            the word is delete, because that is what happens to the
+            thing the tile IS, and the title says in the same breath
+            that the swing stays and can be produced again.
+
+            An approved clip has no button here at all -- it is
+            deleted from its own tile in Final produced, which is
+            where somebody signed it off. */}
         {!done && (
           <>
             <button type="button" className="btn ghost small"
                     disabled={acting === `del-${c.id}`}
-                    title={"throw this draft away — the swing goes back "
-                           + "to Audio cuts and can be produced again"}
+                    title={"delete this draft and its file — the swing "
+                           + "stays in Audio cuts and can be produced "
+                           + "again"}
                     onClick={() => act(`del-${c.id}`, api.flowDeleteClip,
                                        c.id)}>
               {acting === `del-${c.id}`
-                ? "sending back…" : "← back to Audio cuts"}
+                ? "deleting…" : "✕ delete this draft"}
             </button>
             <button type="button" className="btn small"
                     disabled={acting === `ok-${c.id}`}
@@ -1816,29 +1831,46 @@ export default function AdminProductionFlow() {
           {acting === `b-${c.id}` ? "…"
             : c.broadcast_at ? "un-broadcast" : "Broadcast"}
         </button>
-        {/* ── ONE STAGE BACK ─────────────────────────────────────
-            The last of the three, so every transition along the row
-            is reversible from the tile that made it. This un-signs
-            the approval and nothing else: the clip is not touched,
-            it goes back to being a draft waiting to be looked at,
-            and its tile in Draft produced drops the "approved" mark.
+        {/* ── DELETE THE CLIP ────────────────────────────────────
+            This used to un-sign the approval and nothing else: the
+            clip went back to being a draft waiting to be looked at.
+            Asked for as a delete, like the other two, so it is one
+            -- the same endpoint the draft column uses, which also
+            unpoints the cut, so the swing returns to Audio cuts and
+            can be produced again.
+
+            WHAT WENT WITH IT is un-approve. There is no longer a
+            way to take back a signature without deleting the clip,
+            which is a heavier action than the one it replaces. The
+            endpoint is still there if it should come back.
+
+            ARMED, AND THE ONLY ONE OF THE THREE THAT IS. The other
+            two replaced buttons that already deleted on one press.
+            This one is new, and it throws away something somebody
+            signed off.
 
             NOT WHILE IT IS OUT. Broadcast is an independent fact
             from the stage — a clip can go out from draft or from
-            final — so un-approving one that is live would leave
-            something published that the console no longer says
-            anybody signed off. Un-broadcast first; the button above
-            does it. */}
+            final — so this would leave something published that the
+            console no longer has a record of. Un-broadcast first;
+            the button above does it. */}
         <button type="button" className="btn ghost small"
                 style={{ marginTop: 5, width: "100%" }}
-                disabled={!!c.broadcast_at || acting === `un-${c.id}`}
+                disabled={!!c.broadcast_at || acting === `cdel-${c.id}`}
                 title={c.broadcast_at
                   ? "this clip is broadcast — un-broadcast it first"
-                  : "take the approval back; the clip returns to Draft "
-                    + "produced as it was"}
-                onClick={() => act(`un-${c.id}`, api.flowUnaccept, c.id)}>
-          {acting === `un-${c.id}`
-            ? "sending back…" : "← back to Draft produced"}
+                  : armedDel === c.id
+                    ? "press again and the clip and its file are gone"
+                    : "delete this clip and its file; the swing stays in "
+                      + "Audio cuts and can be produced again"}
+                onClick={() => {
+                  if (armedDel !== c.id) { setArmedDel(c.id); return; }
+                  setArmedDel(null);
+                  act(`cdel-${c.id}`, api.flowDeleteClip, c.id);
+                }}>
+          {acting === `cdel-${c.id}` ? "deleting…"
+            : armedDel === c.id ? "press again to delete"
+              : "✕ delete this clip"}
         </button>
       </div>
     </div>

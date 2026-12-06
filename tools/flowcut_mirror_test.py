@@ -174,7 +174,7 @@ _ret = inspect.getsource(R)
 check("the retention sweep does too", "_storage.remove(name)" in _ret)
 # ── AND THE THIRD ONE ────────────────────────────────────────────
 #
-# `delete_flow_cut` is the per-cut delete behind "back to Raw clips"
+# `delete_flow_cut` is the per-cut delete behind "delete this cut"
 # on the cuts column. It arrived before the mirror existed and took
 # the local file only, which is the same stale-object bug as a re-cut
 # and MORE likely to fire: that button exists so a mis-marked swing
