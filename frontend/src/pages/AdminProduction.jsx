@@ -3406,7 +3406,12 @@ export function ClickToPlotModal({
       // and one walked a minute by a bad gap map read the same.
       const _m = out.mapping;
       const _where = _m
-        ? ` · the strike maps to green f${_m.green_frame}`
+        ? (_m.tee_frame != null
+            ? ` · the strike is tee f${_m.tee_frame}`
+              + ` (${Number(_m.tee_sec).toFixed(2)}s)`
+            : "")
+          + ` · it maps to green f${_m.green_frame}`
+          + ` (${Number(_m.green_sec).toFixed(2)}s)`
           + ` (${_m.delta_sec >= 0 ? "+" : ""}${
               Number(_m.delta_sec).toFixed(2)}s between the cameras,`
           + ` from ${_m.delta_source}`

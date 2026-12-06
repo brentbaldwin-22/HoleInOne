@@ -15263,10 +15263,12 @@ def _green_land_band(db, row, green_path, impact_frame, green_total):
         _a = min(_a, int(green_total) - 1)
         _b = min(_b, int(green_total) - 1)
     return (max(0, _a), max(0, _b),
-            _green_map_detail(db, row, _tee_sec, _g_sec, gfps, _clamped))
+            _green_map_detail(db, row, _tee_sec, _g_sec, gfps, _clamped,
+                              tee_fps=tee_fps, impact_frame=impact_frame))
 
 
-def _green_map_detail(db, row, tee_sec, green_sec, gfps, clamped):
+def _green_map_detail(db, row, tee_sec, green_sec, gfps, clamped,
+                      tee_fps=None, impact_frame=None):
     """Where a tee instant landed on the green clock, and what moved it.
 
     WORKED OUT SO THE SCREEN CAN SAY IT. "Why is it scanning frames in
@@ -15284,6 +15286,19 @@ def _green_map_detail(db, row, tee_sec, green_sec, gfps, clamped):
         _plain = float(tee_sec) - float(_delta or 0.0)
         _moved = float(green_sec) - _plain
         return {
+            # ── THE END THE MAPPING STARTS FROM ───────────────────
+            #
+            # The caption named where the strike LANDED on the green
+            # clock and the offset that got it there, but never the
+            # frame it came from -- so the one arithmetic anybody
+            # would want to check, `tee_frame/tee_fps - delta`, could
+            # not be checked from the screen. Reading the strike off
+            # one dialog and the mapping off another is how you end
+            # up reasoning about a screenshot instead of looking at a
+            # number.
+            "tee_frame": (int(impact_frame)
+                          if impact_frame is not None else None),
+            "tee_fps": (round(float(tee_fps), 3) if tee_fps else None),
             "tee_sec": round(float(tee_sec), 3),
             "green_sec": round(float(green_sec), 3),
             "green_frame": int(round(float(green_sec) * float(gfps or 0.0))),
