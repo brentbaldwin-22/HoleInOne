@@ -23225,11 +23225,49 @@ def environment_diagnostics(db: Session = Depends(get_db)):
     import shutil as _sh
     import subprocess as _sp
 
+    from ..services import cpu as _cpu
+    from ..services import encode as _enc
+    from ..services import onepass as _op_svc
+    from ..services import produce_queue as _pq_svc
+    from ..services import tracer_style as _ts_svc
+
     out: dict = {
         "deployment": bool(os.environ.get("REPLIT_DEPLOYMENT")),
         "anthropic_key_set": bool(os.environ.get("ANTHROPIC_API_KEY")),
         "storage_bucket_enabled": storage.enabled(),
         "auto_delete_non_golf": settings.auto_delete_non_golf,
+    }
+    # ── WHAT THIS DEPLOYMENT IS ACTUALLY PRODUCING WITH ───────────
+    #
+    # Defaults live in code; a deployment can override any of them
+    # with an environment variable set somewhere nobody reading this
+    # repository can see. "The default is broadcast-orange" and "this
+    # server draws broadcast-orange" are different claims, and only
+    # the second one is worth anything -- so this reports what the
+    # code RESOLVED, beside whether a variable was what decided it.
+    _pending = []
+    try:
+        _pending = _pq_svc.pending(CLIPS_DIR)
+    except Exception as exc:  # noqa: BLE001
+        out["produce_queue_error"] = str(exc)
+    out["production"] = {
+        "tracer_style": _ts_svc.current().get("name"),
+        "tracer_style_from_env": os.environ.get("GR_TRACER_STYLE"),
+        "one_pass_enabled": _op_svc.enabled(),
+        "one_pass_from_env": os.environ.get("GR_ONE_PASS"),
+        "encode": _enc.describe(),
+        "cpu": _cpu.describe(),
+        "clips_dir": str(CLIPS_DIR),
+        # THE QUEUE IS ON DISK AND THE PATH IS THE WHOLE POINT. If
+        # this is not under the mounted disk, a redeploy loses every
+        # queued save and nothing anywhere says so.
+        "produce_queue_dir": str(CLIPS_DIR / _pq_svc.QUEUE_DIRNAME),
+        "produce_queue_pending": len(_pending),
+        "produce_queue_oldest_sec": (
+            round(time.time() - min(r.get("first_queued_at")
+                                    or r.get("enqueued_at") or time.time()
+                                    for r in _pending), 1)
+            if _pending else None),
     }
 
     ffmpeg = _sh.which("ffmpeg")
