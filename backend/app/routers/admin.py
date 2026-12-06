@@ -16667,11 +16667,9 @@ def wizard_produce(
     # into place before this returns, so "started: true" is a claim
     # about something durable.
     from ..services import produce_queue as _pq
+    from ..services import tracer_style as _ts
 
-    _qrec = _pq.submit(
-        CLIPS_DIR, upload_id, swing_idx,
-        label="wizard-produce-%s" % upload_id,
-        kwargs={
+    _job_kwargs = {
             "upload_id": upload_id,
             "ball_xy": (bx, by),
             "impact_frame": impact_frame,
@@ -16697,7 +16695,48 @@ def wizard_produce(
             # here would refuse to look on the one path where
             # looking works best.
             "no_tracer": None,
-        })
+    }
+    # ── NOTHING MOVED? THEN THERE IS NOTHING TO RENDER ────────────
+    #
+    # Pressing Save after looking at a swing and changing nothing
+    # queued a full produce: half a minute of the one core to render
+    # a clip identical to the one already on the record, while a save
+    # that DID change something waited behind it.
+    #
+    # THREE THINGS MUST ALL HOLD to skip, and any doubt produces. The
+    # fingerprint of everything the clip is drawn from -- the tracer
+    # style included -- has to match what the last successful produce
+    # recorded; that produce has to have left a clip; and the clip's
+    # file has to still be on disk. A needless render costs half a
+    # minute. A skipped render that was needed is an operator whose
+    # correction silently did nothing, which is the failure this
+    # project has spent most of its time on.
+    _fp = _pq.fingerprint(_job_kwargs, _ts.current().get("name"))
+    _prev = next((_s for _s in (saved.get("swings") or [])
+                  if int(_s.get("idx", -1)) == int(swing_idx)), None) or {}
+    _have = None
+    if _prev.get("produced_fingerprint") == _fp and _prev.get("clip_id"):
+        _c = db.get(VideoClip, int(_prev["clip_id"]))
+        _name = Path(str(_c.source_url)).name if (_c and _c.source_url) else ""
+        if _name and (CLIPS_DIR / _name).exists():
+            _have = _c
+    if _have is not None:
+        log.info("wizard produce: upload=%s swing=%s — nothing the clip is "
+                 "drawn from has changed and clip %s is still on disk, so "
+                 "it is not being produced again",
+                 upload_id, swing_idx, _have.id)
+        return {"ok": True, "started": False, "unchanged": True,
+                "upload_id": upload_id, "clip_id": _have.id,
+                "reason": ("nothing that affects the clip has changed "
+                           "since it was produced"),
+                "ball": [bx, by], "impact_frame": impact_frame,
+                "landing_frame": landing_frame,
+                "landing_spot": landing_spot}
+    _job_kwargs["produced_fingerprint"] = _fp
+    _qrec = _pq.submit(
+        CLIPS_DIR, upload_id, swing_idx,
+        label="wizard-produce-%s" % upload_id,
+        kwargs=_job_kwargs)
     if not _qrec.get("replaced"):
         _n_out = _produce_began(upload_id)
     _debugx_set("produce", upload_id, done=0, total=0,
@@ -38692,7 +38731,20 @@ def _pq_run_one(rec: dict) -> None:
         # to be able to tell them apart.
         _produce_clock.queued_sec = round(
             max(0.0, time.monotonic() - _q_mono(rec)), 2)
-        run_wizard_produce_job(**_kw)
+        # ── NEWEST WINS AT THE PUBLISH, NOT JUST AT THE CLAIM ─────
+        #
+        # Dropping superseded work before it starts saves the core;
+        # this is the other half. A save that arrives WHILE this is
+        # rendering replaces it in the queue and runs next, so
+        # publishing this one would put a tracer the operator has
+        # already corrected onto the record for as long as the next
+        # render takes. Checked once per swing, at the last moment
+        # before the clip becomes the swing's clip.
+        from ..services import produce_queue as _pq2
+
+        run_wizard_produce_job(
+            should_publish=lambda: not _pq2.superseded(CLIPS_DIR, rec),
+            **_kw)
     except Exception as exc:  # noqa: BLE001
         log.exception("produce queue: upload=%s swing=%s failed: %s",
                       _uid, _slot, exc)
@@ -39258,6 +39310,21 @@ def run_wizard_produce_job(
     # False for an automatic produce, where it would be a guess dressed
     # as a measurement -- see `_d3_fast_produce`.
     saved_track_as_landing: bool = True,
+    # ── IS THIS STILL THE SAVE THE OPERATOR WANTS ─────────────────
+    #
+    # Supplied by the queue worker, asked once per swing at the last
+    # moment before the clip is published. None means nobody is
+    # watching for a newer save, which is every caller but the queue.
+    should_publish=None,
+    # ── WHAT THIS CLIP WAS DRAWN FROM ─────────────────────────────
+    #
+    # Written onto the swing record when the produce succeeds, so the
+    # NEXT Save can tell whether anything that affects the clip has
+    # moved. Only ever recorded after a clip exists: a fingerprint
+    # stored for a produce that failed would make the retry look like
+    # a no-op and leave the operator pressing Save at a swing that
+    # never renders.
+    produced_fingerprint=None,
     # ── THERE IS NO LINE TO DRAW, AND HERE IS WHY ──────────────────
     #
     # Set by a caller that has ALREADY established the ascent search
@@ -39574,6 +39641,7 @@ def run_wizard_produce_job(
                 # thing and catastrophic for "and now there is one more".
                 replace=not solo,
                 saved_track_as_landing=saved_track_as_landing,
+                should_publish=should_publish,
                 end_green_sec=_end_sec,
                 # EITHER CLOCK WILL DO. The tracer times to the
                 # descent's first frame and the green cut holds to the
@@ -39660,6 +39728,21 @@ def run_wizard_produce_job(
             except Exception as exc:  # noqa: BLE001
                 log.warning("wizard produce: could not keep the "
                             "breakdown for %s: %s", upload_id, exc)
+            # ── AND WHAT IT WAS DRAWN FROM, ON SUCCESS ONLY ────
+            if produced_fingerprint and bool(out.get("ok")) and _n_ok > 0:
+                try:
+                    _d3_save_swing(
+                        db, upload_id, int(swing_idx),
+                        {"idx": int(swing_idx),
+                         "produced_fingerprint": produced_fingerprint},
+                        0.0)
+                except Exception as exc:  # noqa: BLE001
+                    # A missing fingerprint costs one needless render
+                    # next time. Failing the produce over it would
+                    # cost the clip.
+                    log.warning("wizard produce: could not record what "
+                                "upload=%s swing=%s was drawn from: %s",
+                                upload_id, swing_idx, exc)
             _finish_wizard_produce(
                 db, upload_id,
                 ok=bool(out.get("ok")) and _n_ok > 0,
@@ -40883,7 +40966,8 @@ def _produce_timing_report(out, total_sec, marks=None) -> dict:
 def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                      hole_number=None, end_green_sec=None,
                      landing=None, replace=True,
-                     saved_track_as_landing=True) -> dict:
+                     saved_track_as_landing=True,
+                     should_publish=None) -> dict:
     """Build the shipped clip STRAIGHT from Debug3's numbers.
 
     Stage 8 used to re-run the whole production pipeline
@@ -41031,6 +41115,11 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
     # one". Only the clip belonging to the swing being produced is
     # dropped, because that one really is being replaced.
     _all_old: list = []
+    # Defined before the try that fills it: the deferred replace at the
+    # end of this function reads it unconditionally, and a NameError
+    # there would turn "could not list the old clips" into a produce
+    # that crashed after rendering everything.
+    _replace_after: list = []
     try:
         _q = db.query(VideoClip).filter(VideoClip.long_upload_id == row.id)
         _all_old = _q.all()
@@ -41086,19 +41175,24 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                 "%d other clip(s) on upload %s",
                 sorted(_slots), len(_all_old) - len(_old), row.id,
             )
+        # ── THE OLD CLIPS STAY UNTIL THE NEW ONES EXIST ───────────
+        #
+        # This used to delete them HERE, before a frame was rendered.
+        # A render that then failed -- a full disk, a truncated
+        # recording, a crash -- left the operator with no clip at
+        # all, having had a perfectly good one a minute earlier. The
+        # replacement is not a replacement until it has been written.
+        #
+        # Nothing depends on them being gone first: the new clips are
+        # written under their own `tok`, so the files never collide,
+        # and `_replace_after` runs once at least one new clip is on
+        # the record.
+        _replace_after = list(_old)
+        out["cleared_clips"] = 0
         if _old:
-            _det = _detach_clip_refs(db, [c.id for c in _old])
-            if any(_det.values()):
-                log.info("d3 produce: detached %s before replacing %d clip(s)",
-                         _det, len(_old))
-        for _c in _old:
-            db.delete(_c)
-        if _old:
-            db.commit()
-            log.info("d3 produce: cleared %d prior clip(s) on upload %s "
-                     "before rendering %d new one(s)",
+            log.info("d3 produce: %d prior clip(s) on upload %s will be "
+                     "replaced once the %d new one(s) are rendered",
                      len(_old), row.id, len(swings))
-        out["cleared_clips"] = len(_old)
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         # Same chain as the happy path -- the rollback above is about
@@ -41118,13 +41212,23 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
         # read as "produce appends now", which is a very different bug
         # from the one that actually happened, and nothing on screen
         # said otherwise.
+        # LOUDLY. A failure here does not stop the render -- it goes
+        # on to add its clips to the ones it could not identify, and
+        # the card ends up with ten clips from a run that produced
+        # four. That reads as "produce appends now", which is a very
+        # different bug from the one that actually happened.
+        #
+        # NOTHING WAS DELETED BY THE TIME THIS RUNS. The replace was
+        # moved to the end of the produce so the previous clip
+        # survives a failed render; what failed here is working out
+        # WHICH clips this run replaces, so none of them will be.
         out["clear_error"] = (
-            f"could not remove this upload's {len(_all_old)} prior "
-            f"clip(s) before re-producing, so the new ones are IN ADDITION "
-            f"to them: {exc}")
-        log.error("d3 produce: could not clear prior clips on upload %s -- "
-                  "the new clips will be added to them: %s", row.id, exc,
-                  exc_info=True)
+            f"could not work out which of this upload's {len(_all_old)} "
+            f"prior clip(s) this run replaces, so the new ones will be IN "
+            f"ADDITION to them: {exc}")
+        log.error("d3 produce: could not list the prior clips on upload "
+                  "%s -- the new clips will be added to them: %s",
+                  row.id, exc, exc_info=True)
 
     tok = secrets.token_hex(4)
     # `landing` is rebound per swing below (a plotted comet supplies one
@@ -42737,6 +42841,37 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             if ball:
                 _sw_rec["ball"] = {"x": int(round(float(ball[0]))),
                                    "y": int(round(float(ball[1])))}
+            # ── IS THIS STILL THE SAVE THE OPERATOR WANTS ─────
+            #
+            # The last moment before the clip becomes the swing's
+            # clip. Everything above this line is a file on disk and
+            # a row nothing points at; everything below is published.
+            #
+            # A save that arrived while this was rendering has
+            # already replaced this one in the queue and is about to
+            # run. Publishing anyway would put a tracer the operator
+            # has corrected onto the record for as long as the next
+            # render takes, and anyone looking in that window sees
+            # the old line and believes their edit did nothing.
+            #
+            # So the clip is abandoned: the row goes, the file goes,
+            # and the newer revision produces the swing properly.
+            if should_publish is not None and not should_publish():
+                log.info("d3 produce: swing %s was superseded while it "
+                         "rendered — abandoning it rather than "
+                         "publishing a clip the operator has replaced",
+                         i)
+                try:
+                    _abandoned = Path(final)
+                    db.delete(clip)
+                    db.commit()
+                    _abandoned.unlink(missing_ok=True)
+                except Exception as _exc:  # noqa: BLE001
+                    db.rollback()
+                    log.warning("d3 produce: could not clean up the "
+                                "abandoned swing %s: %s", i, _exc)
+                out["clips"].append({"superseded": True, "slot": _slot})
+                continue
             _d3_save_swing(db, row.id, _slot, _sw_rec, delta)
 
             out["clips"].append({
@@ -42877,6 +43012,36 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             out["clips"].append({"error": f"{exc}"})
 
     out["ok"] = any(c.get("clip_id") for c in out["clips"])
+    # ── NOW THE OLD ONES GO, AND ONLY NOW ─────────────────────────
+    #
+    # A produce that wrote nothing leaves the previous clip exactly
+    # where it was. That is the whole point of deferring this: the
+    # operator keeps what they had until there is something better.
+    if _replace_after and out["ok"]:
+        try:
+            _det = _detach_clip_refs(db, [c.id for c in _replace_after])
+            if any(_det.values()):
+                log.info("d3 produce: detached %s before replacing %d "
+                         "clip(s)", _det, len(_replace_after))
+            for _c in _replace_after:
+                db.delete(_c)
+            db.commit()
+            out["cleared_clips"] = len(_replace_after)
+            log.info("d3 produce: replaced %d prior clip(s) on upload %s",
+                     len(_replace_after), row.id)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            out["clear_error"] = (
+                "the new clip(s) were produced but the %d they replace "
+                "could not be removed, so both are on the record: %s"
+                % (len(_replace_after), exc))
+            log.error("d3 produce: could not clear prior clips on upload "
+                      "%s after producing: %s", row.id, exc, exc_info=True)
+    elif _replace_after:
+        log.warning("d3 produce: upload %s produced nothing — keeping the "
+                    "%d clip(s) that were already there",
+                    row.id, len(_replace_after))
+        out["kept_prior_clips"] = len(_replace_after)
     # THE FAILURE IS INSIDE `clips`, AND NOTHING WAS LIFTING IT OUT.
     # `out["error"]` is set only for "no swing with a flight to produce";
     # every real per-swing failure is appended as {"error": ...} to
@@ -44117,6 +44282,13 @@ def email_send_templates(
 @router.post("/long-uploads/{upload_id}/compare-tracer-styles")
 def compare_tracer_styles(upload_id: int, payload: dict = Body(default={}),
                           db: Session = Depends(get_db)):
+    """Under the heavy gate: see `compare_pipelines`. Three
+    productions here rather than two."""
+    with workload.heavy("compare-tracer-styles-%d" % upload_id):
+        return _compare_tracer_styles(upload_id, payload, db)
+
+
+def _compare_tracer_styles(upload_id: int, payload: dict, db: Session):
     """The same swing, the same pipeline, three tracers.
 
     WHAT THIS IS FOR. The glow is 12.90s of a 23.61s render on one
@@ -44256,6 +44428,20 @@ def compare_tracer_styles(upload_id: int, payload: dict = Body(default={}),
 @router.post("/long-uploads/{upload_id}/compare-pipelines")
 def compare_pipelines(upload_id: int, payload: dict = Body(default={}),
                       db: Session = Depends(get_db)):
+    """Under the heavy gate, because it is two whole productions.
+
+    THE SAME GATE EVERY OTHER HEAVY JOB TAKES. Run outside it, this
+    shared the one core with whatever the save queue was producing
+    and both came out slower -- which on a screen whose entire
+    output is a pair of timings is not merely wasteful, it is a
+    measurement of the wrong thing. Waiting for the queue costs the
+    operator a minute and makes the number mean something.
+    """
+    with workload.heavy("compare-pipelines-%d" % upload_id):
+        return _compare_pipelines(upload_id, payload, db)
+
+
+def _compare_pipelines(upload_id: int, payload: dict, db: Session):
     """Produce one swing both ways and report how the two differ.
 
     `GR_ONE_PASS` is off because the four-encode path has produced
@@ -44301,6 +44487,7 @@ def compare_pipelines(upload_id: int, payload: dict = Body(default={}),
     _tok = secrets.token_hex(3)
     _out_op = _dir / ("cmp-%d-%d-%s-onepass.mp4" % (row.id, _slot, _tok))
     _out_lg = _dir / ("cmp-%d-%d-%s-legacy.mp4" % (row.id, _slot, _tok))
+
 
     # ── THE INPUTS, ONCE, FOR BOTH ────────────────────────────────
     try:

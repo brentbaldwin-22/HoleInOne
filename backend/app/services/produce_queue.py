@@ -212,3 +212,62 @@ def forget(clips_dir, upload_id: int, slot: int) -> bool:
         _ok = p.exists()
         p.unlink(missing_ok=True)
     return _ok
+
+
+# ── WHETHER THIS SAVE CHANGES THE CLIP ─────────────────────────────
+#
+# Pressing Save after looking at a swing and changing nothing used to
+# queue a full produce: twenty to forty seconds of the one core to
+# render a clip identical to the one already on the record, while a
+# save that DID change something waited behind it.
+#
+# The fingerprint is deliberately narrow. It covers what the renderer
+# reads and nothing else, so a field that cannot move a pixel -- a
+# note, a name, a timestamp -- does not force a render, and anything
+# the clip is actually drawn from does.
+#
+# WHEN IN DOUBT IT PRODUCES. An unknown shape, a missing previous
+# fingerprint, a clip whose file is gone: every one of those falls
+# through to producing. The cost of a needless render is half a
+# minute; the cost of skipping a needed one is an operator whose
+# correction silently did nothing, which is the failure this whole
+# project has spent its time on.
+
+
+def fingerprint(kwargs: dict, style: str | None = None) -> str:
+    """A digest of everything the produced clip is drawn from."""
+    import hashlib
+
+    def _pt(p):
+        # Rounded, because a float that survived a JSON round trip is
+        # not always the float that went in, and a clip is not drawn
+        # to a thousandth of a pixel.
+        try:
+            return (int(p["frame"]), round(float(p["x"]), 2),
+                    round(float(p["y"]), 2))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    _k = kwargs or {}
+    _ball = _k.get("ball_xy") or []
+    _parts = {
+        "ball": [round(float(v), 2) for v in _ball] if _ball else None,
+        "impact": _k.get("impact_frame"),
+        "launch": _k.get("launch_frame"),
+        "landing_frame": _k.get("landing_frame"),
+        "landing_spot": _k.get("landing_spot"),
+        "descent_first": _k.get("descent_first_frame"),
+        "flight_sec": (round(float(_k["flight_sec"]), 3)
+                       if _k.get("flight_sec") is not None else None),
+        "hole": _k.get("hole_number"),
+        "solo": bool(_k.get("solo")),
+        "no_tracer": _k.get("no_tracer"),
+        "points": [_pt(p) for p in (_k.get("points") or [])],
+        # THE STYLE IS PART OF THE PICTURE. Change it and every clip
+        # needs redrawing, so a fingerprint that ignored it would make
+        # the change invisible to exactly the swings it applies to.
+        "style": style,
+    }
+    return hashlib.sha256(
+        json.dumps(_parts, sort_keys=True, default=str).encode()
+    ).hexdigest()[:32]
