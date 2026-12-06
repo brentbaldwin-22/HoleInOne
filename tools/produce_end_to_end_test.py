@@ -170,6 +170,69 @@ with tempfile.TemporaryDirectory() as _td:
         is True,
         str((out3.get("pipeline") or {}).get("0")))
 
+    # ── 4. A SUPERSEDED RENDER PUBLISHES NOTHING ────────────────────
+    #
+    # The newest-wins guard, exercised rather than read. Everything
+    # up to the guard runs for real -- the encode happens, the file
+    # is written, the clip row exists -- and then a newer save is
+    # declared to have arrived. Nothing may survive that.
+    from app.models import VideoClip as _VC  # noqa: E402
+
+    _before = db.query(_VC).count()
+    out4, db4, _ = None, None, None
+    os.environ["GR_ONE_PASS"] = "1"
+    import importlib  # noqa: E402
+
+    from app.services import onepass as _op4  # noqa: E402
+
+    importlib.reload(_op4)
+    A.CLIPS_DIR = _td
+    _eng4 = create_engine("sqlite://")
+    Base.metadata.create_all(_eng4)
+    db4 = sessionmaker(bind=_eng4)()
+    _c4 = Course(name="Rivertowne Country Club", par3_holes=[8],
+                 minutes_per_hole=14)
+    db4.add(_c4)
+    db4.flush()
+    _row4 = LongVideoUpload(
+        course_id=_c4.id, camera_type="tee",
+        tee_filename=(_td / "tee.mp4").name,
+        green_filename=(_td / "green.mp4").name,
+        base_captured_at=datetime(2026, 11, 2, 12, 0),
+        processing_status="processing",
+        edit_metrics={"swings": [{"idx": 0}]})
+    db4.add(_row4)
+    db4.flush()
+    _rep4 = {"swings": [{"idx": 0, "ball": [118.0, 310.0],
+                         "launch_frame": IMPACT + 3, "flight": PTS,
+                         "impact_frame": IMPACT, "flight_sec": 4.0,
+                         "candidates": []}]}
+    _files_before = {f.name for f in _td.glob("d3prod-*.mp4")}
+    out4 = A._d3_fast_produce(_row4, _td / "tee.mp4", db4, _rep4, FPS,
+                              hole_number=8,
+                              should_publish=lambda: False)
+    _c = (out4.get("clips") or [{}])[0]
+    ok_("[superseded] the swing is reported as superseded",
+        _c.get("superseded") is True, str(_c))
+    ok_("[superseded] ...and no clip id is published",
+        _c.get("clip_id") is None, str(_c))
+    ok_("[superseded] ...and the run did not claim success",
+        not out4.get("ok"), str(out4.get("ok")))
+    ok_("[superseded] no clip row survives in the database",
+        db4.query(_VC).count() == 0, str(db4.query(_VC).count()))
+    # NOT JUST THE CLIP. The clean copy is written before the guard
+    # runs and `_KEEP_MARKERS` protects `_clean` names from every
+    # retention sweep -- so an abandoned one would sit there forever.
+    # This assertion is what found that.
+    _files_after = {f.name for f in _td.glob("d3prod-*.mp4")}
+    ok_("[superseded] ...and every file it wrote was removed",
+        _files_after == _files_before,
+        "left behind: %s" % sorted(_files_after - _files_before))
+    ok_("[superseded] ...including the clean copy, which no sweep "
+        "would ever reclaim",
+        not [f for f in _files_after - _files_before if "_clean" in f],
+        str(sorted(_files_after - _files_before)))
+
 print("%s  %d check(s)%s"
       % ("FAILED" if FAIL else "all good", len(RAN),
          ("  " + ", ".join(FAIL)) if FAIL else ""))

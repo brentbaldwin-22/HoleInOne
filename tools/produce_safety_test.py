@@ -66,8 +66,17 @@ ok_("...and the queue worker supplies that check",
     and "superseded" in _src("_pq_run_one"))
 ok_("...asked at the last moment before the swing record is written",
     _fp.index("should_publish()") < _fp.index("_d3_save_swing(db, row.id"))
+# THE DELETION IS NOW CHECKED BY RUNNING IT, in
+# produce_end_to_end_test: a real produce with the guard refusing,
+# then the database and the directory inspected. That test found
+# what this one could not -- the clean copy was being left behind,
+# and `_KEEP_MARKERS` protects `_clean` names from every retention
+# sweep, so it would have sat there forever. All this pin needs to
+# say is that the guard still removes both.
 ok_("a superseded clip is deleted, not left on disk",
-    "_abandoned.unlink" in _fp and "db.delete(clip)" in _fp)
+    "db.delete(clip)" in _fp and "unlink(missing_ok=True)" in _fp)
+ok_("...and so is its clean copy, which no sweep would reclaim",
+    "clean_copy_path(Path(final))" in _fp)
 ok_("...and reported as superseded rather than as a success",
     "'superseded': True" in _fp or '"superseded": True' in _fp)
 ok_("the job forwards the check to the produce",

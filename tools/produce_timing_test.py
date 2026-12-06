@@ -219,10 +219,28 @@ ok_("...and says when throttling could not be measured at all",
 # ONE NUMBERING. The header printed the raw slot while every card on
 # the flow page prints `idx + 1`, so one produce was swing 1000 in
 # the header and swing 1001 on the clip it made.
-ok_("the ascents header uses the same 1-based swing number as the cards",
-    "Swing {Number(row.swing) + 1}" in _PAGE)
-ok_("...and so does the per-swing breakdown",
-    "swing {sw.slot + 1}" in _PAGE)
+# ONE HELPER, NOT THREE `+ 1`s. I fixed one of the three places
+# this happens, pinned the literal I had just written, and shipped
+# it as fixed -- the header was a different line in a different
+# component and went on reading "swing 1000" next to a clip that
+# read 1001. Pinning the text I wrote proves only that I wrote it.
+ok_("there is one definition of the display swing number",
+    "const swingNo = " in _PAGE)
+# WORD BOUNDARIES, because `rep.swings` and `rep.swing_steps` are
+# collections rather than numbers and matched a bare substring.
+import re as _re  # noqa: E402
+
+_pat = _re.compile(r"\b(?:rep\.swing|row\.swing|sw\.slot|"
+                   r"r\.produced_for_swing)\b(?![\w_])")
+# A REACT KEY IS IDENTITY, NOT DISPLAY, and belongs on the raw
+# slot: it is never read by a person and must not change because
+# the numbering convention did.
+_raw = [ln.strip() for ln in _PAGE.splitlines()
+        if _pat.search(ln) and "swingNo(" not in ln
+        and "key={" not in ln
+        and not ln.strip().startswith(("*", "//"))]
+ok_("...and every swing a produce report prints goes through it",
+    not _raw, str(_raw[:3]))
 
 print("%s  %d check(s)%s"
       % ("FAILED" if FAIL else "all good", len(RAN),

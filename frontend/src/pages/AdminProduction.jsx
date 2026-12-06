@@ -29,6 +29,27 @@ import GreenRestModal from "../components/GreenRestModal.jsx";
 import { useInfiniteList } from "../hooks/useInfiniteList.js";
 
 /**
+ * ONE DEFINITION OF HOW A SWING IS NUMBERED ON SCREEN.
+ *
+ * Slots are zero-based, and hand-made cuts start at MANUAL_IDX_BASE
+ * = 1000 so they can never collide with the audio cutter's 0..n-1.
+ * Every card in the product displays `slot + 1`.
+ *
+ * THE BUG THIS REPLACES, TWICE. The ascents report printed the raw
+ * slot while the clip beside it printed the display number, so one
+ * produce read "swing 1000" in the header and "swing 1001" on its
+ * own clip. I fixed one of the three places it happens and shipped
+ * it as fixed; the header was a different line in a different
+ * component and went on being wrong. Three `+ 1`s in three files is
+ * not a convention, it is three chances to miss one.
+ *
+ * NOT EVERY `swing` FIELD IS RAW. `cut_swing` comes back from
+ * `_cut_swing_of` already one-based, and must not go through here.
+ * That asymmetry is the whole reason the two numbers disagreed.
+ */
+const swingNo = (slot) => (slot == null ? null : Number(slot) + 1);
+
+/**
  * A CRASH IN ONE MODAL MUST NOT TAKE THE PAGE WITH IT.
  *
  * React unmounts the whole tree when a render throws and nothing
@@ -701,7 +722,7 @@ function SwingSteps({ row }) {
 
             The 1-based one wins because it is what the rest of the
             product shows. */}
-        <b>Swing {Number(row.swing) + 1}</b>{" "}
+        <b>Swing {swingNo(row.swing)}</b>{" "}
         <span className={row.n_with_picture >= 4 ? "pill ok"
           : row.n_with_picture ? "pill" : "pill warn"}>
           {row.n_with_picture} of {row.steps.length} steps
@@ -12598,7 +12619,7 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
           <div className="tiny" style={{ marginTop: 8 }}>
             <b>{rep.n_clips} clip{rep.n_clips === 1 ? "" : "s"}</b> written
             {" "}by this run
-            {rep.swing != null && ` · swing ${rep.swing}`}.
+            {rep.swing != null && ` · swing ${swingNo(rep.swing)}`}.
             {/* A CLIP THAT EXISTS AND IS NOT IN THE COLUMN is a
                 different problem from one that was never made, and
                 the two look identical from the Production Flow page.
@@ -12658,7 +12679,7 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                         {r.produced_from_sec[1]}s
                         {r.slot_cut_peak_sec != null && (
                           <>
-                            {" · swing "}{r.produced_for_swing}
+                            {" · swing "}{swingNo(r.produced_for_swing)}
                             {"'s own strike is at "}
                             {r.slot_cut_peak_sec}s
                             {/* THE VERDICT ONLY MAKES SENSE IF THERE IS
@@ -12765,7 +12786,7 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                 {/* `slot + 1`: the same number the flow page's cards
                     show, so this report and the clip it describes
                     cannot disagree about which swing they are. */}
-                <span className="muted">swing {sw.slot + 1} · </span>
+                <span className="muted">swing {swingNo(sw.slot)} · </span>
                 <b>{sw.pipeline}</b>
                 {sw.seconds != null && (
                   <span className="muted"> · {Number(sw.seconds).toFixed(1)}s

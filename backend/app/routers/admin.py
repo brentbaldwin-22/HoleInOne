@@ -39237,7 +39237,15 @@ def _cut_mismatch(swing, cut_swing) -> str | None:
 
 
 def _cut_swing_of(db, cut_id) -> int | None:
-    """The swing number of a cut, or None. Never raises."""
+    """The DISPLAY swing number of a cut, or None. Never raises.
+
+    ALREADY ONE-BASED: it returns `idx + 1`, unlike every other
+    `swing` on a produce report, which carries the raw slot. That
+    difference is why the ascents header read "swing 1000" while the
+    clip beside it read "swing 1001" -- two fields, two conventions,
+    one screen. Callers must not add one again; `_cut_mismatch`
+    converts the raw side instead, which is the right direction.
+    """
     if cut_id is None:
         return None
     try:
@@ -42989,10 +42997,23 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                          "publishing a clip the operator has replaced",
                          i)
                 try:
-                    _abandoned = Path(final)
                     db.delete(clip)
                     db.commit()
-                    _abandoned.unlink(missing_ok=True)
+                    Path(final).unlink(missing_ok=True)
+                    # ── AND THE CLEAN COPY, WHICH IS WRITTEN FIRST ─
+                    #
+                    # `clean_copy_path(final)` is made before this
+                    # guard runs, and `_KEEP_MARKERS` protects
+                    # anything with `_clean` in its name from the
+                    # retention sweeps -- deliberately, because a
+                    # clean source is what the verticals are cut
+                    # from. So an abandoned one is not merely left
+                    # behind, it is left behind FOREVER. Found by
+                    # asserting that an abandoned render adds no
+                    # files and watching the assertion fail.
+                    _cc = clean_copy_path(Path(final))
+                    if _cc != Path(final):
+                        _cc.unlink(missing_ok=True)
                 except Exception as _exc:  # noqa: BLE001
                     db.rollback()
                     log.warning("d3 produce: could not clean up the "
