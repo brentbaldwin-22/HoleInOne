@@ -286,8 +286,17 @@ console.log("\n3f2. the stage strip marks a column, it does not resize one");
   // READ: no fading the three that were not picked.
   check("...and no column is dimmed for not being picked",
         /opacity: dim/.test(page), false);
+  // `bands.map` DIRECTLY, until a delete needed to take a row off
+  // the page before the reload confirmed it. The point of this check
+  // is that the STAGE PICKED narrows nothing, so it now allows the
+  // one filter that is allowed and names it, rather than pinning a
+  // literal that any later change would break without saying why.
   check("every column is rendered whatever is picked",
-        /raw !== null && bands\.map/.test(page));
+        /raw !== null && bands\b[\s\S]{0,140}?\.map\(\(uid\) =>/
+          .test(page));
+  check("...and the only thing narrowing the list is a deleted row",
+        /bands\s*\n?\s*\.filter\(\(uid\) => !vanished\.raw\.has\(uid\)\)/
+          .test(page));
   check("...and no column is hidden by the choice",
         /step === 1 && rows\.map\(cutCard\)/.test(page), false);
   check("the heading marks it", /onPick=\{\(\) => setStep\(i\)\}/

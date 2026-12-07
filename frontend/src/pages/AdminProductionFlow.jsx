@@ -21,6 +21,9 @@ import GreenRestModal from "../components/GreenRestModal.jsx";
 import CutRoom from "../components/CutRoom.jsx";
 import { producedTiles } from "./producedTiles.js";
 import { mergeActiveRuns } from "./flowActiveRuns.js";
+import {
+  emptyVanished, markVanished, pruneVanished, restoreVanished,
+} from "./vanishing.js";
 import { zoneName } from "../zones.js";
 
 /*
@@ -386,6 +389,10 @@ export default function AdminProductionFlow() {
   const adminPassword = readAdminPassword();
 
   const [counts, setCounts] = useState(null);
+  // ROWS DELETED HERE BUT NOT YET RELOADED AWAY. See `vanishing.js`:
+  // the card goes on the click, not five seconds later when the
+  // reload gets round to confirming it.
+  const [vanished, setVanished] = useState(emptyVanished);
   const [raw, setRaw] = useState(null);
   const [cuts, setCuts] = useState(null);
   const [drafts, setDrafts] = useState(null);
@@ -569,6 +576,14 @@ export default function AdminProductionFlow() {
       ]);
       setCounts(c); setRaw(r.raw); setCuts(k.cuts);
       setDrafts(d.clips); setFinals(f.clips);
+      // WHAT THE SERVER AGREES IS GONE. Pruned rather than cleared --
+      // `load` runs for other reasons too, and a blanket clear would
+      // flash back a row whose delete is still in flight.
+      setVanished((v) => pruneVanished(v, {
+        raw: (r.raw || []).map((x) => x.id),
+        cut: (k.cuts || []).map((x) => x.id),
+        clip: (d.clips || []).concat(f.clips || []).map((x) => x.id),
+      }));
       setDays(r.days || []);
       setGone({ n: r.hidden_no_source || 0, ids: r.hidden_ids || [] });
       // GROWN, NOT REPLACED. See `zoneSeen` above.
@@ -892,9 +907,13 @@ export default function AdminProductionFlow() {
   async function removeRaw(uploadId) {
     setActing(`rm-${uploadId}`);
     setErr(null);
+    // GONE FROM THE PAGE NOW. The delete and the reload behind it run
+    // to about five seconds, and a card you have just deleted sitting
+    // there that long is long enough to press it again.
+    setArmed(0);
+    setVanished((v) => markVanished(v, "raw", uploadId));
     try {
       const got = await api.flowDeleteRaw(adminPassword, uploadId);
-      setArmed(0);
       await load();
       setErr(null);
       // NOT AN ERROR, AND WORTH SAYING. A row vanishing is the only
@@ -904,8 +923,12 @@ export default function AdminProductionFlow() {
               + `${got.cuts || 0} cut(s) and `
               + `${Math.round((got.freed_bytes || 0) / 1e6)}MB of source`);
     } catch (e) {
+      // REFUSED, SO PUT IT BACK. The server declines a recording whose
+      // clip has been broadcast; a row that vanished anyway would show
+      // that as a card returning on the next reload with the reason
+      // attached to nothing.
+      setVanished((v) => restoreVanished(v, "raw", uploadId));
       setErr(e.message);
-      setArmed(0);
     } finally {
       setActing(null);
     }
@@ -1038,6 +1061,23 @@ export default function AdminProductionFlow() {
     catch (e) { setErr(e.message); } finally { setActing(null); }
   }
 
+  // ── act(), FOR THE ONES THAT REMOVE A ROW ────────────────────
+  //
+  // Same shape, except the row goes before the request rather than
+  // after the reload — and comes back if the server refuses. See
+  // `vanishing.js` for why that second half is not optional.
+  async function remove(key, fn, kind, id) {
+    setActing(key); setErr(null);
+    setVanished((v) => markVanished(v, kind, id));
+    try {
+      await fn(adminPassword, id);
+      await load();
+    } catch (e) {
+      setVanished((v) => restoreVanished(v, kind, id));
+      setErr(e.message);
+    } finally { setActing(null); }
+  }
+
   async function startOver() {
     setResetting(true);
     setErr(null);
@@ -1068,6 +1108,15 @@ export default function AdminProductionFlow() {
   // clips but is not on this page of raw rows -- without that, a
   // draft from an older recording would simply vanish from the page
   // rather than appear with a row of its own.
+  // ── WHAT IS STILL ON THE PAGE ───────────────────────────────
+  //
+  // ONE PREDICATE, because the summary line and the column it sits
+  // over have to agree: a band reading "2 cuts" above one cut card
+  // is the same confusion as the card that would not go away, just
+  // smaller. A row is out if it was deleted itself, or if the
+  // recording it belongs to was.
+  const visible = (kind) => (x) => (
+    !vanished[kind].has(x.id) && !vanished.raw.has(x.long_upload_id));
   const rawById = Object.fromEntries((raw || []).map((r) => [r.id, r]));
   const bands = (() => {
     const seen = [];
@@ -1670,7 +1719,8 @@ export default function AdminProductionFlow() {
                 ? "this swing has a draft — delete that first, then this"
                 : "delete this cut and its two angle files; the "
                   + "recording itself is untouched"}
-              onClick={() => act(`cutdel-${k.id}`, api.flowDeleteCut, k.id)}>
+              onClick={() => remove(`cutdel-${k.id}`, api.flowDeleteCut,
+                                    "cut", k.id)}>
         {acting === `cutdel-${k.id}` ? "deleting…" : "✕ delete this cut"}
       </button>
     </div>
@@ -1831,8 +1881,9 @@ export default function AdminProductionFlow() {
                     title={"delete this draft and its file — the swing "
                            + "stays in Audio cuts and can be produced "
                            + "again"}
-                    onClick={() => act(`del-${c.id}`, api.flowDeleteClip,
-                                       c.id)}>
+                    onClick={() => remove(`del-${c.id}`,
+                                          api.flowDeleteClip, "clip",
+                                          c.id)}>
               {acting === `del-${c.id}`
                 ? "deleting…" : "✕ delete this draft"}
             </button>
@@ -1922,7 +1973,8 @@ export default function AdminProductionFlow() {
                 onClick={() => {
                   if (armedDel !== c.id) { setArmedDel(c.id); return; }
                   setArmedDel(null);
-                  act(`cdel-${c.id}`, api.flowDeleteClip, c.id);
+                  remove(`cdel-${c.id}`, api.flowDeleteClip,
+                         "clip", c.id);
                 }}>
           {acting === `cdel-${c.id}` ? "deleting…"
             : armedDel === c.id ? "press again to delete"
@@ -1968,17 +2020,23 @@ export default function AdminProductionFlow() {
     });
     return m;
   };
-  const nCuts = tally(cuts, (k) => k.long_upload_id);
+  const nCuts = tally((cuts || []).filter(visible("cut")),
+                      (k) => k.long_upload_id);
   // SAME RULE AS THE COLUMN: a produced clip stays counted once it
   // is approved, or the summary line contradicts the tiles above it.
   const nDrafts = tally(
     (drafts || []).concat(
       (finals || []).filter(
-        (c) => !(drafts || []).some((d) => d.id === c.id))),
+        (c) => !(drafts || []).some((d) => d.id === c.id)))
+      .filter(visible("clip")),
     (c) => c.long_upload_id);
-  const nFinals = tally(finals, (c) => c.long_upload_id);
+  const nFinals = tally((finals || []).filter(visible("clip")),
+                        (c) => c.long_upload_id);
 
-  const shownCuts = cuts || [];
+  // ── AND THE ONES JUST DELETED ARE NOT SHOWN ─────────────────
+  // Filtered here rather than at each column, so a row cannot be
+  // hidden from one list and left in another.
+  const shownCuts = (cuts || []).filter(visible("cut"));
   // ONLY ONCE IT IS ACTUALLY PRODUCING.
   //
   // The live draft fetch is unfiltered by design: the flow stamp the
@@ -2005,8 +2063,9 @@ export default function AdminProductionFlow() {
   // The finals are already on the page for the fourth column, so
   // this costs no extra request. Deduplicated by id because a clip
   // produced and approved between the two fetches lands in both.
-  const shownFinals = finals || [];
-  const shownDrafts = producedTiles(draftSource, shownFinals);
+  const shownFinals = (finals || []).filter(visible("clip"));
+  const shownDrafts = producedTiles(draftSource, shownFinals)
+    .filter(visible("clip"));
 
   return (
     <div className="wrap wide">
@@ -2190,7 +2249,9 @@ export default function AdminProductionFlow() {
                className="tiny muted">No recordings.</div>
         )}
 
-        {raw !== null && bands.map((uid) => {
+        {raw !== null && bands
+          .filter((uid) => !vanished.raw.has(uid))
+          .map((uid) => {
           const r = rawById[uid];
           const run = runs[uid];
           // ── WHAT "BUSY" MEANS PER COLUMN ──────────────────────
