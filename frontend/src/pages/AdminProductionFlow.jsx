@@ -20,6 +20,7 @@ import { AscentProduceModal, Boundary, ClickToPlotModal }
 import GreenRestModal from "../components/GreenRestModal.jsx";
 import CutRoom from "../components/CutRoom.jsx";
 import { producedTiles } from "./producedTiles.js";
+import { mergeActiveRuns } from "./flowActiveRuns.js";
 import { zoneName } from "../zones.js";
 
 /*
@@ -612,43 +613,33 @@ export default function AdminProductionFlow() {
         const got = await api.flowActive(adminPassword);
         if (dead) return;
         const rows = got?.active || [];
-        const now = new Set(rows.map((a) => a.upload_id));
-        setRuns((s) => {
-          const next = { ...s };
-          for (const a of rows) {
-            // THE WATCH'S OWN STATUS WINS where there is one: it is
-            // this page's running job, it is asked for more often,
-            // and it carries the report this page prints when the
-            // run ends.
-            if (polling.current.has(a.upload_id)) continue;
-            next[a.upload_id] = {
-              ...(next[a.upload_id] || {}),
-              running: !!a.flow_running,
-              flow_running: !!a.flow_running,
-              produce_running: !!a.produce_running,
-              produce_stage: a.produce_running ? a.stage : null,
-              produce_queued: a.produce_queued || 0,
-              busy: !!(a.flow_running || a.produce_running),
-              stage: a.stage, done: a.done, total: a.total,
-              elsewhere: !a.known_here,
-            };
-          }
-          // AND WHEN SOMEBODY ELSE'S WORK STOPS, the row it wrote is
-          // new on this page. Clear the flags and reload, or the
-          // card goes on saying "producing" until something else
-          // happens to reload the columns.
-          for (const id of activeIds.current) {
-            if (now.has(id) || polling.current.has(id)) continue;
-            next[id] = {
-              ...(next[id] || {}), running: false, flow_running: false,
-              produce_running: false, produce_stage: null, busy: false,
-              produce_queued: 0,
-            };
-          }
-          return next;
+        // ── READ THE REFS HERE, NOT INSIDE THE UPDATER ───────────
+        //
+        // `setRuns`'s updater does not run where it is written:
+        // React queues it and calls it at render time, after the
+        // rest of this tick. The clearing loop used to live inside
+        // it and read `activeIds.current` — which the line below
+        // had already reassigned to `now` by then, so it walked the
+        // recordings that are running RIGHT NOW, found every one of
+        // them in `now`, and cleared nothing. A card that once said
+        // RUNNING said it until the page was reloaded.
+        //
+        // Snapshotting both sets here, and folding with a function
+        // that takes them as arguments, is what makes the order
+        // stop mattering. See `flowActiveRuns.js`.
+        // STILL A FUNCTIONAL UPDATE for the map itself, because the
+        // page's own watch writes `runs` too and this tick must not
+        // clobber a fresher answer with the one it captured. Only
+        // the two SETS are snapshotted — they are what the ordering
+        // hazard was about, and neither depends on `prev`.
+        const wasActive = activeIds.current;
+        const held = new Set(polling.current);
+        const { nowActive: now, stopped } = mergeActiveRuns({
+          rows, wasActive, polling: held,
         });
-        const stopped = [...activeIds.current].filter(
-          (id) => !now.has(id) && !polling.current.has(id));
+        setRuns((s) => mergeActiveRuns({
+          prev: s, rows, wasActive, polling: held,
+        }).next);
         activeIds.current = now;
         // ── AND THE PRODUCING TILE GOES WITH IT ──────────────────
         //
