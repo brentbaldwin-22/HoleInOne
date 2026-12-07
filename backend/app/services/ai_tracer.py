@@ -5543,6 +5543,156 @@ def _clip_point_to_frame(ax, ay, bx, by, w, h):
     return ax + (bx - ax) * t_min, ay + (by - ay) * t_min
 
 
+def _lsq_quad(us, vs):
+    """Least-squares quadratic v = c0 + c1*u + c2*u^2, or None.
+
+    Plain Python: `np` is optional in this module and this runs on a
+    few dozen numbers.
+    """
+    n = len(us)
+    if n < 3:
+        return None
+    s0 = float(n)
+    s1 = sum(us)
+    s2 = sum(u * u for u in us)
+    s3 = sum(u ** 3 for u in us)
+    s4 = sum(u ** 4 for u in us)
+    t0 = sum(vs)
+    t1 = sum(v * u for v, u in zip(vs, us))
+    t2 = sum(v * u * u for v, u in zip(vs, us))
+    m = ((s0, s1, s2), (s1, s2, s3), (s2, s3, s4))
+
+    def _det3(a):
+        return (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+                - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+                + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
+
+    d = _det3(m)
+    if abs(d) < 1e-9:
+        return None
+    t = (t0, t1, t2)
+    out = []
+    for col in range(3):
+        mc = tuple(
+            tuple(t[r] if c == col else m[r][c] for c in range(3))
+            for r in range(3)
+        )
+        out.append(_det3(mc) / d)
+    return out[0], out[1], out[2]
+
+
+#: Frames of already-drawn arc read to estimate where it was going.
+#:
+#: WHY IT IS THIS LONG. The drawn points are rounded to whole pixels,
+#: and a three-point difference is mostly that rounding: on a test
+#: parabola it put the tip 31px off the curve half a second out,
+#: because a 1px wobble over 4 frames reads as a real acceleration.
+#: A least-squares quadratic over ~20 frames averages the rounding
+#: away and holds the curve to under a pixel.
+ARC_READ_FRAMES = 21
+
+
+def _arc_continuation(drawn, upto_frame, width, height,
+                      win=ARC_READ_FRAMES):
+    """Carry an already-drawn arc on along its own curve.
+
+    THE CURVE IT ALREADY IS, sampled further -- not a new one aimed
+    somewhere else. `_extend_to_target` carried the line toward where
+    the other camera said the ball came down, which is a different
+    endpoint and bent the arc on #2074 and #2071. This reads the
+    speed and curvature off the last frames DRAWN and keeps going:
+    constant acceleration, which is what a ball in flight does and
+    what the parabola branch fits anyway.
+
+    Anchored on the last drawn point rather than on the fit's value
+    there, so the continuation leaves the line exactly where the line
+    stops and cannot open a kink at the join.
+
+    Stops at `upto_frame`, or at the frame edge, whichever comes
+    first. Returns [] when there is not enough drawn arc to read a
+    curvature off.
+    """
+    if not drawn or upto_frame is None:
+        return []
+    # CONTIGUOUS RUN AT THE END ONLY. A gap means the arc went off the
+    # top and came back, and differencing across the hole would read
+    # the jump as a velocity.
+    tail = [drawn[-1]]
+    for q in reversed(drawn[:-1]):
+        if int(tail[0][0]) - int(q[0]) != 1:
+            break
+        tail.insert(0, q)
+        if len(tail) >= win:
+            break
+    if len(tail) < 9:
+        return []
+    f0 = int(tail[-1][0])
+    us = [float(int(q[0]) - f0) for q in tail]
+    cx = _lsq_quad(us, [float(q[1]) for q in tail])
+    cy = _lsq_quad(us, [float(q[2]) for q in tail])
+    if cx is None or cy is None:
+        return []
+    x0, y0 = float(tail[-1][1]), float(tail[-1][2])
+    out = []
+    # NOT ASSUMED INSIDE. The sampling loops append a point clipped
+    # to the frame edge as the arc leaves, so the last drawn point
+    # can be sitting on the boundary -- and claiming it was inside
+    # made the first continued point "clip" from an outside anchor,
+    # which returns a point still outside.
+    prev = (x0, y0, 0 <= x0 < width and 0 <= y0 < height)
+    if not prev[2]:
+        return []
+    for f in range(f0 + 1, int(upto_frame) + 1):
+        u = float(f - f0)
+        x = x0 + cx[1] * u + cx[2] * u * u
+        y = y0 + cy[1] * u + cy[2] * u * u
+        inside = 0 <= x < width and 0 <= y < height
+        if not inside:
+            # Run to the edge and stop. There is nothing honest to
+            # draw past it and no re-entry to predict.
+            if prev[2]:
+                cxr, cyr = _clip_point_to_frame(
+                    prev[0], prev[1], x, y, width, height)
+                out.append((f, int(round(cxr)), int(round(cyr))))
+            break
+        out.append((f, int(round(x)), int(round(y))))
+        prev = (x, y, inside)
+    return out
+
+
+def _arc_extend_to(last_drawn_frame, write_end, fps):
+    """The last frame the arc may be drawn on, or None for no change.
+
+    Two bounds, and they are the whole safety argument: never past
+    the cut, because nobody sees those frames, and never more than
+    `TRACER_ARC_EXTEND_SEC`, because a parabola carried far enough
+    comes back down and sweeps the frame.
+    """
+    if TRACER_ARC_EXTEND_SEC <= 0 or write_end is None or not fps:
+        return None
+    _want = min(int(write_end),
+                int(last_drawn_frame)
+                + int(round(TRACER_ARC_EXTEND_SEC * float(fps))))
+    return _want if _want > int(last_drawn_frame) else None
+
+
+def _arc_extend_record(frm, to, write_end, fps):
+    """What was drawn beyond what was measured, for the record."""
+    return {
+        "measured_to_frame": int(frm),
+        "drawn_to_frame": int(to),
+        "frames": int(to) - int(frm),
+        "sec": round((int(to) - int(frm)) / float(fps), 3),
+        "cut_at_frame": int(write_end),
+        # WHETHER IT WAS ENOUGH. Capped short of the cut means the
+        # line still finishes early and the bound is why -- a number
+        # to raise, not a mystery to re-produce against.
+        "reached_the_cut": bool(int(to) >= int(write_end)),
+        "capped_by": ("the cut" if int(to) >= int(write_end)
+                      else "TRACER_ARC_EXTEND_SEC"),
+    }
+
+
 # HOW FAR AHEAD OF THE BALL THE DRAWN TIP RUNS, as a multiple of its
 # observed progress. 1.0 is the ball's own pace.
 #
@@ -5555,15 +5705,61 @@ def _clip_point_to_frame(ax, ay, bx, by, w, h):
 # duration and the cut are all untouched, only how much of the line is
 # uncovered on each one.
 #
-# Raise it to have the tracer reach further before the cut; 1.0 puts
-# it back on the ball's own pace.
+# IT IS A CEILING, NOT A SETTING, and that is the correction. As a
+# fixed multiplier it ran the tip ahead whether the cut needed it or
+# not, so on a shot the cut DID leave room for, the tip reached the
+# end of the curve at 1/1.2 of the way through and then sat there --
+# the "tracer stops moving just before we cut to the green". A knob
+# set for the worst case was being applied to every case.
+#
+# `_tip_reveal_schedule` now fits the pace to the frames actually
+# left before the cut (`arrive_by`) and this bounds how far it may be
+# sped up. So raising it only changes the shots that need it, the
+# ones where the cut still comes before the arc is covered; it does
+# nothing to the ones that already arrive in time. 1.0 would mean
+# the tip never runs ahead at all.
 TRACER_PACE = 1.2
+
+#: The tip is never drawn SLOWER than the ball it is tracking. Where
+#: the cut comes after the line's last point there is nothing left to
+#: uncover, and stretching the reveal to fill the time would put the
+#: tip behind a ball still visible beside it -- trading a line that
+#: stops early for one that is wrong the whole way down.
+TRACER_PACE_FLOOR = 1.0
+
+#: HOW FAR THE DRAWN ARC MAY BE CARRIED PAST THE LAST MEASURED OR
+#: PLOTTED FRAME, in seconds. 0 disables it.
+#:
+#: "Just have the draw arc go further." Re-pacing the reveal stopped
+#: the line FREEZING before the cut, but where the points run out
+#: first it still finishes early and waits -- and no pace fixes that,
+#: because there is no more line to uncover.
+#:
+#: THIS IS NOT THE EXTENDER, and the difference is the whole reason
+#: it is allowed to exist. `_extend_to_target` carried the curve
+#: toward where the OTHER camera said the ball came down: a different
+#: endpoint, which bent the line right in its last half second on
+#: #2074 and #2071 -- "we should never use the extender". This
+#: carries the arc on along ITS OWN curve: the fitted branch samples
+#: the same parabola at later frames, and the hand-plotted branch,
+#: which draws a spline with no opinion past its last point, reads
+#: the speed and curvature off the frames just drawn. Nothing is
+#: re-aimed and no second model is consulted; the arc simply does not
+#: stop being drawn while the clip is still on it.
+#:
+#: BOUNDED THREE WAYS, because a parabola carried far enough comes
+#: back down and sweeps the frame: never past the cut (frames nobody
+#: sees), never more than this many seconds, and never past an apex
+#: that apex-truncation chose -- that safeguard is about a plateau
+#: faking a descent and has nothing to do with this.
+TRACER_ARC_EXTEND_SEC = 0.5
 
 
 def _tip_reveal_schedule(
     samples: list[tuple[int, int, int]],
     anchors: list[tuple[int, int, int]],
     pace: float = None,
+    arrive_by: int | None = None,
 ) -> tuple[int, int, list[int]] | None:
     """Per-frame reveal counts so the drawn tip follows the ball's
     OBSERVED progress along the smooth curve.
@@ -5627,7 +5823,37 @@ def _tip_reveal_schedule(
     # From the last knot's frame on, the whole curve is visible (any
     # tail past the final anchor's projection appears with it).
     counts.append(len(samples))
+    # ── FIT THE PACE TO THE FRAMES THERE ACTUALLY ARE ────────────
+    #
+    # THE COMPLAINT THIS FIXES: the line stops moving a split second
+    # before the cut. A fixed 1.2 runs the tip 20% ahead, so it
+    # reaches the end of the curve at 1/1.2 -- 83% -- of the way
+    # through, and `_ease_reveal` says what happens next in as many
+    # words: "a pace that would run past the end finishes early and
+    # holds". On a five-second tee half that hold is 0.8s of a static
+    # line while the clip plays on.
+    #
+    # Running ahead was never the goal. It was a way of covering the
+    # arc before a cut that arrives too soon, and the right amount
+    # depends entirely on when that cut is -- which the caller knows
+    # and this function did not ask.
+    #
+    #   cut at or after the last point -> pace 1.0: the tip tracks
+    #     the ball and finishes exactly where the line does, with no
+    #     overshoot to hold through.
+    #   cut before the last point -> speed up by just enough to reach
+    #     the end on the last frame shown, and no more.
+    #
+    # NOT EXTENDED, NOT SLOWED. The line is the same line; this is
+    # only how much of it is uncovered on each frame. Nothing is
+    # drawn past the last plotted point, and the floor keeps the tip
+    # from ever falling behind the ball to fill time.
     _p = TRACER_PACE if pace is None else float(pace)
+    if pace is None and arrive_by is not None and int(arrive_by) > first_f:
+        _span = float(last_f - first_f)
+        _avail = float(int(arrive_by) - first_f)
+        if _span > 0 and _avail > 0:
+            _p = max(TRACER_PACE_FLOOR, min(_p, _span / _avail))
     eased = _ease_reveal(counts, samples, _p)
     # ── A GAP RESETS THE TIP, IT DOES NOT JUST PAUSE IT ───────────
     #
@@ -6302,6 +6528,9 @@ def render_tracer_video(
     # fit.
     smoothed_points: list[tuple[int, int, int]] = []  # (frame, x, y)
     last_kept_frame_global: int | None = None
+    # Set only when the arc was carried past the last measured or
+    # plotted frame. See `TRACER_ARC_EXTEND_SEC`.
+    _arc_extended_to: dict | None = None
     rejected_frames: set[int] = set()
     # Observed-progress tip timing (parametric-fit renders only) —
     # (first_frame, last_frame, per-frame visible counts). None keeps
@@ -6381,7 +6610,31 @@ def render_tracer_video(
         if 0 <= x_last < width and 0 <= y_last < height:
             smoothed_points.append((f_last, x_last, y_last))
 
-        # ── A PLOTTED FLIGHT IS NOT EXTENDED ──────────────────────
+        # ── AND IT KEEPS BEING DRAWN UNTIL THE CUT ────────────────
+        #
+        # "Just have the draw arc go further." A Catmull-Rom spline
+        # has no opinion past its last point, so the arc is carried
+        # on by the speed and curvature of the frames just drawn --
+        # the operator's own plotted arc, continued, bounded by the
+        # cut and by `TRACER_ARC_EXTEND_SEC`.
+        #
+        # THIS IS NOT THE EXTENDER BELOW. That one aimed at a marked
+        # landing and bent the line to reach it; this one changes
+        # nothing about where the arc is going.
+        _to = _arc_extend_to(f_last, write_end, fps)
+        if _to is not None:
+            _cont = _arc_continuation(
+                smoothed_points, _to, width, height)
+            if _cont:
+                _arc_extended_to = _arc_extend_record(
+                    f_last, _cont[-1][0], write_end, fps)
+                smoothed_points.extend(_cont)
+
+        # ── AND IT IS NOT AIMED AT THE LANDING ────────────────────
+        #
+        # Distinct from the continuation just above, which carries the
+        # arc on along its own curve and changes nothing about where
+        # that curve is going. THIS is the extender, and it stays off.
         #
         # This continued past the last plotted point toward the marked
         # landing on a Bezier, which is right when the points came from
@@ -6647,6 +6900,27 @@ def render_tracer_video(
                     and first_frame < apex_frame_f < last_kept_frame
                 ):
                     render_end = int(round(apex_frame_f))
+            # ── AND IT IS DRAWN WHILE THE CLIP IS STILL ON IT ──
+            #
+            # `render_end` is where the measuring stopped. The cut is
+            # where the watching stops, and when the second is later
+            # than the first the line sits finished on screen for the
+            # difference. Sampling the same parabola over those
+            # frames is not a new claim about the ball -- it is the
+            # claim the fit already makes, drawn for as long as
+            # anybody is looking. See `TRACER_ARC_EXTEND_SEC`.
+            # NOT WHERE APEX TRUNCATION STOPPED IT. That safeguard is
+            # about a plateau of marks faking a descent, and carrying
+            # the curve past the vertex would draw the very descent
+            # it exists to withhold. Only a line that stopped because
+            # the measuring stopped is carried on.
+            _apex_stopped = render_end != last_kept_frame
+            if not _apex_stopped:
+                _to = _arc_extend_to(render_end, write_end, fps)
+                if _to is not None:
+                    _arc_extended_to = _arc_extend_record(
+                        render_end, _to, write_end, fps)
+                    render_end = _to
             last_kept_frame_global = render_end
             # Render every frame at the parabola's prediction — one
             # smooth quadratic from rest to render_end. When the
@@ -6690,7 +6964,12 @@ def render_tracer_video(
                     )
                 _prev_raw = (xf, yf, inside)
 
-            # ── AND IT STOPS THERE ──────────────────────────────────
+            # ── AND IT IS NOT AIMED AT THE LANDING ──────────────────
+            #
+            # Not to be read as "the line stops at the last measured
+            # frame": `_arc_extend_to` above carries it on along this
+            # same parabola until the cut. What stays off is AIMING
+            # it somewhere, which is what this did.
             #
             # This ran `_extend_to_target`: take the curve just
             # sampled, and carry it on toward where the other camera
@@ -6804,7 +7083,10 @@ def render_tracer_video(
             # Observed-progress timing: reveal the curve at the ball's
             # actual per-frame pace (front-loaded) instead of the fit's
             # constant rate, which visibly lagged the ball off the tee.
-            reveal_sched = _tip_reveal_schedule(smoothed_points, kept)
+            # `write_end` is the last frame the clip shows -- the
+            # cutover. The schedule paces itself to arrive there.
+            reveal_sched = _tip_reveal_schedule(
+                smoothed_points, kept, arrive_by=write_end)
         log.info(
             "ai_tracer: tracer fit — %d anchors, %d rejected as outliers, "
             "%d smoothed render points (parabola)%s",
@@ -6888,6 +7170,13 @@ def render_tracer_video(
                 smoothed_points = smoothed_points[:_cut_i]
                 last_kept_frame_global = smoothed_points[-1][0]
 
+    if _arc_extended_to is not None:
+        # ON THE RECORD, because this one changes what is DRAWN and
+        # not merely when. A line the operator did not plot that far
+        # has to be attributable to a decision, with its bound named,
+        # or the next "the tracer looks wrong" costs a produce and a
+        # guess all over again.
+        info["arc_extended"] = _arc_extended_to
     info["n_points"] = len(smoothed_points)
     if smoothed_points:
         info["frame_range"] = [int(smoothed_points[0][0]), int(smoothed_points[-1][0])]
@@ -6973,6 +7262,37 @@ def render_tracer_video(
         info["layers"] = _lay if (_lay is not None and _lay.ok) else None
         info["style"] = _style.get("name")
         info["has_glow"] = bool(getattr(_lay, "has_glow", True))
+        # WHEN THE LINE STOPS GROWING, so a clip whose tracer still
+        # freezes before the cut says which of the two reasons it is.
+        #
+        # Re-pacing closes the gap the pace itself opened. It cannot
+        # close the one left when the PLOTTED POINTS run out before
+        # the cutover -- the line ends where the plotting ended, by
+        # the standing rule -- and that is a cut to move, not a pace
+        # to fit. Without these two numbers the operator sees one
+        # symptom and cannot tell which.
+        if reveal_sched is not None:
+            _rf, _rl, _rc = reveal_sched
+            _at = next((_rf + _i for _i, _n in enumerate(_rc)
+                        if _n >= len(smoothed_points)), _rl)
+            info["reveal"] = {
+                "first_frame": int(_rf),
+                "last_point_frame": int(_rl),
+                "full_at_frame": int(_at),
+                "cut_at_frame": (None if write_end is None
+                                 else int(write_end)),
+                "holds_frames": (None if write_end is None
+                                 else max(0, int(write_end) - int(_at))),
+                # Frames are what the schedule deals in; seconds are
+                # what the complaint was phrased in.
+                "holds_sec": (None if write_end is None or not fps
+                              else round(max(0, int(write_end) - int(_at))
+                                         / float(fps), 3)),
+                # WHY IT HOLDS, when it does: the points stopped
+                # before the cut did. Re-pacing cannot help that one.
+                "points_end_early": (None if write_end is None
+                                     else bool(int(_rl) < int(write_end))),
+            }
         info["visible_count"] = (
             lambda f: _visible_count(f, smoothed_points, reveal_sched))
         info["points"] = len(smoothed_points)

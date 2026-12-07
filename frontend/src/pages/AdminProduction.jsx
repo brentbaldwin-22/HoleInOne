@@ -12847,6 +12847,42 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                     style cannot be compared against another day's. */}
                 {sw.style && (
                   <span className="muted"> · {sw.style}</span>)}
+                {/* ── WAS THE LINE STILL MOVING AT THE CUT? ───────
+                    The tee tracer used to freeze shortly before the
+                    cutover, and the two causes look identical on
+                    screen: the reveal pace overshooting the end of
+                    the curve, or the plotted points simply running
+                    out before the cut. Only the first is ours to
+                    fix by pacing; the second is a cut to move or a
+                    flight to plot further, and the operator cannot
+                    tell them apart by watching. So the number says
+                    which. Under a frame or two is "arrives on the
+                    cut" and not worth a line. */}
+                {/* HOW FAR PAST THE MEASURING IT WAS DRAWN. The
+                    arc is carried on along its own curve so the line
+                    is still moving at the cut; `capped_by` says
+                    which bound stopped it, so a line that still
+                    finishes early is a number to raise rather than
+                    something to re-produce and squint at. */}
+                {sw.arc_extended && (
+                  <span className="muted">
+                    {" · arc carried "}
+                    {Number(sw.arc_extended.sec).toFixed(2)}s past the
+                    {" "}plotting
+                    {sw.arc_extended.reached_the_cut
+                      ? " to the cut"
+                      : `, capped at ${sw.arc_extended.sec}s`}
+                  </span>)}
+                {sw.reveal?.holds_sec != null
+                  && sw.reveal.holds_sec >= 0.1 && (
+                  <span className="warn-text">
+                    {" · line holds "}
+                    {Number(sw.reveal.holds_sec).toFixed(2)}s before the cut
+                    {sw.reveal.points_end_early
+                      ? " (the plotted points end first — plot further,"
+                        + " or cut to green earlier)"
+                      : ""}
+                  </span>)}
                 <div className="muted" style={{ marginLeft: 0 }}>
                   {sw.out_duration_sec != null && (
                     <>{Number(sw.out_duration_sec).toFixed(3)}s of video

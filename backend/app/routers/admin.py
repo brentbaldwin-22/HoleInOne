@@ -12444,6 +12444,17 @@ def _wizard_track_points(track, impact_frame, fps):
     return _out
 
 
+def _cut_frame(t0: float, tee_dur: float, fps: float) -> int:
+    """The source frame the tee half is last seen on -- the cutover.
+
+    FOUR PLACES NEEDED THIS NUMBER and the renderer needs it to pace
+    the tracer's reveal, so it is derived once. Two call sites that
+    round differently would put the line's arrival a frame either
+    side of the cut, which is exactly the seam being closed.
+    """
+    return int(round((float(t0) + float(tee_dur)) * float(fps)))
+
+
 def _compare_inputs(db, row, sw, slot, src_path, green_path) -> dict:
     """Everything both pipelines need, read once off the saved swing.
 
@@ -12511,9 +12522,13 @@ def _compare_inputs(db, row, sw, slot, src_path, green_path) -> dict:
         green_sec = D3_GREEN_SEC
 
     # ── THE TRACER'S GEOMETRY, SHARED ─────────────────────────────
+    # `write_end` draws nothing here -- for layers it only tells the
+    # reveal how many frames it has before the cut. See
+    # `_tip_reveal_schedule`'s `arrive_by`.
     _tr = render_tracer_video(
         src_path, None, _ball, _impact, pts,
-        layers_only=True, size_hint=(_w, _h, _fps))
+        layers_only=True, size_hint=(_w, _h, _fps),
+        write_end=_cut_frame(t0, tee_dur, _fps))
 
     _cname, _par, _yardage, _ = hole_facts(
         db, db.get(Course, row.course_id) if row.course_id else None,
@@ -12573,7 +12588,7 @@ def _compare_legacy(db, row, inp, out_path, work_dir, tok) -> dict:
         _rv = render_tracer_video(
             inp["src_path"], _tee, inp["ball"], inp["impact"], inp["pts"],
             write_start=int(round(inp["t0"] * inp["fps"])),
-            write_end=int(round((inp["t0"] + inp["tee_dur"]) * inp["fps"])),
+            write_end=_cut_frame(inp["t0"], inp["tee_dur"], inp["fps"]),
             rest_verified=True)
         rep["invocations"] += 1
         rep["encoders"] += 1
@@ -12876,7 +12891,12 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
                 rest_f, pts, target_xy=target_xy,
                 target_frame=target_frame, apex_lift=apex_lift,
                 apex_at=apex_at, layers_only=True,
-                size_hint=(int(src_w), int(src_h), float(fps)))
+                size_hint=(int(src_w), int(src_h), float(fps)),
+                # WHEN THE CUT COMES, so the reveal can arrive on it
+                # instead of finishing early and holding. It writes
+                # no frames on a layers-only call; it only paces the
+                # tip. See `_tip_reveal_schedule`'s `arrive_by`.
+                write_end=_cut_frame(t0, tee_video_dur, fps))
             # POINTS BUT NO GEOMETRY IS STILL A DECLINE, and the
             # distinction is the whole point. "Nothing to draw" is a
             # decision somebody made upstream; "I was given points
@@ -12897,6 +12917,13 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
         # same, so a timing report that does not say which one ran is
         # a timing report you cannot compare against another day's.
         rep["style"] = (_tr or {}).get("style")
+        # HOW MANY FRAMES THE LINE SITS STILL BEFORE THE CUT, and why.
+        # See `render_tracer_video`'s "reveal".
+        rep["reveal"] = (_tr or {}).get("reveal")
+        # HOW FAR PAST THE MEASURING THE LINE WAS DRAWN. This one
+        # changes what is on screen rather than only when, so it is
+        # attributable or it is not defensible.
+        rep["arc_extended"] = (_tr or {}).get("arc_extended")
         _r = _build(
             out_path=final, tee_src=src_path, tee_start=t0,
             tee_dur=tee_video_dur,
@@ -41129,6 +41156,11 @@ def _produce_timing_report(out, total_sec, marks=None) -> dict:
                                      else _p.get("attempt_sec")),
             "cache": _p.get("cache"),
             "style": _p.get("style"),
+            # WHETHER THE LINE WAS STILL MOVING AT THE CUT. The tee
+            # tracer freezing before the cutover had two possible
+            # causes and looked identical either way; this says which.
+            "reveal": _p.get("reveal"),
+            "arc_extended": _p.get("arc_extended"),
             "tracerless": bool(_p.get("tracerless")),
             "comet": _p.get("comet_source"),
             "comet_points": _p.get("comet_points"),
@@ -44669,7 +44701,8 @@ def _compare_tracer_styles(upload_id: int, payload: dict, db: Session):
         _tr = render_tracer_video(
             src_path, None, _inp["ball"], _inp["impact"], _inp["pts"],
             layers_only=True,
-            size_hint=(_inp["w"], _inp["h"], _inp["fps"]), style=_st)
+            size_hint=(_inp["w"], _inp["h"], _inp["fps"]), style=_st,
+            write_end=_cut_frame(_inp["t0"], _inp["tee_dur"], _inp["fps"]))
         if not _tr.get("ok"):
             out["styles"].append({"name": _name, "label": _st.get("label"),
                                   "ok": False,
