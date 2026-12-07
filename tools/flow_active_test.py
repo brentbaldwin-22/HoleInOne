@@ -150,15 +150,39 @@ check("the page asks on a timer",
       "setInterval(ask, ACTIVE_MS)" in page)
 check("...slower than its own watch",
       "const ACTIVE_MS = 5000;" in page and "const POLL_MS = 2500;" in page)
+# THE FOLD MOVED OUT OF THE PAGE, and these follow it rather than
+# pinning text that is no longer there. It was written inline, and
+# the loop that cleared a finished recording read `activeIds.current`
+# from INSIDE the `setRuns` updater -- which React queues and runs
+# after the tick, by which time the ref had been reassigned, so it
+# walked the recordings running right then and cleared nothing. It
+# takes both sets as arguments now; see `flowActiveRuns.js` and
+# tools/flow_active_clears_test.mjs, which runs the real thing.
+fold = (ROOT / "frontend" / "src" / "pages"
+        / "flowActiveRuns.js").read_text()
 # THE PAGE'S OWN WATCH IS THE BETTER SOURCE where there is one: asked
 # more often, and it carries the report the page prints at the end.
 check("...and does not overwrite a recording it is watching",
-      "if (polling.current.has(a.upload_id)) continue;" in page)
+      "if (held.has(a.upload_id)) continue;" in fold)
+# EVERY CALL, not just one of them. The page folds twice -- once for
+# the two sets it needs synchronously, once inside the updater -- and
+# a check that only asked whether the string appeared SOMEWHERE
+# passed with one of the two handing over an empty set.
+check("...with the page handing it that set to honour",
+      "new Set(polling.current)" in page
+      and page.count("mergeActiveRuns({") > 0
+      and page.count("polling: held") == page.count("mergeActiveRuns({"))
 # AND WHEN SOMEBODY ELSE'S WORK STOPS, the row it wrote is new here.
 check("a recording that stops is cleared and the columns reloaded",
       "if (stopped.length) await load();" in page)
 check("...and its flags cleared, not left saying 'producing'",
-      "produce_running: false, produce_stage: null, busy: false," in page)
+      "produce_running: false," in fold
+      and "produce_stage: null," in fold
+      and "busy: false," in fold)
+# AND THE SET IT JUDGES AGAINST IS A VALUE, not a ref read at render.
+check("...judged against the previous tick's set, passed in",
+      "const wasActive = activeIds.current;" in page
+      and "wasActive" in fold)
 # A BACKGROUND QUESTION ABOUT OTHER PEOPLE'S WORK. A failed one is
 # answered by the next tick; a banner over the page for it is noise.
 check("a failed ask is silent", "// SILENT. This is a background" in page)
