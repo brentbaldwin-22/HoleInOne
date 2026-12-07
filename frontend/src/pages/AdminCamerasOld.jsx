@@ -676,6 +676,33 @@ function StreamReadout({ stream, onRead, busy, busyWhy }) {
       ) : (
         <div className="tiny muted">nothing reported yet</div>
       )}
+      {/* ARRIVING IS NOT THE SAME AS COMPLETE, and "RING UNHEALTHY"
+          above only answers the first. That flag fires when ffmpeg has
+          died or gone silent; a ring that goes on writing segments
+          while dropping one second in five passes it, and passed it
+          for four and a half hours on 7 Dec while every clip cut from
+          the tee came out 15-36% short. Nobody could see it from this
+          card, which is why it was found by watching a clip jump.
+
+          Its own block rather than another row, and absent whenever
+          there is nothing missing: a line that usually reads zero is a
+          line nobody reads, and this one has to be noticed. */}
+      {s.ring && s.ring.seconds_missing > 0 && (
+        <div className="tiny" style={{ marginTop: 3, color: "#b45309" }}
+             title="The stream is arriving but incomplete — whole seconds never reach the disk, and a clip cut across one plays straight over the hole and jumps. The ring now restarts itself when this persists. If restarting stops clearing it, the camera or the link is dropping the stream, not the recorder.">
+          Ring is losing footage · <b>{s.ring.seconds_missing}s</b> missing
+          of the {s.ring.seconds_span}s it covers
+          {s.ring.recent_holes > 0
+            && ` · ${s.ring.recent_missing}s in ${s.ring.recent_holes} `
+               + `hole(s) in the last ${s.ring.recent_span}s`}
+          {s.ring.loss_gave_up
+            ? " · restarting is not clearing it, so it is the camera or "
+              + "the link"
+            : s.ring.loss_restarts > 0
+              ? ` · restarted ${s.ring.loss_restarts}x for this`
+              : ""}
+        </div>
+      )}
       {/* THE WARNING STAYS. It is a finding, not an explanation: this
           camera's clips really do play fast. The why is in the tooltip
           so the card carries the fault and not the lecture. */}

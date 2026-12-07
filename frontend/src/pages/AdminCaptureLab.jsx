@@ -150,11 +150,32 @@ export default function AdminCaptureLab() {
                         : "Decoding and re-encoding every frame"}>
                   {isCopy ? "⧉ copy engine" : "decode engine"}
                 </span>
+                {/* THREE STATES, NOT TWO. "Healthy" used to mean only
+                    that ffmpeg was alive and a segment had arrived
+                    recently, and a ring dropping a fifth of its
+                    seconds passes both — which is exactly how one ran
+                    a whole morning wearing a green pill. Losing is its
+                    own state and it reads as a warning, because the
+                    footage is going missing right now. */}
                 {isCopy && ring && (
-                  <span className={`pill small ${ring.healthy ? "ok" : "warn"}`}
-                        style={ring.healthy ? undefined
-                          : { background: "#dc2626", color: "#fff" }}>
-                    {ring.healthy ? "ring healthy" : "RING DOWN"}
+                  <span className={`pill small ${
+                    !ring.healthy ? "warn" : ring.losing ? "warn" : "ok"}`}
+                        style={!ring.healthy
+                          ? { background: "#dc2626", color: "#fff" }
+                          : ring.losing
+                            ? { background: "#b45309", color: "#fff" }
+                            : undefined}
+                        title={ring.losing
+                          ? `The stream is arriving but incomplete: `
+                            + `${ring.recent_missing}s missing in `
+                            + `${ring.recent_holes} holes of the last `
+                            + `${ring.recent_span}s. Clips cut now will `
+                            + `jump. The ring restarts itself when this `
+                            + `persists.`
+                          : undefined}>
+                    {!ring.healthy ? "RING DOWN"
+                      : ring.losing ? "ring losing footage"
+                        : "ring healthy"}
                   </span>
                 )}
                 <span className="muted" style={{ marginLeft: "auto" }}>
@@ -176,9 +197,18 @@ export default function AdminCaptureLab() {
                 <div style={{ marginTop: 10, display: "grid", gap: 8,
                               gridTemplateColumns:
                                 "repeat(auto-fit, minmax(150px, 1fr))" }}>
+                  {/* HOLDS, not covers. The old value was the span
+                      between the oldest and newest segment, which no
+                      hole can dent — so a ring holding 215s of the
+                      275s it covered reported 275 and looked full. */}
                   <Stat label="ring holds"
                         value={`${ring.seconds_held ?? "—"}s`}
-                        sub={`${ring.segments ?? 0} segments · ${mb(ring.bytes_held)}`} />
+                        sub={ring.seconds_missing
+                          ? `${ring.segments ?? 0} segments · `
+                            + `${ring.seconds_missing}s missing of `
+                            + `${ring.seconds_span}s covered`
+                          : `${ring.segments ?? 0} segments · ${mb(ring.bytes_held)}`}
+                        bad={!!ring.losing} />
                   <Stat label="segment size"
                         value={`${ring.segment_seconds ?? "—"}s`}
                         sub={`window ${ring.window_seconds ?? "—"}s`} />
@@ -188,10 +218,19 @@ export default function AdminCaptureLab() {
                           ? `${ring.clips_failed} failed`
                           : "none failed"}
                         bad={!!ring.clips_failed} />
+                  {/* TWO REASONS A RING RESTARTS, counted apart. The
+                      first means the stream died; the second means it
+                      kept arriving while dropping footage, which is a
+                      different fault with a different cure. */}
                   <Stat label="ring restarts"
                         value={ring.restarts ?? 0}
-                        sub={ring.restarts ? "stream dropped" : "stable"}
-                        bad={!!ring.restarts} />
+                        sub={ring.loss_gave_up
+                          ? `${ring.loss_restarts} for loss — restarting is `
+                            + `not clearing it`
+                          : ring.loss_restarts
+                            ? `${ring.loss_restarts} of them for lost footage`
+                            : ring.restarts ? "stream dropped" : "stable"}
+                        bad={!!ring.restarts || !!ring.loss_restarts} />
                 </div>
               )}
 

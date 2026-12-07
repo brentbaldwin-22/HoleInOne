@@ -78,6 +78,52 @@ _NAME_RE = re.compile(r"^seg-(\d{8}-\d{6})\.ts$")
 _STALL_FACTOR = 4.0
 _STALL_FLOOR = 6.0
 
+# ── arriving, and losing anyway ───────────────────────────────────────
+# THE STALL TEST CANNOT SEE THIS, and that is the whole reason for what
+# follows. `_STALL_FACTOR` asks one question — did a segment arrive
+# recently — and a camera delivering four seconds in five answers yes
+# to it forever. On 7 Dec the tee ran 4h35m on a single ffmpeg child,
+# its restart counter never leaving 1, while every clip cut from it
+# came out 15-36% short: 14 holes in 79 s, 10 in 28, 8 in 36. Nothing
+# on the rig said a word, because by both of the ring's own tests it
+# was healthy. The operator found it by watching a clip jump.
+#
+# A restart cleared it. The first clip cut after one read 1 s missing
+# of 120 s. So the ring now also watches the SEQUENCE it is writing,
+# using `gap_map`'s arithmetic live over the recent past rather than
+# over a finished clip, and restarts itself when the sequence says it
+# is dropping footage.
+#
+# How far back to judge. Long enough for a share to mean something,
+# short enough that this morning's damage is not still being punished
+# this afternoon.
+_LOSS_WINDOW = 60.0
+# Loss above this share of the judged span is degradation, not a
+# hiccup. Measured either side of that restart: 0.8% healthy against
+# 15-36% sick. There is a wide empty floor between the two and this
+# sits on it — low enough to catch the fault long before an operator
+# would, high enough that one dropped second cannot reach it.
+_LOSS_FRAC = 0.05
+# AND IN MORE THAN A COUPLE OF PLACES. One 3 s dropout is a hiccup,
+# and tearing down a working stream is not the cure for it. The shape
+# this is for is many small holes, scattered — which is what the tee
+# produced and what a clip jumps on.
+_LOSS_MIN_HOLES = 3
+# Below this much of the child's own output the sample is too short to
+# read a share off at all.
+_LOSS_MIN_SPAN = 20.0
+# How long a restarted ring is left alone before it is judged again.
+# Without this a camera that restarting cannot fix gets restarted
+# every sweep, and a blackout each time is worse than the partial
+# footage it was meant to rescue.
+_LOSS_COOLDOWN = 120.0
+# Consecutive loss restarts that failed to clear it before the ring
+# stops trying. Partial footage beats a stream torn down on a loop.
+# One clean window resets it, because weather passes and a link that
+# could not be restarted out of trouble in the morning may be fine
+# after lunch.
+_LOSS_GIVE_UP = 3
+
 
 def _scrub(text: str) -> str:
     """Any rtsp://user:secret@host in this text, with the secret gone."""
@@ -276,6 +322,16 @@ class SegmentRing:
         # survives before dropping is the whole question when it keeps
         # dropping.
         self._child_started_at = 0.0
+        # THE LOSS WATCH. `_restarts` counts every restart of the
+        # child, whichever reason sent it there — the run loop bumps it
+        # on any return from `_watch_until_dead`, this one included —
+        # so this is the SUBSET of them that were for dropped footage.
+        # A stream that died and a stream that kept arriving while
+        # losing a fifth of itself are different faults wanting
+        # different cures, and one total cannot tell them apart.
+        self._loss_restarts = 0
+        self._loss_restart_at = 0.0
+        self._loss_gave_up = False
 
     # -------- lifecycle ------------------------------------------------
 
@@ -424,6 +480,12 @@ class SegmentRing:
                 )
                 return
             self._sweep()
+            # BEFORE THE STALL TEST, because the stall test will never
+            # fire on this fault — segments keep arriving throughout —
+            # and a ring that is losing a fifth of them is sick now,
+            # not in six seconds' time.
+            if self._losing():
+                return
             if (self._last_seen_at
                     and time.time() - self._last_seen_at > stall_after):
                 log.warning(
@@ -441,6 +503,85 @@ class SegmentRing:
         if len(_st) >= 2:
             self._seg_len = segment_unit(_st, self.segment_seconds)
         return self._seg_len
+
+    def _recent_loss(self, segs=None) -> tuple[float, int, float]:
+        """(seconds missing, holes, span judged) over the recent past.
+
+        JUDGED ON THIS CHILD'S OWN OUTPUT, not on the window. A restart
+        leaves a hole of its own and every hole from before it is still
+        on the disk, so a ring that counted the whole window would
+        restart itself for the damage its last restart did, and go on
+        doing it until the window rolled over. Starting the sample at
+        `_child_started_at` draws the line in the only place that
+        cannot accuse a stream of a fault it inherited.
+
+        Zeroes when there is not enough yet to judge: a share read off
+        four seconds of footage is noise with a percent sign on it.
+        """
+        if segs is None:
+            segs = self.segments(include_current=True)
+        floor = max(self._child_started_at, time.time() - _LOSS_WINDOW)
+        starts = [t for t in (_seg_start(p) for p in segs)
+                  if t is not None and t >= floor]
+        if len(starts) < 2:
+            return (0.0, 0, 0.0)
+        span = (starts[-1] + self._seg_len) - starts[0]
+        if span < _LOSS_MIN_SPAN:
+            return (0.0, 0, round(span, 3))
+        # MEASURED UNIT, passed in. `gap_map` would otherwise measure it
+        # off this sample, and a sample that is mostly holes measures
+        # the hole as the segment length and reports nothing wrong —
+        # which is the failure this whole check exists to catch.
+        holes = gap_map(starts, self.segment_seconds, unit=self._seg_len)
+        return (round(sum(h[1] for h in holes), 3), len(holes),
+                round(span, 3))
+
+    def _losing(self) -> bool:
+        """Is the ring dropping footage — and if so, was it restarted?
+
+        Returns True only when it tore the child down, so the caller
+        can stop watching a process that is already gone.
+        """
+        missing, holes, span = self._recent_loss()
+        if span <= 0:
+            return False
+        if missing <= span * _LOSS_FRAC or holes < _LOSS_MIN_HOLES:
+            # A CLEAN WINDOW IS WHAT CLEARS THE LATCH. A give-up that
+            # only ever closed would leave the ring blind for the rest
+            # of the day over a squall that passed in ten minutes.
+            if span >= _LOSS_MIN_SPAN:
+                self._loss_restarts = 0
+                self._loss_gave_up = False
+            return False
+        now = time.time()
+        if now - self._loss_restart_at < _LOSS_COOLDOWN:
+            return False
+        if self._loss_restarts >= _LOSS_GIVE_UP:
+            if not self._loss_gave_up:
+                self._loss_gave_up = True
+                log.error(
+                    "copycap: still losing %.0fs in %d hole(s) of the last "
+                    "%.0fs (%.0f%%) after %d restart(s) — leaving the ring "
+                    "up. Restarting is not clearing it, so the camera or "
+                    "the link is dropping the stream, not the recorder. "
+                    "Clips cut from here will have holes and will say so.",
+                    missing, holes, span, 100.0 * missing / span,
+                    self._loss_restarts,
+                )
+            return False
+        self._loss_restarts += 1
+        self._loss_restart_at = now
+        log.warning(
+            "copycap: the ring is arriving but LOSING — %.0fs missing in "
+            "%d hole(s) of the last %.0fs (%.0f%%). Restarting it. The "
+            "stall watchdog cannot see this: segments are arriving, just "
+            "not all of them. (loss restarts: %d)",
+            missing, holes, span, 100.0 * missing / span,
+            self._loss_restarts,
+        )
+        self._last_seen_at = 0.0
+        self._kill()
+        return True
 
     def _sweep(self) -> None:
         """Drop segments that have aged out; note the newest arrival."""
@@ -590,10 +731,38 @@ class SegmentRing:
             bytes_held = sum(p.stat().st_size for p in segs)
         except OSError:
             bytes_held = 0
+        # WHAT IT HOLDS IS NOT WHAT IT COVERS, and reporting the second
+        # as the first is how a ring losing a fifth of its seconds read
+        # as full. `last - first` is the wall-clock distance between
+        # the oldest segment and the newest — a number no hole can
+        # dent, because a hole leaves both ends where they were. On 7
+        # Dec the tee reported a 275s ring the whole morning while
+        # holding nearer 215s, and the card had no way to know.
+        #
+        # The count times the measured length is what is actually on
+        # the disk and answerable for. Both are here, because their
+        # difference is the thing worth seeing.
+        _span = round((last - first), 1) if first and last else 0.0
+        _held = round(len(segs) * self._seg_len, 1)
+        _missing, _holes, _loss_span = self._recent_loss()
         return {
             "healthy": self.healthy(),
             "segments": len(segs),
-            "seconds_held": round((last - first), 1) if first and last else 0.0,
+            "seconds_held": _held,
+            "seconds_span": _span,
+            "seconds_missing": round(max(0.0, _span - _held), 1),
+            # THE RECENT PAST, separately from the window. The window
+            # carries every hole since the ring started, including the
+            # ones its own restarts made; this is the judgement the
+            # loss watch is acting on right now.
+            "losing": bool(_loss_span > 0
+                           and _holes >= _LOSS_MIN_HOLES
+                           and _missing > _loss_span * _LOSS_FRAC),
+            "recent_missing": _missing,
+            "recent_holes": _holes,
+            "recent_span": _loss_span,
+            "loss_restarts": self._loss_restarts,
+            "loss_gave_up": self._loss_gave_up,
             "bytes_held": bytes_held,
             "restarts": self._restarts,
             "segment_seconds": self.segment_seconds,

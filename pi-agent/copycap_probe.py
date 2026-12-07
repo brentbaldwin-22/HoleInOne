@@ -112,10 +112,16 @@ def main() -> int:
         while time.time() < deadline:
             time.sleep(1.0)
             st = ring.status()
+            # HELD AND MISSING, SIDE BY SIDE. A ring that is arriving
+            # and dropping looks identical to a healthy one on a count
+            # of segments, which is how this went unseen for a morning.
+            _miss = st.get("seconds_missing") or 0.0
             print(f"  {st['segments']:3d} segments · "
                   f"{st['seconds_held']:5.1f}s held · "
                   f"{st['bytes_held']/1e6:6.2f} MB · "
-                  f"{'ok' if st['healthy'] else 'UNHEALTHY'}", end="\r")
+                  + (f"{_miss:.0f}s MISSING · " if _miss else "")
+                  + ("LOSING" if st.get("losing")
+                     else "ok" if st["healthy"] else "UNHEALTHY"), end="\r")
         print()
 
         st = ring.status()
