@@ -15285,58 +15285,61 @@ def _green_map_detail(db, row, tee_sec, green_sec, gfps, clamped,
         _delta, _src = _d3_green_delta_sec(db, row)
         _plain = float(tee_sec) - float(_delta or 0.0)
         _moved = float(green_sec) - _plain
-        # ── THE INSTANT ITSELF, ON BOTH CAMERAS' CLOCKS ───────────
+        # ── WHEN THE STRIKE HAPPENED, AND WHETHER ANYONE CHECKED ──
         #
-        # `delta` IS the two wall clocks subtracted -- see
-        # `_d3_green_delta_sec` -- so `green = tee - delta` through
-        # the gap maps is the clock mapping, written once instead of
-        # per frame. Algebraically identical and without the second
-        # rounding.
+        # The strike's real-world instant, off the tee clock. Useful
+        # context; NOT a check on the mapping.
         #
-        # BUT NOBODY CAN SEE THAT FROM "+10.98s between the
-        # cameras", which reads like an offset somebody chose. So
-        # the instants are resolved and printed: the strike's real
-        # time off the tee clock, and the real time of the green
-        # frame it mapped to. THE TWO MUST MATCH. When they do, the
-        # mapping is sound and any remaining error is in the
-        # recordings' own start stamps; when they do not, this is
-        # where it shows.
-        _t_at = _g_at = None
+        # THE CHECK I SHIPPED HERE YESTERDAY WAS A TAUTOLOGY. It
+        # resolved the strike down the tee timeline and the mapped
+        # green frame down the green timeline and compared them --
+        # but `green_sec` is DEFINED as `tee_sec - delta`, so adding
+        # delta back always returns the instant it started from. Run
+        # against a delta wrong by 2.91 seconds it reported
+        # 0.000000s. It subtracted a number and added it back and
+        # called the result agreement.
+        #
+        # WHAT CAN ACTUALLY FAIL is a second, independent measure of
+        # the same offset: the strike marked in BOTH views. The
+        # clocks and the marks are two different claims about one
+        # number, and a difference between them is the only evidence
+        # on this screen that the rigs' clocks are out.
+        _t_at = None
         try:
             from ..services.timeline import wall_at as _wall
 
             _ts, _gs, _ = _d3_first_frame_instants(db, row)
-            if _ts is not None and _gs is not None:
+            if _ts is not None:
                 _tg, _gg = _d3_gap_maps(db, row)
                 _t_at = _ts + timedelta(
                     seconds=_wall(float(tee_sec), _tg))
-                _g_at = _gs + timedelta(
-                    seconds=_wall(float(green_sec), _gg))
         except Exception as _exc:  # noqa: BLE001
             log.debug("green map instants unavailable: %s", _exc)
+        # The offset the two hand-marked strikes imply, when there
+        # are two. `green_impact_frame` is only ever written with
+        # both, which is what makes it independent of the clocks.
+        # `getattr`, NOT `row.edit_metrics`. This function promises
+        # never to raise -- it is a label, not a calculation anything
+        # depends on -- and a bare attribute read turned a caller
+        # with no row into a None detail and a caption with nothing
+        # on it. The promise is the whole reason it is safe to call
+        # from a display path.
+        _em_d = getattr(row, "edit_metrics", None) or {}
+        _measured = None
+        if _em_d.get("green_impact_frame") is not None:
+            try:
+                _measured = float(_em_d["tee_green_delta_sec"])
+            except (KeyError, TypeError, ValueError):
+                _measured = None
         return {
-            # The same real-world moment, reached down each camera's
-            # own timeline. A difference here is clock skew between
-            # the two Pis, which no arithmetic on this side can fix.
             "tee_at": _t_at.isoformat(timespec="milliseconds")
             if _t_at else None,
-            "green_at": _g_at.isoformat(timespec="milliseconds")
-            if _g_at else None,
-            "clock_gap_sec": (round((_g_at - _t_at).total_seconds(), 3)
-                              if (_t_at and _g_at) else None),
-            # ── ONE FRAME IS NOT SKEW ─────────────────────────────
-            #
-            # The green answer is a FRAME, so it is the nearest frame
-            # at or after the instant: up to one frame period of
-            # rounding, by construction, on a perfectly synced pair.
-            # I shipped a warning that fired at 2ms and it cried
-            # "THESE DO NOT MATCH, 0.017s apart" on a 60fps green --
-            # which is 1.02 frames. A diagnostic that flags correct
-            # behaviour teaches people to ignore it, and this one had
-            # exactly one job.
-            #
-            # Anything inside a frame is quantisation. Beyond it the
-            # two cameras really do disagree about when now is.
+            "delta_measured_sec": (round(_measured, 3)
+                                   if _measured is not None else None),
+            "delta_disagreement_sec": (
+                round(float(_delta or 0.0) - _measured, 3)
+                if _measured is not None else None),
+            # Beyond one green frame the two claims really differ.
             "clock_tolerance_sec": (round(1.0 / float(gfps), 4)
                                     if gfps else None),
             # ── THE END THE MAPPING STARTS FROM ───────────────────

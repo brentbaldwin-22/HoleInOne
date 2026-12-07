@@ -3405,23 +3405,37 @@ export function ClickToPlotModal({
       // nothing about how they were arrived at, so a sound mapping
       // and one walked a minute by a bad gap map read the same.
       const _m = out.mapping;
-      // THE CLOCK, NOT AN OFFSET. `delta` is the two cameras' wall
-      // clocks subtracted, so the mapping has always gone through
-      // real time -- but "+10.98s between the cameras" reads like a
-      // number somebody chose. Printing the instant the strike
-      // happened and the instant of the green frame it mapped to
-      // makes the claim checkable: THE TWO MUST MATCH, and where
-      // they do not the fault is the Pis' clocks and not this sum.
+      // ── THE OFFSET IS THE WHOLE MAPPING, SO SAY WHO CHECKED IT ─
+      //
+      // The band is only ever as right as `delta`, and `delta` is
+      // two Pi clocks subtracted. When those clocks are out, every
+      // number on this caption stays self-consistent and the band
+      // still lands in the wrong place -- which is exactly how a
+      // landing came to sit 122 frames past the end of the search.
+      //
+      // The strike marked in BOTH views is the one independent
+      // measure of the same offset. Where it exists and disagrees,
+      // that difference IS the error in the band. Where it does not,
+      // nothing on this screen has checked the clocks and the
+      // caption says so rather than implying confidence it has not
+      // earned.
+      const _dis = Number(_m?.delta_disagreement_sec ?? 0);
+      const _tol = Number(_m?.clock_tolerance_sec || 0);
       const _clock = _m && _m.tee_at
-        ? ` · strike at ${String(_m.tee_at).slice(11, 23)} on the tee`
-          + ` clock → the green frame at ${
-              String(_m.green_at || "").slice(11, 23)}`
-          + (Math.abs(Number(_m.clock_gap_sec || 0))
-             > Number(_m.clock_tolerance_sec || 0) + 1e-6
-              ? ` — THESE DO NOT MATCH, ${
-                  Number(_m.clock_gap_sec).toFixed(3)}s apart,`
-                + " which is clock skew between the two rigs"
-              : " — the same instant, to the frame")
+        ? ` · strike at ${String(_m.tee_at).slice(11, 23)}`
+          + (_m.delta_measured_sec == null
+              ? " · the offset is the two rigs' clocks and NOTHING HAS"
+                + " CHECKED IT — mark the strike in this view to measure"
+                + " it instead"
+              : Math.abs(_dis) > _tol + 1e-6
+                ? ` · the strike you marked in both views says ${
+                    _m.delta_measured_sec >= 0 ? "+" : ""}${
+                    Number(_m.delta_measured_sec).toFixed(2)}s, NOT ${
+                    Number(_m.delta_sec).toFixed(2)}s — the rigs' clocks`
+                  + ` are out by ${Math.abs(_dis).toFixed(2)}s and this`
+                  + ` band is ${Math.round(Math.abs(_dis) * 60)} frames`
+                  + ` off because of it`
+                : " · checked against the strike you marked in both views")
         : "";
       const _where = _m
         ? (_m.tee_frame != null

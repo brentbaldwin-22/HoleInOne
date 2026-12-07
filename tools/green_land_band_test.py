@@ -188,29 +188,59 @@ ok_("...and the green frame it picks is the same real instant",
 # caption exists.
 _SRC_A = (ROOT / "backend/app/routers/admin.py").read_text()
 ok_("the caption prints the strike's real-world instant",
-    "_m.tee_at" in PAGE and "on the tee" in PAGE)
-ok_("...and the instant of the green frame it mapped to",
-    "_m.green_at" in PAGE)
-ok_("...and shouts when the two do not match, which is clock skew",
-    "THESE DO NOT MATCH" in PAGE and "clock_gap_sec" in PAGE)
-# ── ONE FRAME IS NOT SKEW ───────────────────────────────────────────
+    "_m.tee_at" in PAGE)
+
+# ── THE CHECK HAS TO BE ABLE TO FAIL ────────────────────────────────
 #
-# The green answer is a FRAME, so it is the nearest frame at or after
-# the instant: up to one frame period of rounding, by construction,
-# on a perfectly synced pair. I shipped the warning at a 2ms
-# threshold and it cried "THESE DO NOT MATCH, 0.017s apart" on a
-# 60fps green -- 1.02 frames, which is the arithmetic working. A
-# diagnostic that flags correct behaviour teaches people to ignore
-# it, and this one has exactly one job.
+# I shipped one here that could not. It resolved the strike down the
+# tee timeline and the mapped green frame down the green timeline and
+# compared them -- but `green_sec` is DEFINED as `tee_sec - delta`,
+# so adding delta back always returns the instant it started from.
+# Against a delta wrong by 2.91s it reported 0.000000s. It subtracted
+# a number, added it back, and called the result agreement.
+#
+# This drives the real arithmetic with a deliberately wrong delta and
+# asserts the old comparison would have seen nothing -- so the shape
+# of the mistake is pinned, not just its absence.
+_T0 = datetime(2026, 12, 6, 21, 0, 47)
+_WRONG = 10.98          # what the clocks say
+_TRUE = 8.07            # what two marked strikes say
+_tee_sec = 74.24
+_g_wrong, _ = map_across(_tee_sec, _WRONG, None, None)
+_t_inst = _T0 + timedelta(seconds=wall_at(_tee_sec, None))
+_g_inst = (_T0 + timedelta(seconds=_WRONG)
+           + timedelta(seconds=wall_at(_g_wrong, None)))
+ok_("the old instant-vs-instant check cannot see a wrong offset",
+    abs((_g_inst - _t_inst).total_seconds()) < 1e-9,
+    "it would have reported %.6fs" % (_g_inst - _t_inst).total_seconds())
+ok_("...while the offset really is out by nearly three seconds",
+    abs(_WRONG - _TRUE) > 2.9)
+ok_("so the caption no longer claims the instants agree",
+    "the same instant, to the frame" not in PAGE
+    and "_m.green_at" not in PAGE)
+
+# WHAT REPLACES IT: a second, independent measure of the same offset.
+ok_("the mapping carries the offset the marked strikes imply",
+    '"delta_measured_sec"' in _SRC_A
+    and "green_impact_frame" in _SRC_A)
+ok_("...and how far it disagrees with the clocks",
+    '"delta_disagreement_sec"' in _SRC_A)
+ok_("the caption says when the two disagree, and by how much",
+    "the rigs' clocks" in PAGE and "delta_disagreement_sec" in PAGE)
+ok_("...and says plainly when NOTHING has checked the clocks",
+    "NOTHING HAS" in PAGE and "CHECKED IT" in PAGE)
+ok_("...and only claims a check when there was one",
+    "checked against the strike you marked in both views" in PAGE)
 ok_("the tolerance is one green frame, not a fixed millisecond count",
     "clock_tolerance_sec" in PAGE and "1.0 / float(gfps)" in _SRC_A)
-ok_("...and a within-frame difference reads as the same instant",
-    "the same instant, to the frame" in PAGE)
-ok_("...and the shout names what it would mean",
-    "clock skew between the two rigs" in PAGE)
 ok_("the instants come from each camera's own first-frame stamp",
     "_d3_first_frame_instants(db, row)" in _SRC_A
-    and '"clock_gap_sec"' in _SRC_A)
+    and '"tee_at"' in _SRC_A)
+# IT IS A LABEL, NOT A CALCULATION. A caller with no row must get a
+# detail with nothing in it, never an exception and never None --
+# the caption is the one thing still working when the rest is not.
+ok_("...and a detail is still produced with no row at all",
+    _d is not None, "%r" % _d)
 ok_("...naming the gap maps separately from the offset",
     "between the cameras" in PAGE
     and "footage the " in PAGE and "ring never wrote" in PAGE)
