@@ -15331,9 +15331,44 @@ def _green_map_detail(db, row, tee_sec, green_sec, gfps, clamped,
                 _measured = float(_em_d["tee_green_delta_sec"])
             except (KeyError, TypeError, ValueError):
                 _measured = None
+        # ── WHAT EACH RIG SAID ITS OWN CLOCK WAS WORTH ───────────
+        #
+        # Both Pis report their NTP offset and half their round trip,
+        # and `_d3_green_delta_sec` already subtracts the difference
+        # -- that IS the common clock, and it is why this delta's
+        # source ends in "+clock". So when a corrected delta is still
+        # three seconds out, the interesting question is which of two
+        # things happened, and the answer is in these numbers.
+        #
+        # If the error bars are small, NTP was confident and the
+        # stamps still disagree -- which means a stamp is not the
+        # instant we think it is (a rig whose first frame lands
+        # seconds after it says recording began), and that is
+        # systematic and learnable.
+        #
+        # If the error bars are large, the correction was never worth
+        # much: on green's congested link the round trip was 1518ms,
+        # making its +0.668s offset good to no better than +/-0.76s.
+        _clk = {}
+        try:
+            for _role in ("tee", "green"):
+                _c = _d3_clock(db, row, _role)
+                _clk[_role] = ({"offset_sec": round(_c[0], 3),
+                                "error_sec": round(_c[1], 3)}
+                               if _c else None)
+        except Exception:  # noqa: BLE001
+            _clk = {}
         return {
             "tee_at": _t_at.isoformat(timespec="milliseconds")
             if _t_at else None,
+            "clocks": _clk or None,
+            # The two error bars added: the most the clock correction
+            # could be out by on NTP noise alone. A disagreement
+            # bigger than this is not noise.
+            "clock_error_budget_sec": (
+                round(sum((_clk.get(_r) or {}).get("error_sec", 0.0)
+                          for _r in ("tee", "green")), 3)
+                if (_clk.get("tee") and _clk.get("green")) else None),
             "delta_measured_sec": (round(_measured, 3)
                                    if _measured is not None else None),
             "delta_disagreement_sec": (
@@ -23285,6 +23320,51 @@ def storage_usage():
         for k, v in sorted(
             buckets.items(), key=lambda kv: -kv[1]["bytes"]
         )
+    }
+    return out
+
+
+@router.get("/long-uploads/{upload_id}/clock-skew")
+def upload_clock_skew(upload_id: int, db: Session = Depends(get_db)):
+    """Is this recording's camera pair systematically mis-clocked?
+
+    WHAT IT ANSWERS. The rigs already report their NTP offsets and
+    the produce already subtracts the difference -- that is the
+    clock both rigs agree on. When a CORRECTED offset is still
+    seconds out, the correction worked and something else is wrong,
+    and there are two candidates: NTP noise, which averages away
+    across recordings, and a stamp that does not mean what it is
+    read as, which does not.
+
+    So this compares, for every recording this pair has made, the
+    clocked offset against the one two hand-marked strikes imply.
+    One recording cannot tell those apart. Thirty can.
+
+    IT REPORTS. It writes nothing and corrects nothing: a learned
+    offset applied to recordings nobody checked would hide the fault
+    it was compensating for.
+    """
+    from ..services import clock_skew as _cs
+
+    row = db.get(LongVideoUpload, upload_id)
+    if not row:
+        raise HTTPException(404, "long upload not found")
+    if not getattr(row, "camera_event_id", None):
+        return {"ok": False,
+                "why": ("this upload has no camera event, so there are no "
+                        "rig clocks to compare -- it was uploaded by hand "
+                        "or pulled in by a mirror")}
+    ev = db.get(CameraEvent, row.camera_event_id)
+    if ev is None or ev.green_camera_id is None:
+        return {"ok": False,
+                "why": "this upload's event has no paired green camera"}
+    out = _cs.pair_skew(db, ev.tee_camera_id, ev.green_camera_id)
+    out["ok"] = True
+    out["this_upload"] = {
+        "upload_id": row.id,
+        "clocked_sec": (lambda c: round(c[0], 3) if c else None)(
+            _cs.clocked_delta(ev)),
+        "measured_sec": _cs.measured_delta(row),
     }
     return out
 
