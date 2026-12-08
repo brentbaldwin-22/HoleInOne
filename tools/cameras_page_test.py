@@ -133,6 +133,14 @@ def main():
     # The detail the table dropped is back, expanded under the row it
     # belongs to instead of in another tab.
     ok("a row expands into a panel", "CameraPanel" in page, True)
+    # A CHEVRON IS NOT A WORD. The panel shipped behind a 7px glyph
+    # and the first thing the operator said was "i still have this" --
+    # the detail was back and nobody could find it. The control has to
+    # say what it opens, in the row of buttons already being used.
+    ok("  the expander is a labelled button",
+       "Full panel" in page and "Hide panel" in page, True)
+    ok("    and the camera cell opens it too",
+       'cursor: "pointer"' in page, True)
     ok("  one camera at a time",
        # A Set here would be the old console again: every camera
        # shouting at once is what made that page unreadable.

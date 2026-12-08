@@ -430,24 +430,24 @@ export default function AdminCameras() {
                       ? "none" : "1px solid var(--border)",
                     opacity: c.enabled === false ? 0.55 : 1,
                   }}>
-                    <td style={{ padding: "8px 10px 8px 0",
-                                 whiteSpace: "nowrap" }}>
-                      <button
-                        type="button" className="btn ghost small"
-                        aria-expanded={isOpen}
-                        title={isOpen
-                          ? "Close this camera's panel"
-                          : "Everything this camera is doing, under "
-                            + "this row"}
-                        style={{ width: "auto", padding: "0 7px",
-                                 marginRight: 7 }}
-                        onClick={() => setOpenId(isOpen ? null : c.id)}
-                      >
+                    <td
+                      style={{ padding: "8px 10px 8px 0",
+                               whiteSpace: "nowrap", cursor: "pointer" }}
+                      aria-expanded={isOpen}
+                      title={isOpen
+                        ? "Close this camera's panel"
+                        : "Everything this camera is doing, under this row"}
+                      onClick={() => setOpenId(isOpen ? null : c.id)}
+                    >
+                      <span aria-hidden="true"
+                            style={{ display: "inline-block", width: 15,
+                                     fontSize: "0.8rem" }}>
                         {isOpen ? "\u25be" : "\u25b8"}
-                      </button>
+                      </span>
                       <strong>#{c.id}</strong>
                       {c.name && (
-                        <div className="tiny muted">{c.name}</div>
+                        <div className="tiny muted"
+                             style={{ paddingLeft: 15 }}>{c.name}</div>
                       )}
                     </td>
                     <td style={{ padding: "8px 10px 8px 0" }}>
@@ -478,6 +478,11 @@ export default function AdminCameras() {
                     <td style={{ padding: "8px 0" }}>
                       <div style={{ display: "flex", flexWrap: "wrap",
                                     rowGap: 4 }}>
+                        <Fn label={isOpen
+                              ? "\u25be Hide panel" : "\u25b8 Full panel"}
+                            active={isOpen}
+                            onClick={() =>
+                              setOpenId(isOpen ? null : c.id)} />
                         <Fn label="Details"
                             onClick={() => open("details", c.id)} />
                         <Fn label="Live" disabled={offline} why={why}
