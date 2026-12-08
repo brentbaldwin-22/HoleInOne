@@ -557,6 +557,29 @@ class CopyEngine:
         t_end = time.time()
         t_start = max(0.0, t_trigger - preroll)
 
+        # ── WHY IT ENDED, WITH THE WORKING ──────────────────────────
+        #
+        # The stop policy's own counters were logged on ONE ending --
+        # the length cap, which is a failure to hear the end. The
+        # ending an operator actually asks about is the opposite one:
+        # "it stopped while everybody was still standing there", and
+        # that one logged nothing whatsoever. #2113 ended a second
+        # after a swing with four people in frame and left no line in
+        # the journal to read.
+        #
+        # `in_roi` against `polls` is the first fork in that question
+        # and the one no amount of watching the clip can answer: a
+        # golfer the DETECTOR never saw and a golfer it saw outside
+        # every zone look identical in the footage and want opposite
+        # fixes -- a bigger `detect_width` for the first, zone
+        # geometry for the second. `on_deck` splits the second case
+        # again.
+        log.info(
+            "copy: session=%s ended after %.0fs — %s. Stop policy: %s",
+            session_id, t_end - t_trigger, reason,
+            getattr(should_stop, "stats", "no diagnostics"),
+        )
+
         # TELL THE PARTNER FIRST. Best-effort, exactly as the decode
         # path treats it: a green that records a few seconds too much
         # is a far smaller problem than one that stops too early, and a
@@ -574,11 +597,14 @@ class CopyEngine:
         # green is 150s and 200MB of cellular upload, so whatever the
         # stop policy was doing for all that time is worth one line.
         if reason == "length_cap":
+            # The counters are on the line above now, on every ending,
+            # so this one says only the thing that is specific to a
+            # cap. Repeating them would make the pair read as two
+            # different measurements.
             log.warning(
                 "copy: session=%s ran to its length cap (%.0fs) — the stop "
-                "signal never arrived. Stop policy: %s",
+                "signal never arrived",
                 session_id, t_end - t_trigger,
-                getattr(should_stop, "stats", "no diagnostics"),
             )
 
         # THE SIGHTINGS ARE SNAPSHOT HERE, ON THE CALLER'S THREAD.
