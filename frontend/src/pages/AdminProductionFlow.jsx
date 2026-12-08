@@ -21,6 +21,7 @@ import GreenRestModal from "../components/GreenRestModal.jsx";
 import CutRoom from "../components/CutRoom.jsx";
 import { producedTiles } from "./producedTiles.js";
 import { mergeActiveRuns } from "./flowActiveRuns.js";
+import { swingForClip } from "./swingForClip.js";
 import {
   emptyVanished, markVanished, pruneVanished, restoreVanished,
 } from "./vanishing.js";
@@ -1039,10 +1040,39 @@ export default function AdminProductionFlow() {
       const row = Array.isArray(got) ? got[0] : null;
       if (!row) throw new Error("could not load recording "
                                 + `#${clip.long_upload_id}`);
-      const arr = row.edit_metrics?.swings || [];
-      const pos = arr.findIndex((sw) => sw?.clip_id != null
-                                && sw.clip_id === clip.id);
-      setEditing({ row, swingPos: pos >= 0 ? pos : 0, addNew: false });
+      // ── WHICH SAVED SWING THIS DRAFT IS, OR NONE OF THEM ────────
+      //
+      // THIS USED TO FALL THROUGH TO ROW ZERO when it could not find
+      // the draft, and row zero is a real swing with a real plot on
+      // it. On #2099, pressing Edit on swing 1002's draft opened
+      // swing 1001 -- under a header reading swing 1001, with 1001's
+      // tracer on the map -- and a save would have written 1002's
+      // work over 1001's record. A lookup that cannot find its row
+      // has not found row zero.
+      //
+      // The two keys and the order they are worth trying in live in
+      // `swingForClip.js`, where they can be tested against
+      // fixtures. The cuts go in so the draft's own cut can come back
+      // out alongside the record: the wizard still lets the record
+      // win, but with the cut beside it it can say when the two
+      // cannot both be about the same swing.
+      const { pos, seed } = swingForClip(
+        row.edit_metrics?.swings, clip, cuts);
+      if (pos >= 0) {
+        setEditing({ row, swingPos: pos, addNew: false, seed });
+      } else {
+        // NO RECORD FOR THIS SWING -- the same answer Produce Clip
+        // gives. A new one that KNOWS its own number, so the save
+        // appends under that rather than one past the highest, which
+        // on a hand-cut recording would invent a swing 1003 beside
+        // the 1002 being edited.
+        setEditing({ row, swingPos: null, addNew: true, seed });
+        setEditErr(`#${clip.long_upload_id} swing `
+                   + `${clip.cut_idx != null ? clip.cut_idx + 1 : "?"}: `
+                   + "this draft is not filed under any saved swing, so "
+                   + "the map opened blank rather than on another "
+                   + "swing's plot. Plot it and save to give it one.");
+      }
     } catch (e) {
       setEditErr(e.message);
       // The wizard never opened, so nothing is being produced -- and
