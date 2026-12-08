@@ -226,7 +226,7 @@ const EVENT_STATES = {
 //
 // `cutting` is the only state in which switching the dwell off leaves
 // anything recording, so it is the only one that reads green.
-function earsState(cam) {
+export function earsState(cam) {
   const a = cam?.audio_info;
   if (!a || typeof a !== "object") return null;
   // A rig that has gone offline keeps its last answer, and a stale
@@ -273,7 +273,7 @@ function earsState(cam) {
 }
 
 
-function LinkReadout({ link }) {
+export function LinkReadout({ link }) {
   const l = link || {};
   const dbm = (v, unit) => (v == null ? null : `${v} ${unit}`);
   const rows = [
@@ -588,7 +588,7 @@ export function SkyLineModal({ cam, adminPassword, onClose, onSaved }) {
   );
 }
 
-function StreamReadout({ stream, onRead, busy, busyWhy }) {
+export function StreamReadout({ stream, onRead, busy, busyWhy }) {
   const s = stream || {};
   const rows = [
     ["Opened as", s.open_w && s.open_h
@@ -1005,7 +1005,7 @@ const DEFAULT_MARKS = [
   { label: "Right extreme", hint: "widest point on the right" },
 ];
 
-function GreenCalibrationModal({ adminPassword, cam, onClose }) {
+export function GreenCalibrationModal({ adminPassword, cam, onClose }) {
   const [frameUrl, setFrameUrl] = useState(null);
   const [marks, setMarks] = useState([]);     // {x,y,X,Y,label}
   const [pinIdx, setPinIdx] = useState(null); // index of the pin mark
@@ -1544,7 +1544,7 @@ function stillClock(iso) {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-function CameraStill({ cam, adminPassword, onWatch, disabled, disabledWhy }) {
+export function CameraStill({ cam, adminPassword, onWatch, disabled, disabledWhy }) {
   const [src, setSrc] = useState(null);
   const [takenAt, setTakenAt] = useState(null);
   const [missing, setMissing] = useState(false);

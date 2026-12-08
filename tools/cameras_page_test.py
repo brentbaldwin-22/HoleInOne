@@ -129,6 +129,51 @@ def main():
        'path="/admin/cameras-old"' in app, True)
     ok("  and the table links to it", "/admin/cameras-old" in page, True)
 
+    # ── THE PANEL UNDER THE ROW ─────────────────────────────────────
+    # The detail the table dropped is back, expanded under the row it
+    # belongs to instead of in another tab.
+    ok("a row expands into a panel", "CameraPanel" in page, True)
+    ok("  one camera at a time",
+       # A Set here would be the old console again: every camera
+       # shouting at once is what made that page unreadable.
+       "const [openId, setOpenId] = useState(null)" in page, True)
+    # THE PANEL ROW MUST SPAN THE WHOLE TABLE. colSpan is the one
+    # number here that a later column silently invalidates -- the
+    # panel would render inside the first column and squash it.
+    heads = re.search(r'\{\[("Camera".*?)\]\.map', page, re.S)
+    n_cols = len(re.findall(r'"', heads.group(1))) // 2 if heads else 0
+    span = re.search(r"colSpan=\{(\d+)\}", page)
+    ok("  the panel spans every column",
+       int(span.group(1)) if span else None, n_cols)
+
+    # ── READINGS COME FROM ONE PLACE ────────────────────────────────
+    # Same reason cameraStatus.js exists: two pages disagreeing about
+    # whether a rig is down is worse than either answer alone, and a
+    # modem reading is no different.
+    for name in ("LinkReadout", "StreamReadout", "CameraStill",
+                 "earsState", "GreenCalibrationModal"):
+        ok("  %s is imported, not re-cut" % name,
+           ("%s," % name) in page or ("%s " % name) in page, True)
+        ok("    and the console exports it",
+           ("export function %s(" % name) in old, True)
+
+    # ── DESTRUCTIVE THINGS ARE ARMED ────────────────────────────────
+    # Delete takes the camera's clips and its token with it; rotate
+    # silences the Pi until its SD card is rewritten. Neither should
+    # be one stray click on a row you only meant to look at.
+    ok("delete is armed before it fires",
+       'armed === "delete" ? "Delete — sure?"' in page, True)
+    ok("rotate token is armed too",
+       'armed === "rotate"' in page, True)
+    ok("  and the arming lapses on its own",
+       "setTimeout(() => setArmed(null)" in page, True)
+
+    # ── REGISTER ────────────────────────────────────────────────────
+    ok("a camera can be registered here", "RegisterCamera" in page, True)
+    ok("  asking only what makes a camera a camera",
+       all(k in page for k in ("courseId:", "assignedHole:",
+                               "assignedRole:")), True)
+
     print()
     if _fails:
         print("%d FAILED: %s" % (len(_fails), ", ".join(sorted(set(_fails)))))

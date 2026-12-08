@@ -24,7 +24,9 @@
  * them is how a page ends up asking for a course name and a trigger
  * zone in the same form.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment, useCallback, useEffect, useMemo, useRef, useState,
+} from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api.js";
@@ -32,7 +34,17 @@ import { Brand } from "../components/Brand.jsx";
 import TriggerZones from "../components/TriggerZones.jsx";
 import GreenOutline from "../components/GreenOutline.jsx";
 import { DailyMarksModal } from "../components/DailyMarksModal.jsx";
-import { SkyLineModal } from "./AdminCamerasOld.jsx";
+import { ViewMapModal } from "../components/ViewMapModal.jsx";
+import { fmtDateTime } from "../time.js";
+// THE OLD CONSOLE IS STILL THE LIBRARY. These are its readouts and
+// its calibrators, rendered here under the row they belong to
+// rather than reimplemented -- two pages disagreeing about what a
+// modem reading means is the bug the shared cameraStatus.js was
+// created to stop, and it applies to every other reading too.
+import {
+  SkyLineModal, GreenCalibrationModal, CameraStill, LinkReadout,
+  StreamReadout, earsState,
+} from "./AdminCamerasOld.jsx";
 import { TriggerLine } from "../components/TriggerLine.jsx";
 import {
   tsRel, secsAgo, heartbeatTone, agentIsDown, offlineReason, cameraState,
@@ -234,6 +246,11 @@ export default function AdminCameras() {
   const [note, setNote] = useState(null);
   const [q, setQ] = useState("");
   const [modal, setModal] = useState(null);   // {kind, camId}
+  // ONE AT A TIME. The old console's fault was every camera
+  // expanded at once; an accordion that allows two open is that
+  // page again with extra clicks.
+  const [openId, setOpenId] = useState(null);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     if (!adminPassword) return;
@@ -352,6 +369,11 @@ export default function AdminCameras() {
                 onClick={load}>
           Refresh
         </button>
+        <button type="button" className="ghost small"
+                style={{ width: "auto" }}
+                onClick={() => setAdding((v) => !v)}>
+          {adding ? "Close" : "Register camera"}
+        </button>
         <Link className="tiny muted" to="/admin/cameras-old"
               title="The previous console, with every control expanded on
                      every row. Kept while this page catches up.">
@@ -361,6 +383,14 @@ export default function AdminCameras() {
 
       {err && <div className="err-text" style={{ marginTop: 8 }}>{err}</div>}
       {note && <div className="tiny" style={{ marginTop: 8 }}>{note}</div>}
+
+      {adding && (
+        <RegisterCamera
+          adminPassword={adminPassword}
+          onNote={setNote}
+          onDone={() => { setAdding(false); load(); }}
+        />
+      )}
 
       {cams === null && !err && <p className="muted">Loading…</p>}
       {cams !== null && rows.length === 0 && (
@@ -391,14 +421,30 @@ export default function AdminCameras() {
                 const offline = agentIsDown(c);
                 const why = offlineReason(c);
                 const busy = busyId === c.id;
+                const isOpen = openId === c.id;
                 const isGreen = c.assigned_role === "green";
                 return (
-                  <tr key={c.id} style={{
-                    borderBottom: "1px solid var(--border)",
+                  <Fragment key={c.id}>
+                  <tr style={{
+                    borderBottom: isOpen
+                      ? "none" : "1px solid var(--border)",
                     opacity: c.enabled === false ? 0.55 : 1,
                   }}>
                     <td style={{ padding: "8px 10px 8px 0",
                                  whiteSpace: "nowrap" }}>
+                      <button
+                        type="button" className="btn ghost small"
+                        aria-expanded={isOpen}
+                        title={isOpen
+                          ? "Close this camera's panel"
+                          : "Everything this camera is doing, under "
+                            + "this row"}
+                        style={{ width: "auto", padding: "0 7px",
+                                 marginRight: 7 }}
+                        onClick={() => setOpenId(isOpen ? null : c.id)}
+                      >
+                        {isOpen ? "\u25be" : "\u25b8"}
+                      </button>
                       <strong>#{c.id}</strong>
                       {c.name && (
                         <div className="tiny muted">{c.name}</div>
@@ -452,6 +498,24 @@ export default function AdminCameras() {
                       </div>
                     </td>
                   </tr>
+                  {isOpen && (
+                    <tr style={{
+                      borderBottom: "1px solid var(--border)",
+                    }}>
+                      <td colSpan={6} style={{ padding: "0 0 16px" }}>
+                        <CameraPanel
+                          cam={c}
+                          cams={cams || []}
+                          adminPassword={adminPassword}
+                          onReload={load}
+                          onOpenModal={open}
+                          onNote={setNote}
+                          onGone={() => { setOpenId(null); load(); }}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -962,5 +1026,512 @@ function SetupModal({ cam, adminPassword, onClose, onSaved }) {
                          onClose={() => { setSub(null); onSaved?.(); }} />
       )}
     </Modal>
+  );
+}
+
+
+/* ── The panel under the row ─────────────────────────────────────── */
+
+/* THE OLD CONSOLE'S CARD, PUT BACK UNDER THE ROW IT BELONGS TO.
+ *
+ * The table answers "is hole 8 alive". It could not answer "and what
+ * is it doing", so that question meant opening /admin/cameras-old in
+ * another tab and finding the same camera again by eye. Everything
+ * here was already in the camera objects the table had in hand --
+ * power, link, stream, zones, the backlog -- and simply went
+ * unrendered.
+ *
+ * ONE OPEN AT A TIME, enforced by the caller. What made the old page
+ * unreadable was not the detail, it was every camera shouting it at
+ * once.
+ */
+
+const levelClass = (lv) => (
+  lv === "bad" ? "danger" : lv === "warn" ? "warn"
+  : lv === "ok" ? "ok" : "");
+
+function Chip({ label, tone, why }) {
+  return (
+    <span className={`pill tiny ${tone || ""}`} title={why || undefined}
+          style={{ marginRight: 6, marginBottom: 4 }}>
+      {label}
+    </span>
+  );
+}
+
+function Box({ title, children }) {
+  return (
+    <div style={{ border: "1px solid var(--border)", borderRadius: 8,
+                  padding: 10, marginTop: 10 }}>
+      <div className="tiny upper muted" style={{ marginBottom: 6 }}>
+        {title}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function CameraPanel({ cam, cams, adminPassword, onReload, onOpenModal,
+                       onNote, onGone }) {
+  const [busy, setBusy] = useState(null);     // label of what is in flight
+  const [armed, setArmed] = useState(null);   // "delete" | "rotate"
+  const [showToken, setShowToken] = useState(false);
+  const [sub, setSub] = useState(null);       // measure | marks | sky
+  const [cal, setCal] = useState(null);       // the green→tee calibrator
+
+  const isGreen = cam.assigned_role === "green";
+  const offline = agentIsDown(cam);
+  const why = offlineReason(cam);
+  const paused = cam.triggering_enabled === false;
+  const partner = (cams || []).find(
+    (x) => x.id === cam.paired_with_camera_id) || null;
+  const ears = isGreen ? null : earsState(cam);
+
+  // ARMED, NOT CONFIRMED BY DIALOG. Deleting a camera takes its clips
+  // and its token with it, and rotating one stops the Pi talking until
+  // its SD card is rewritten -- neither should be one stray click, and
+  // a window.confirm is the thing operators learn to dismiss.
+  useEffect(() => {
+    if (!armed) return undefined;
+    const t = setTimeout(() => setArmed(null), 6000);
+    return () => clearTimeout(t);
+  }, [armed]);
+
+  async function run(label, fn, after) {
+    setBusy(label);
+    try {
+      await fn();
+      onNote?.(`${label} — camera ${cam.id}`);
+      if (after) after(); else onReload?.();
+    } catch (e) {
+      onNote?.(e?.message || String(e));
+    } finally {
+      setBusy(null);
+      setArmed(null);
+    }
+  }
+
+  // Copied from the old console rather than re-derived: it finds a
+  // capture this PAIR recorded and hands both frames to the mapper.
+  async function openAim() {
+    setCal({ loading: true });
+    try {
+      const src = await api.cameraCalibrationSource(adminPassword, cam.id);
+      const [t, g] = await Promise.all([
+        api.getLongUploadFrame(adminPassword, src.upload_id, 0, "tee"),
+        api.getLongUploadFrame(adminPassword, src.upload_id, 0, "green"),
+      ]);
+      setCal({
+        uploadId: src.upload_id,
+        tee: { ...t, frame: 0 },
+        green: { ...g, frame: 0 },
+        existing: src.view_map || null,
+        mismatch: src.mismatch || null,
+        scope: (src.course_name
+          ? `${src.course_name} · hole ${src.hole}`
+          : `hole ${src.hole}`)
+          + (src.key_reason ? ` · filed by ${src.key_reason}` : "")
+          + (src.captured_at
+            ? ` · frames from ${fmtDateTime(src.captured_at, undefined, {
+              dateStyle: "medium", timeStyle: "short",
+            })}`
+            : ""),
+      });
+    } catch (e) {
+      setCal({ error: e?.message || String(e) });
+    }
+  }
+
+  const chips = [];
+  chips.push({ label: cam.enabled === false ? "disabled" : "enabled",
+               tone: cam.enabled === false ? "danger" : "ok",
+               why: cam.enabled === false
+                 ? "This camera is not in use at all."
+                 : "In use." });
+  chips.push({ label: isGreen ? "green" : "tee", tone: "" });
+  if (paused) {
+    chips.push({ label: "triggering paused", tone: "warn",
+                 why: "The backend refuses this camera's triggers. The "
+                   + "rig keeps recording and throws the clip away." });
+  }
+  if (!isGreen && cam.audio_trigger_enabled === false
+      && cam.dwell_trigger_enabled !== false) {
+    chips.push({ label: "dwell only", tone: "",
+                 why: "The audio trigger is off; only the dwell "
+                   + "detector can start a recording." });
+  }
+  if (ears) chips.push({ label: ears.label, tone: ears.tone, why: ears.why });
+  if (cam.power?.summary) {
+    chips.push({ label: cam.power.summary,
+                 tone: levelClass(cam.power.level),
+                 why: "The Pi's own throttling flags." });
+  }
+  if (cam.link?.summary) {
+    chips.push({ label: cam.link.summary,
+                 tone: levelClass(cam.link.level),
+                 why: cam.link.verdict || undefined });
+  }
+  if (cam.owed?.summary) {
+    chips.push({ label: cam.owed.summary, tone: levelClass(cam.owed.level),
+                 why: "Clips this camera has recorded but not yet "
+                   + "delivered." });
+  }
+  if (cam.focus_score != null) {
+    chips.push({
+      label: `focus ${cam.focus_score.toFixed(1)}`
+        + (cam.focus_best != null
+          ? ` · best ${cam.focus_best.toFixed(1)}` : ""),
+      tone: "",
+      why: "Sharpness of the last still, and the sharpest this camera "
+        + "has managed. Meaningful against its OWN best, not against "
+        + "another camera's.",
+    });
+  }
+
+  return (
+    <div style={{ display: "flex", gap: 16, alignItems: "flex-start",
+                  flexWrap: "wrap", paddingTop: 4 }}>
+      {/* LEFT: what it is and what it sees */}
+      <div style={{ flex: "1 1 430px", minWidth: 290 }}>
+        <div style={{ display: "flex", flexWrap: "wrap" }}>
+          {chips.map((c, i) => <Chip key={i} {...c} />)}
+        </div>
+
+        {cam.rtsp_url && (
+          <div className="tiny" style={{ marginTop: 6,
+                                         fontFamily: "monospace" }}>
+            <div>main: <code>{cam.rtsp_url}</code></div>
+            {cam.rtsp_substream_url && (
+              <div>sub: <code>{cam.rtsp_substream_url}</code></div>
+            )}
+            <div className="muted" style={{ fontFamily: "inherit",
+                                            marginTop: 3 }}>
+              Swap <code>PASSWORD</code> for the camera&apos;s own — it is
+              deliberately not stored here.
+            </div>
+          </div>
+        )}
+
+        <div className="tiny" style={{ marginTop: 6,
+                                       fontFamily: "monospace" }}>
+          auth_token:{" "}
+          {showToken
+            ? <code>{cam.auth_token}</code>
+            : <button type="button" className="btn ghost small"
+                      style={{ width: "auto" }}
+                      title="The secret this Pi calls the API with. Shown
+                             on demand so it is not on screen behind you."
+                      onClick={() => setShowToken(true)}>
+                show
+              </button>}
+        </div>
+
+        <div style={{ marginTop: 10 }}>
+          <CameraStill
+            cam={cam}
+            adminPassword={adminPassword}
+            onWatch={() => onOpenModal("live", cam.id)}
+            disabled={offline}
+            disabledWhy={why}
+          />
+        </div>
+      </div>
+
+      {/* RIGHT: what to do about it */}
+      <aside style={{ flex: "0 0 270px", minWidth: 240 }}>
+        <div className="tiny muted" style={{ marginBottom: 6 }}>
+          {partner
+            ? <>paired with <strong>#{partner.id}</strong>{" "}
+                ({partner.assigned_role || "?"})</>
+            : "no partner paired"}
+          {partner && (
+            <button type="button" className="btn ghost small"
+                    style={{ width: "auto", marginLeft: 8 }}
+                    disabled={!!busy}
+                    title="Break the tee/green pairing. Their aim
+                           calibration is kept and applies again if the
+                           same two are re-paired."
+                    onClick={() => run("Unpaired",
+                      () => api.unpairCamera(adminPassword, cam.id))}>
+              unpair
+            </button>
+          )}
+        </div>
+
+        <Box title="Setup">
+          <div style={{ display: "flex", flexWrap: "wrap", rowGap: 6 }}>
+            <Fn label={isGreen
+                  ? `Green outline${cam.green_roi?.points?.length
+                      ? ` (${cam.green_roi.points.length} pts)` : ""}`
+                  : `Trigger zones${cam.tee_zones?.boxes?.length
+                      ? ` (${cam.tee_zones.boxes.length})` : ""}`}
+                onClick={() => onOpenModal("setup", cam.id)} />
+            {!isGreen && (
+              <Fn label={cam.sky_line_frac != null
+                    ? `Search area ✓ (above ${
+                        (cam.sky_line_frac * 100).toFixed(0)}%)`
+                    : "Search area — not set"}
+                  disabled={offline} why={why}
+                  onClick={() => setSub("sky")} />
+            )}
+            {partner && (
+              <Fn label="Aim: calibrate green→tee"
+                  disabled={!!busy}
+                  why="Mapping the two views onto each other"
+                  onClick={openAim} />
+            )}
+            {isGreen && (
+              <Fn label={cam.green_homography
+                    ? "Measure: distances ✓"
+                    : "Measure: calibrate distances"}
+                  disabled={offline} why={why}
+                  onClick={() => setSub("measure")} />
+            )}
+            {partner && (
+              <Fn label="Today's pin & ball area"
+                  onClick={() => setSub("marks")} />
+            )}
+          </div>
+        </Box>
+
+        {cam.link && (
+          <Box title="Uplink"><LinkReadout link={cam.link} /></Box>
+        )}
+
+        <Box title="Stream">
+          <StreamReadout
+            stream={cam.stream}
+            busy={busy === "Stream profile read"}
+            busyWhy={offline ? why : undefined}
+            onRead={() => run("Stream profile read",
+              () => api.readStreamProfile(adminPassword, cam.id))}
+          />
+        </Box>
+
+        <Box title="Device">
+          <div style={{ display: "flex", flexWrap: "wrap", rowGap: 6 }}>
+            <Fn label={paused ? "Resume triggering" : "Pause triggering"}
+                danger={!paused} disabled={!!busy} why="Saving…"
+                onClick={() => run(paused ? "Triggering resumed"
+                                          : "Triggering paused",
+                  () => api.updateCamera(adminPassword, cam.id,
+                    { triggeringEnabled: paused }))} />
+            {!isGreen && (
+              <>
+                <Fn label={`Audio trigger: ${
+                      cam.audio_trigger_enabled === false ? "off" : "on"}`}
+                    disabled={!!busy || paused}
+                    why={paused ? "Triggering is paused." : "Saving…"}
+                    onClick={() => run("Audio trigger changed",
+                      () => api.updateCamera(adminPassword, cam.id, {
+                        audioTriggerEnabled:
+                          cam.audio_trigger_enabled === false,
+                      }))} />
+                <Fn label={`Dwell trigger: ${
+                      cam.dwell_trigger_enabled === false ? "off" : "on"}`}
+                    disabled={!!busy || paused}
+                    why={paused ? "Triggering is paused." : "Saving…"}
+                    onClick={() => run("Dwell trigger changed",
+                      () => api.updateCamera(adminPassword, cam.id, {
+                        dwellTriggerEnabled:
+                          cam.dwell_trigger_enabled === false,
+                      }))} />
+              </>
+            )}
+            <Fn label="Edit" onClick={() => onOpenModal("edit", cam.id)} />
+            <Fn label="Events"
+                onClick={() => onOpenModal("events", cam.id)} />
+            <Fn label={cam.enabled === false ? "Enable" : "Disable"}
+                danger={cam.enabled !== false} disabled={!!busy}
+                why="Saving…"
+                onClick={() => run(cam.enabled === false
+                                     ? "Enabled" : "Disabled",
+                  () => api.updateCamera(adminPassword, cam.id,
+                    { enabled: cam.enabled === false }))} />
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", rowGap: 6,
+                        marginTop: 8, paddingTop: 8,
+                        borderTop: "1px solid var(--border)" }}>
+            <Fn label={armed === "rotate"
+                  ? "Rotate token — sure?" : "Rotate token"}
+                danger={armed === "rotate"} disabled={!!busy}
+                why="Working…"
+                onClick={() => (armed === "rotate"
+                  ? run("Token rotated",
+                      () => api.rotateCameraToken(adminPassword, cam.id))
+                  : setArmed("rotate"))} />
+            <Fn label={armed === "delete" ? "Delete — sure?" : "Delete"}
+                danger disabled={!!busy} why="Working…"
+                onClick={() => (armed === "delete"
+                  ? run("Deleted",
+                      () => api.deleteCamera(adminPassword, cam.id),
+                      onGone)
+                  : setArmed("delete"))} />
+          </div>
+          {armed === "rotate" && (
+            <div className="tiny warn-text" style={{ marginTop: 6 }}>
+              The old token stops working the moment this runs. This Pi
+              goes silent until its <code>config.yaml</code> carries the
+              new one.
+            </div>
+          )}
+          {armed === "delete" && (
+            <div className="tiny err-text" style={{ marginTop: 6 }}>
+              Removes camera #{cam.id} and its token for good. This
+              cannot be undone.
+            </div>
+          )}
+        </Box>
+      </aside>
+
+      {sub === "sky" && (
+        <SkyLineModal cam={cam} adminPassword={adminPassword}
+                      onClose={() => setSub(null)}
+                      onSaved={() => { setSub(null); onReload?.(); }} />
+      )}
+      {sub === "marks" && (
+        <DailyMarksModal adminPassword={adminPassword} cam={cam}
+                         onClose={() => { setSub(null); onReload?.(); }} />
+      )}
+      {sub === "measure" && (
+        <GreenCalibrationModal adminPassword={adminPassword} cam={cam}
+                               onClose={() => {
+                                 setSub(null); onReload?.();
+                               }} />
+      )}
+      {cal && (cal.loading || cal.error ? (
+        <Modal title="Calibrate green→tee" onClose={() => setCal(null)}>
+          {cal.error
+            ? <div className="err-text small">{cal.error}</div>
+            : <div className="small">
+                Finding a capture from this pair to calibrate on…
+              </div>}
+        </Modal>
+      ) : (
+        <ViewMapModal
+          uploadId={cal.uploadId}
+          adminPassword={adminPassword}
+          teeFrame={cal.tee}
+          greenFrame={cal.green}
+          existing={cal.existing}
+          mismatch={cal.mismatch}
+          scope={cal.scope}
+          onClose={() => setCal(null)}
+          onSaved={() => { setCal(null); onReload?.(); }}
+        />
+      ))}
+    </div>
+  );
+}
+
+
+/* ── Register ────────────────────────────────────────────────────── */
+
+/* WHAT A CAMERA IS, not how it streams. The old console asked for the
+ * host, port, both paths and the username in the same form, which
+ * meant you could not file a Pi that had not been built yet. Those
+ * belong to the picture, so they are left to Edit -- which already
+ * owns them -- and this asks only for the four things that make a
+ * camera a camera, plus a name to find it by.
+ */
+function RegisterCamera({ adminPassword, onNote, onDone }) {
+  const [courses, setCourses] = useState([]);
+  const [form, setForm] = useState({
+    kind: "pi", courseId: "", assignedHole: "", assignedRole: "tee",
+    name: "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+
+  useEffect(() => {
+    api.listCourses?.(adminPassword)
+      .then((cs) => setCourses(cs || []))
+      .catch(() => setCourses([]));
+  }, [adminPassword]);
+
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  async function save(e) {
+    e.preventDefault();
+    if (!form.courseId || form.assignedHole === "") {
+      setMsg("A camera needs a course and a hole.");
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const made = await api.createCamera(adminPassword, {
+        courseId: Number(form.courseId),
+        assignedHole: Number(form.assignedHole),
+        assignedRole: form.assignedRole,
+        name: form.name,
+        kind: form.kind,
+      });
+      onNote?.(`Registered camera #${made?.id ?? "?"} — open its row and `
+        + "press Edit to give it a stream.");
+      onDone?.();
+    } catch (err) {
+      setMsg(err?.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save}
+          style={{ border: "1px solid var(--border)", borderRadius: 8,
+                   padding: 12, marginTop: 10 }}>
+      <div className="tiny upper muted" style={{ marginBottom: 8 }}>
+        Register new camera
+      </div>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap",
+                    alignItems: "flex-end" }}>
+        <label className="tiny upper muted" style={{ flex: "0 0 130px" }}>
+          Type
+          <select value={form.kind} onChange={set("kind")}>
+            <option value="pi">Pi agent</option>
+            <option value="ip">IP camera</option>
+          </select>
+        </label>
+        <label className="tiny upper muted" style={{ flex: "1 1 190px" }}>
+          Course
+          <select value={form.courseId} onChange={set("courseId")}>
+            <option value="">Pick a course…</option>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="tiny upper muted" style={{ flex: "0 0 90px" }}>
+          Hole
+          <input type="number" min="1" value={form.assignedHole}
+                 onChange={set("assignedHole")} />
+        </label>
+        <label className="tiny upper muted" style={{ flex: "0 0 110px" }}>
+          Role
+          <select value={form.assignedRole} onChange={set("assignedRole")}>
+            <option value="tee">tee</option>
+            <option value="green">green</option>
+          </select>
+        </label>
+        <label className="tiny upper muted" style={{ flex: "1 1 200px" }}>
+          Name (optional)
+          <input value={form.name} onChange={set("name")}
+                 placeholder="Hole 3 tee — east tree" />
+        </label>
+        <button type="submit" disabled={busy} style={{ width: "auto" }}>
+          {busy ? "Registering…" : "Register"}
+        </button>
+      </div>
+      <div className="tiny muted" style={{ marginTop: 8 }}>
+        A new camera arrives with its own <code>auth_token</code> —
+        expand its row to read it, and put it in that rig&apos;s
+        <code>config.yaml</code>. Stream host, port and paths are set
+        afterwards with Edit.
+      </div>
+      {msg && <div className="tiny err-text"
+                   style={{ marginTop: 6 }}>{msg}</div>}
+    </form>
   );
 }
