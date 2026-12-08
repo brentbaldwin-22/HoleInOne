@@ -128,7 +128,7 @@ class _Det:
     def __init__(self, where):
         self.where = where
 
-    def detect(self, _frame, conf_override=None):
+    def detect(self, _frame, conf_override=None, area_override=None):
         return self.where
 
 
@@ -142,6 +142,10 @@ class _Runner:
         self.body_frac = 0.0
         self.keepalive_conf = 0.2
         self.keepalive_pad_bodies = pad
+        # AND THE SIZE FLOOR THE KEEP-ALIVE USES. The confidence
+        # override was being undone by `min_box_area_frac`, which
+        # never got one; now both gates take one.
+        self.keepalive_area_frac = 0.0
         self._zone_of = tee.TeeAgent._zone_of.__get__(self)
 
 
@@ -207,6 +211,57 @@ ok_("...which is where the one call is",
     _pol is not None and any(
         isinstance(n, ast.Call) and getattr(n.func, "id", None) == "deck_roi"
         for n in ast.walk(_pol)))
+
+# ── 4b. BOTH detector gates take the keep-alive's leniency ───────────
+#
+# `conf_override` was added when the keep-alive needed to be lenient
+# about a golfer bent over the ball. The SIZE floor got no such
+# treatment, so half the leniency was undone by a gate nobody thought
+# of as one: a detection accepted at 0.2 confidence, then dropped for
+# being 2300 square pixels against a 2488 floor. Nothing in the clip
+# or the log distinguishes that from nobody being there.
+_det_src = src[src.index("class YoloPersonDetector"):
+               src.index("class MotionFallbackDetector")]
+ok_("the detector's size floor takes an override",
+    "area_override" in _det_src)
+ok_("...and the floor it compares against is the overridden one",
+    "min_area_px = area_frac * (w * h)" in _det_src,
+    "reading self.min_box_area_frac here ignores the override")
+ok_("...with the trigger's own value as the default",
+    "area_frac = (self.min_box_area_frac if area_override is None" in _det_src)
+ok_("both keep-alives pass it",
+    src.count("area_override=self.keepalive_area_frac") == 2,
+    "%d of 2 -- the copy engine and the decode loop"
+    % src.count("area_override=self.keepalive_area_frac"))
+ok_("...alongside the confidence override, not instead of it",
+    src.count("conf_override=self.keepalive_conf") == 2)
+ok_("the keep-alive floor defaults to a fraction of the trigger's",
+    "KEEPALIVE_AREA_RATIO" in src and 0 < tee.KEEPALIVE_AREA_RATIO < 1,
+    str(tee.KEEPALIVE_AREA_RATIO))
+ok_("...and not to zero, which a noise box would ride to the length cap",
+    tee.KEEPALIVE_AREA_RATIO > 0)
+
+# ── 4c. THE KEYS THE DETECTOR ACTUALLY READS ─────────────────────────
+#
+# `detect_width` was the only one the example config documented and it
+# is read by the FALLBACK detectors alone. The one that runs is YOLO,
+# which reads `input_size` -- so an operator who raised `detect_width`
+# to see further changed nothing, with nothing in the log to say so.
+_build = src[src.index("def _build_detector"):
+             src.index("def _on_lens_command")]
+for _k in ("input_size", "conf_threshold", "iou_threshold",
+           "min_box_area_frac"):
+    ok_("YOLO is configured from %s" % _k,
+        'det_cfg.get("%s"' % _k in _build)
+ok_("test_detect_width_is_not_what_yolo_reads",
+    'det_cfg.get("detect_width"' not in _build,
+    "if this ever becomes true the config comment is wrong")
+_cfg = (ROOT / "pi-agent" / "config.example.yaml").read_text()
+for _k in ("input_size", "conf_threshold", "min_box_area_frac",
+           "keepalive_conf_threshold"):
+    ok_("the example config documents %s" % _k, "\n  %s:" % _k in _cfg)
+ok_("...and says detect_width is the fallbacks'",
+    "FALLBACKS" in _cfg and "detect_width" in _cfg)
 
 # ── 5. the tee no longer holds before recording ──────────────────────
 ok_("test_the_hold_is_gone",

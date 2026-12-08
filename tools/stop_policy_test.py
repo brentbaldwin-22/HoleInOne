@@ -55,6 +55,10 @@ class _Runner:
         # here rather than as an AttributeError inside the policy --
         # which is how this file sat red for a fortnight.
         self.keepalive_pad_bodies = 0.0
+        # AND THE SIZE FLOOR THE KEEP-ALIVE USES. The confidence
+        # override was being undone by `min_box_area_frac`, which
+        # never got one; now both gates take one.
+        self.keepalive_area_frac = 0.0
         self._zone_of = tee.TeeAgent._zone_of.__get__(self)
 
 

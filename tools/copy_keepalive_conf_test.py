@@ -63,6 +63,10 @@ class Fake:
     # luck is the one that fails as an AttributeError inside the policy
     # the day somebody adds a case.
     keepalive_pad_bodies = 0.0
+    # AND THE SIZE FLOOR THE KEEP-ALIVE USES. The confidence
+    # override was being undone by `min_box_area_frac`, which
+    # never got one; now both gates take one.
+    keepalive_area_frac = 0.0
     body_frac = 1.0
     roi = None
     _last_height = 0.0
@@ -83,7 +87,7 @@ class Recorder:
     def __init__(self):
         self.calls: list[dict] = []
 
-    def detect(self, _frame, conf_override=None):
+    def detect(self, _frame, conf_override=None, area_override=None):
         self.calls.append({"conf_override": conf_override})
         return None            # nobody found; the policy then times out
 

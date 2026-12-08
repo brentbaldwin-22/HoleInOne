@@ -278,10 +278,57 @@ detection:
   # the zones: 0.5 counts them from the waist down, 0 restores the
   # feet-only test exactly.
   trigger_body_fraction: 1.0
-  # Frame is downsampled to this width before the pose model sees it.
-  # Smaller = faster but less reliable at distance. 320 px works
-  # well for a person at ~5-15 m.
+  # ── THE DETECTOR'S OWN SETTINGS ─────────────────────────────────
+  #
+  # `detect_width` USED TO BE THE ONLY ONE DOCUMENTED HERE AND IT IS
+  # NOT THE KNOB. It is read by the MediaPipe and motion-density
+  # FALLBACKS, which only run when the YOLO model fails to load. The
+  # detector that actually runs on these rigs is YOLOv8n, and it reads
+  # the four keys below and none of that one -- so an operator who
+  # raised `detect_width` to see further changed nothing, with nothing
+  # in the log to say so. Kept, because a rig without the model still
+  # uses it.
   detect_width: 320
+  # Pixels the frame is downsampled to before YOLO sees it. Larger is
+  # more accurate at distance and more CPU, on a box with one core.
+  #
+  # IT DECIDES HOW BIG A GOLFER IS TO THE MODEL, which is the thing
+  # that matters and is not obvious from the number. On hole 8 a
+  # golfer stands about 102 px tall in a 1080-line frame, so at 320
+  # the model is being asked to find a 17-pixel person; at 640 it is
+  # 34. Measure before raising it -- detection runs at `fps` above, so
+  # the cost is that many inferences a second.
+  input_size: 320
+  # Minimum confidence to count as a person. Lower is more sensitive:
+  # catches more golfers, and more things that are not. The code's own
+  # default is 0.4. Keeping a clip ALIVE uses its own, lower value --
+  # see `keepalive_conf_threshold`.
+  conf_threshold: 0.25
+  # Overlapping-box suppression. Rarely worth touching.
+  iou_threshold: 0.5
+  # Smallest detection to take seriously, as a fraction of the whole
+  # frame, to throw out distant specks that cannot be a golfer here.
+  #
+  # ON A TEE WHOSE GOLFERS ARE DISTANT SPECKS THIS SITS ON THE SIGNAL.
+  # 0.0012 of a 1920x1080 frame is 2488 square pixels; a golfer 102 px
+  # tall with a 34 px box is 3468, which is 1.4x the floor -- and a box
+  # YOLO is only half sure about is usually a partial one, well under.
+  # Check it against a real clip before trusting it: it is a hard
+  # floor, applied after the confidence test, and a detection it drops
+  # is indistinguishable from nobody being there.
+  min_box_area_frac: 0.0012
+  # ── AND WHAT KEEPING A CLIP ALIVE USES INSTEAD ───────────────────
+  #
+  # Starting a recording should be fussy; keeping one running must not
+  # be, because the shape a golfer makes over the ball -- bent at the
+  # waist, arms down -- is the one YOLO scores lowest on, and
+  # `no_person_timeout_seconds` then ends the clip at the moment it
+  # was recording for.
+  keepalive_conf_threshold: 0.2
+  # The size floor was undoing that: a detection accepted at 0.2
+  # confidence could still be dropped for being under
+  # `min_box_area_frac`. Defaults to half of it.
+  # keepalive_min_box_area_frac: 0.0006
 
 # ---------------------------------------------------------------------
 # Buffers / recording

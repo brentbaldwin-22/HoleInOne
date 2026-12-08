@@ -244,8 +244,30 @@ class YoloPersonDetector:
         # behaviour, which is the right thing to fall back to.
         self.last_height = 0.0
 
-    def detect(self, frame, conf_override: Optional[float] = None) -> Optional[tuple[int, int]]:
+    def detect(self, frame, conf_override: Optional[float] = None,
+               area_override: Optional[float] = None
+               ) -> Optional[tuple[int, int]]:
+        """The most confident person's FEET, or None.
+
+        TWO GATES, AND BOTH TAKE AN OVERRIDE. `conf_override` has been
+        here since the keep-alive needed to be lenient about a golfer
+        bent over the ball -- the shape YOLO scores lowest on. The SIZE
+        floor got no such treatment, so half the leniency was being
+        undone by a gate nobody thought of as one: a detection can be
+        accepted at 0.2 confidence and then dropped for being 2300
+        square pixels when the floor is 2488.
+
+        That matters most where it is least obvious. `min_box_area_frac`
+        is set to throw out "distant specks that can't be a golfer on
+        this tee" -- and on a tee where the golfers themselves are
+        distant specks the floor sits right on top of the signal. On
+        hole 8 a standing golfer measures about 102 px tall, 1.2-1.4x
+        the configured floor, and a box YOLO is only half sure about is
+        usually a partial one.
+        """
         conf = self.conf if conf_override is None else float(conf_override)
+        area_frac = (self.min_box_area_frac if area_override is None
+                     else float(area_override))
         h, w = frame.shape[:2]
         n = self.input_size
         blob = cv2.dnn.blobFromImage(
@@ -261,7 +283,7 @@ class YoloPersonDetector:
             return None
         rows = out[keep]
         scores = person_scores[keep]
-        min_area_px = self.min_box_area_frac * (w * h)
+        min_area_px = area_frac * (w * h)
         boxes, confs = [], []
         for row, sc in zip(rows, scores):
             cx, cy, bw, bh = row[0], row[1], row[2], row[3]
@@ -525,6 +547,10 @@ def _in_roi(pt: tuple[int, int], roi, height_px: float = 0.0,
 # to let a partner play -- and stepping aside is the whole fault this
 # exists for.
 KEEPALIVE_PAD_BODIES = 0.5
+# WHAT FRACTION OF THE TRIGGER'S SIZE FLOOR THE KEEP-ALIVE USES. Not
+# zero: the deck is a wide region and a noise box inside it would hold
+# a clip open to its 120s cap, which is 57MB of cellular upload.
+KEEPALIVE_AREA_RATIO = 0.5
 # WITH RAILS, because `last_height` is a measurement and a bad one
 # should not decide the geometry. A floor so a missing height still
 # gives some slack, and a ceiling because a pad that grew without
@@ -760,6 +786,19 @@ class TeeAgent:
         self.keepalive_conf = float(
             self.det_cfg.get("keepalive_conf_threshold", 0.2)
         )
+        # AND THE SIZE FLOOR, LENIENT TOO. `min_box_area_frac` throws
+        # out "distant specks that can't be a golfer on this tee"; on a
+        # tee whose golfers are distant specks it sits on the signal,
+        # and a box YOLO is only half sure about is usually a partial
+        # one. Half the trigger's floor by default, because keeping a
+        # clip running is not the same decision as starting one -- the
+        # same reasoning as the confidence above, which is the gate
+        # this one was quietly undoing.
+        self.keepalive_area_frac = float(self.det_cfg.get(
+            "keepalive_min_box_area_frac",
+            float(self.det_cfg.get("min_box_area_frac", 0.0))
+            * KEEPALIVE_AREA_RATIO,
+        ))
         self.buffer_seconds = float(cfg.get("buffer_seconds", 5))
         # ── NO LONGER HONOURED ON THE TEE ───────────────────────────
         #
@@ -2432,7 +2471,8 @@ class TeeAgent:
             # take the override.
             try:
                 stance = detector.detect(
-                    snap[-1][1], conf_override=self.keepalive_conf)
+                    snap[-1][1], conf_override=self.keepalive_conf,
+                    area_override=self.keepalive_area_frac)
             except TypeError:
                 stance = detector.detect(snap[-1][1])
             self._last_height = float(
@@ -2662,7 +2702,8 @@ class TeeAgent:
                 # Fall back for detectors that don't take the override.
                 try:
                     stance = detector.detect(
-                        current[-1][1], conf_override=self.keepalive_conf
+                        current[-1][1], conf_override=self.keepalive_conf,
+                        area_override=self.keepalive_area_frac,
                     )
                 except TypeError:
                     stance = detector.detect(current[-1][1])
