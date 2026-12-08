@@ -1,0 +1,228 @@
+"""A clip stays alive while anybody is on the tee deck.
+
+#2099, 8 Dec. A 49-second recording that opens with a golfer who has
+already hit and ends with golfers still standing on the tee. Two
+separate faults, and the zones were only half of it.
+
+THE TAIL. The keep-alive asked `_in_roi(stance, self.roi, ...)` --
+the TRIGGER zones. Those are drawn tight on purpose: one box per tee,
+never a rectangle spanning both, because a span also holds the path
+between them and somebody walking it is a recording nobody asked for.
+That tightness then decided when a clip ENDED, which nobody chose. A
+golfer steps a pace right to let his partner play, leaves every zone,
+and twelve seconds later the clip ends with four people in frame. On
+#2099 the second swing landed four seconds after the last in-zone
+sighting and only made the clip because the fuse had not burned down.
+
+This file had already drawn the same distinction for CONFIDENCE --
+strict to start, lenient to keep alive, because the shape a golfer
+makes over the ball is the one YOLO scores lowest on. Nobody carried
+it across to geometry. And the DECODE path's keep-alive has never
+tested the ROI at all (`if stance is not None`), so the copy engine --
+which is every rig here -- was the strict one by accident.
+
+THE HEAD was `record_delay_seconds`: a sleep between the trigger and
+the recording, on the reasoning that nobody tees off immediately.
+True of a player who walks up; false of a group already standing
+there, whose first player can be over the ball when the dwell is met.
+It doubled as `not_before`, so it trimmed the clip's reach backwards
+as well -- discarding seconds that are already on disk in the segment
+ring.
+
+WHAT IS PINNED. That the deck is the union of the zones plus a pace,
+clamped so a bad height reading cannot turn it into "anybody in
+frame"; that a player on the deck holds the clip open; that the
+SIGHTING list stays strict, because it answers "which tee was he
+standing on" and the audio trigger cuts on the answer; and that
+starting a clip is unchanged.
+
+    python3 tools/keepalive_deck_test.py
+"""
+import ast
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "pi-agent"))
+
+from agent import tee  # noqa: E402
+
+FAIL, RAN = [], []
+
+
+def ok_(name, cond, detail=""):
+    print("%-4s %s%s" % ("ok" if cond else "FAIL", name,
+                         "" if cond else "  (%s)" % detail))
+    RAN.append(name)
+    if not cond:
+        FAIL.append(name)
+
+
+print(__doc__.strip().splitlines()[0])
+print()
+
+# Two tees, drawn the way the docstring on `_in_roi` says to: one box
+# each, with the path between them deliberately outside both.
+ZONES = {"boxes": [{"x": 500, "y": 600, "w": 200, "h": 120},
+                   {"x": 900, "y": 600, "w": 200, "h": 120}]}
+
+# ── 1. the deck is the union, plus a pace ────────────────────────────
+deck = tee.deck_roi(ZONES, height_px=160.0, frame_w=1920)
+ok_("the deck spans both tees", deck is not None
+    and deck["x"] <= 500 and deck["x"] + deck["w"] >= 1100,
+    str(deck))
+ok_("...including the path between them, which no zone holds",
+    tee.tee_roi.contains((800, 650), deck)
+    and not tee.tee_roi.contains((800, 650), ZONES))
+ok_("...and a pace outside the far edge",
+    tee.tee_roi.contains((1160, 650), deck),
+    "80px is half a 160px body: the pace a golfer steps aside")
+ok_("...but not the next county",
+    not tee.tee_roi.contains((1600, 650), deck))
+ok_("no zones means no deck, so the strict test is not second-guessed",
+    tee.deck_roi({"boxes": []}) is None
+    and tee.deck_roi(None) is None)
+
+# ── 2. the pad is clamped ────────────────────────────────────────────
+_narrow = tee.deck_roi(ZONES, height_px=0.0, frame_w=1920)
+_wide = tee.deck_roi(ZONES, height_px=4000.0, frame_w=1920)
+_pad_narrow = ZONES["boxes"][0]["x"] - _narrow["x"]
+_pad_wide = ZONES["boxes"][0]["x"] - _wide["x"]
+ok_("a missing height still gives some slack",
+    _pad_narrow >= 1920 * tee.KEEPALIVE_PAD_MIN_FRAC - 1, _pad_narrow)
+ok_("test_a_mad_height_cannot_become_anybody_in_frame",
+    _pad_wide <= 1920 * tee.KEEPALIVE_PAD_MAX_FRAC + 1,
+    "%s px of pad from a 4000px person" % _pad_wide)
+ok_("...and the ceiling really is below the frame",
+    _wide["w"] < 1920, _wide["w"])
+_nof = tee.deck_roi(ZONES, height_px=0.0, frame_w=0)
+ok_("an unknown frame width falls back to pixels, not to zero",
+    ZONES["boxes"][0]["x"] - _nof["x"] >= 20)
+# ZERO MEANS OFF. The rails floor the pad at 2% of the frame, so
+# without a short-circuit a setting that reads as "no" would still
+# give a padded union -- which is worse than not having the setting.
+ok_("a pad of zero turns the deck off rather than flooring it",
+    tee.deck_roi(ZONES, height_px=160.0, frame_w=1920, bodies=0.0) is None,
+    str(tee.deck_roi(ZONES, 160.0, 1920, 0.0)))
+
+# ── 3. the policy, driven ────────────────────────────────────────────
+ON_TEE = (600, 700)        # inside zone 1
+ON_DECK = (800, 700)       # between the tees: on the deck, no zone
+OFF = (1700, 300)          # nowhere near either
+
+
+class _Frame:
+    shape = (1080, 1920, 3)
+
+
+class _Buf:
+    def snapshot(self):
+        return [(0.0, _Frame())]
+
+
+class _Det:
+    """Returns a stance at the scripted place, or None."""
+
+    def __init__(self, where):
+        self.where = where
+
+    def detect(self, _frame, conf_override=None):
+        return self.where
+
+
+class _Runner:
+    def __init__(self, pad=tee.KEEPALIVE_PAD_BODIES):
+        self.buffer = _Buf()
+        self._roi_lock = threading.Lock()
+        self.roi = ZONES
+        self._person_seen_at = []
+        self._last_height = 160.0
+        self.body_frac = 0.0
+        self.keepalive_conf = 0.2
+        self.keepalive_pad_bodies = pad
+        self._zone_of = tee.TeeAgent._zone_of.__get__(self)
+
+
+def drive(where, *, seconds=20.0, timeout=12.0, period=0.5, pad=None):
+    """Hold a person at `where` and report when the clip ended."""
+    r = _Runner() if pad is None else _Runner(pad)
+    stop = tee.TeeAgent._copy_stop_policy(
+        r, _Det(where), timeout, period)
+    base = time.time()
+    t = 0.0
+    while t < seconds:
+        why = stop(base + t)
+        if why:
+            return t, why, r, stop.stats
+        t += period
+    return None, None, r, stop.stats
+
+
+_at, _why, _r, _st = drive(ON_TEE)
+ok_("a player on a tee holds the clip open", _why is None, _why)
+ok_("...and is recorded as a sighting", len(_r._person_seen_at) > 0)
+ok_("...attributed to the zone he is standing on",
+    _r._person_seen_at[0][1] is not None, _r._person_seen_at[0])
+
+_at, _why, _r, _st = drive(ON_DECK)
+ok_("test_a_player_on_the_deck_holds_the_clip_open",
+    _why is None,
+    "ended at %ss (%s) — this is #2099" % (_at, _why))
+ok_("...counted as on the deck rather than on a tee",
+    _st["on_deck"] > 0 and _st["in_roi"] == 0,
+    "in_roi=%s on_deck=%s" % (_st["in_roi"], _st["on_deck"]))
+ok_("...and NOT recorded as a sighting",
+    _r._person_seen_at == [],
+    "a sighting with no tee to its name is how a struck ball gets "
+    "attributed to a tee nobody was on")
+
+_at, _why, _r, _st = drive(OFF, seconds=30.0)
+ok_("somebody nowhere near the tee does not hold it open",
+    _why == "no_person", _why)
+ok_("...ending it at the timeout, not before",
+    _at is not None and 11.0 <= _at <= 13.5, _at)
+ok_("...and recorded as nothing", _r._person_seen_at == [])
+
+_at, _why, _r, _st = drive(None, seconds=30.0)
+ok_("nobody at all ends it too", _why == "no_person", _why)
+
+_at, _why, _r, _st = drive(ON_DECK, seconds=30.0, pad=0.0)
+ok_("a zero pad restores the old behaviour exactly",
+    _why == "no_person", _why)
+
+# ── 4. starting a clip is untouched ──────────────────────────────────
+src = (ROOT / "pi-agent" / "agent" / "tee.py").read_text()
+tree = ast.parse(src)
+_fn = {n.name: n for n in ast.walk(tree)
+       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+ok_("the deck is only ever asked about by the keep-alive",
+    sum(1 for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and getattr(n.func, "id", None) == "deck_roi") == 1,
+    "the trigger must keep asking the zones and nothing else")
+_pol = _fn.get("_copy_stop_policy")
+ok_("...which is where the one call is",
+    _pol is not None and any(
+        isinstance(n, ast.Call) and getattr(n.func, "id", None) == "deck_roi"
+        for n in ast.walk(_pol)))
+
+# ── 5. the tee no longer holds before recording ──────────────────────
+ok_("test_the_hold_is_gone",
+    "_not_before = time.time() + self.record_delay" not in src,
+    "the sleep is the ten seconds the first golfer was lost in")
+ok_("...and nothing sleeps the record delay away",
+    "holding %.0fs before recording" not in src)
+ok_("...while the setting is still read, to say it is ignored",
+    'cfg.get("record_delay_seconds"' in src
+    and "no longer " in src and "honoured on a tee" in src)
+_green = (ROOT / "pi-agent" / "agent" / "green.py").read_text()
+ok_("the GREEN keeps its hold — it waits for the ball, not for a golfer",
+    "_not_before = time.time() + self.record_delay" in _green)
+
+print()
+print("%s  %d check(s)%s"
+      % ("FAILED" if FAIL else "all good", len(RAN),
+         ("  " + ", ".join(FAIL)) if FAIL else ""))
+sys.exit(1 if FAIL else 0)

@@ -56,6 +56,13 @@ class Buffer:
 class Fake:
     """Only what `_copy_stop_policy` reaches for."""
     keepalive_conf = 0.2
+    # NOT REACHED BY THIS FILE'S SCENARIOS -- the deck branch only runs
+    # when a person was detected and is NOT in a zone, and here they
+    # are either in one or not detected at all. Carried anyway: the
+    # docstring above is a promise, and a fake that keeps it only by
+    # luck is the one that fails as an AttributeError inside the policy
+    # the day somebody adds a case.
+    keepalive_pad_bodies = 0.0
     body_frac = 1.0
     roi = None
     _last_height = 0.0

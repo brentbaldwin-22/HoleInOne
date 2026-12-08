@@ -43,6 +43,18 @@ class _Runner:
         # inside the policy, which reads as the policy being broken.
         self._last_height = 0.0
         self.body_frac = 0.0
+        # KEEPING A CLIP ALIVE IS LENIENT ABOUT CONFIDENCE. Added to
+        # the policy by c5fca02 and to copy_person_seen_test's fake in
+        # the same commit; this fake was missed, so every run of this
+        # file since has died with an AttributeError inside the policy
+        # -- which reads as the policy being broken and is the fixture
+        # being stale.
+        self.keepalive_conf = 0.2
+        # AND THE KEEP-ALIVE PAD. Same rule as the line above: a real
+        # attribute on the runner, so a fake that has drifted fails
+        # here rather than as an AttributeError inside the policy --
+        # which is how this file sat red for a fortnight.
+        self.keepalive_pad_bodies = 0.0
         self._zone_of = tee.TeeAgent._zone_of.__get__(self)
 
 

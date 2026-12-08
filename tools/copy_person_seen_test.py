@@ -94,6 +94,11 @@ class Fake:
         # The real runner always carries this; a Fake without it fails
         # as an AttributeError inside the policy.
         self.keepalive_conf = 0.2
+        # AND THE KEEP-ALIVE PAD. Same rule as the line above: a real
+        # attribute on the runner, so a fake that has drifted fails
+        # here rather than as an AttributeError inside the policy --
+        # which is how this file sat red for a fortnight.
+        self.keepalive_pad_bodies = 0.0
         self._zone_of = tee_mod.TeeAgent._zone_of.__get__(self)
         self._note_sighting = tee_mod.TeeAgent._note_sighting.__get__(self)
         self._det = Detector(centroid)

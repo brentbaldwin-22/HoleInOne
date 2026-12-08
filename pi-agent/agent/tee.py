@@ -518,6 +518,75 @@ def _in_roi(pt: tuple[int, int], roi, height_px: float = 0.0,
     return tee_roi.contains(pt, roi)
 
 
+# ── HOW FAR OUTSIDE A ZONE STILL COUNTS AS "ON THE TEE" ──────────────
+# As a fraction of the detected person's own height, because that is
+# the only thing in the frame whose size tracks distance from the
+# camera. Half a body height is roughly the pace a golfer steps aside
+# to let a partner play -- and stepping aside is the whole fault this
+# exists for.
+KEEPALIVE_PAD_BODIES = 0.5
+# WITH RAILS, because `last_height` is a measurement and a bad one
+# should not decide the geometry. A floor so a missing height still
+# gives some slack, and a ceiling because a pad that grew without
+# bound would make this "anybody in frame" -- which is what the DECODE
+# path does, and what keeping the union bounded is for.
+KEEPALIVE_PAD_MIN_FRAC = 0.02
+KEEPALIVE_PAD_MAX_FRAC = 0.10
+_KEEPALIVE_PAD_MIN_PX = 30.0
+_KEEPALIVE_PAD_MAX_PX = 240.0
+
+
+def deck_roi(roi, height_px: float = 0.0, frame_w: int = 0,
+             bodies: float = KEEPALIVE_PAD_BODIES):
+    """The tee DECK -- every zone at once, plus a pace of slack.
+
+    STARTING A CLIP AND KEEPING ONE ARE DIFFERENT QUESTIONS, and the
+    zones only ever answered the first. They are drawn tight on
+    purpose: one box per tee, never a rectangle spanning both, because
+    a span also holds the path between them and somebody walking that
+    path is a recording nobody asked for.
+
+    That tightness then decided when a clip ENDED, which nobody chose.
+    A golfer who steps a pace right to let his partner play leaves
+    every zone, `no_person_timeout` starts counting, and twelve
+    seconds later the clip ends with four people standing in frame.
+    On #2099 the second swing landed four seconds after the last
+    in-zone sighting and only made the clip because the fuse had not
+    burned down; a third player would have been missed outright.
+
+    This file already drew exactly this distinction for CONFIDENCE --
+    strict to start, lenient to keep alive, because the shape a golfer
+    makes over the ball is the one YOLO scores lowest on. The same
+    reasoning was never carried across to geometry. This is that.
+
+    The union is what the produce side already uses when it needs one
+    rectangle covering "whichever tee was actually played from", so
+    the shape is not a new idea here either -- only its use on the
+    keep-alive is.
+
+    None when there are no zones, which the caller reads as "do not
+    second-guess the strict test".
+    """
+    # ZERO MEANS OFF, AND HAS TO MEAN IT. The rails below floor the pad
+    # at 2% of the frame, so without this an operator setting
+    # `keepalive_pad_bodies: 0` to turn the leniency off would still get
+    # a padded union -- a setting that reads as "no" and does something.
+    # None is what the caller reads as "do not second-guess the strict
+    # test", which is the old behaviour exactly.
+    if float(bodies) <= 0:
+        return None
+    u = tee_roi.union(roi)
+    if not u:
+        return None
+    _w = float(frame_w or 0.0)
+    _lo = _w * KEEPALIVE_PAD_MIN_FRAC if _w > 0 else _KEEPALIVE_PAD_MIN_PX
+    _hi = _w * KEEPALIVE_PAD_MAX_FRAC if _w > 0 else _KEEPALIVE_PAD_MAX_PX
+    pad = int(round(min(_hi, max(_lo, float(height_px or 0.0)
+                                 * float(bodies)))))
+    return {"x": u["x"] - pad, "y": u["y"] - pad,
+            "w": u["w"] + 2 * pad, "h": u["h"] + 2 * pad}
+
+
 def _roi_zone(pt, roi, height_px: float = 0.0, frac: float = 0.0):
     """WHICH zone holds this point, for the record only. Never raises.
 
@@ -680,20 +749,50 @@ class TeeAgent:
         # check on the strict threshold dropped them mid-shot (clip ended
         # while they were clearly on the mat). Starting a clip still needs a
         # confident person; staying recorded only needs a faint one.
+        # HOW FAR OFF A TEE STILL HOLDS THE CLIP OPEN. A real
+        # attribute rather than a getattr fallback, for the reason
+        # `keepalive_conf` is one: a rig whose detection config failed
+        # to load should fail loudly, not quietly run on defaults. Both
+        # test fakes carry it for the same reason.
+        self.keepalive_pad_bodies = float(
+            self.det_cfg.get("keepalive_pad_bodies", KEEPALIVE_PAD_BODIES)
+        )
         self.keepalive_conf = float(
             self.det_cfg.get("keepalive_conf_threshold", 0.2)
         )
         self.buffer_seconds = float(cfg.get("buffer_seconds", 5))
-        # NOBODY TEES OFF IMMEDIATELY. The trigger fires when a person
-        # dwells in the tee box, but from there it is a tee peg, a
-        # glove, a couple of waggles -- ten seconds at the very fastest
-        # and usually twenty or more. Recording that is a pile of bytes
-        # to compress and push over a cellular link for footage nobody
-        # will ever watch. So the trigger arms the session and the
-        # recording starts this many seconds later, pre-roll and all.
-        # An operator Capture from the Cameras page ignores it: that
-        # click means "record now".
+        # ── NO LONGER HONOURED ON THE TEE ───────────────────────────
+        #
+        # It held the recording back on the reasoning that "nobody tees
+        # off immediately": the trigger fires when a person dwells in
+        # the tee box, and from there it is a tee peg, a glove and a
+        # couple of waggles -- ten seconds at the fastest, usually
+        # twenty. True of a player who WALKS UP to the tee.
+        #
+        # Not true of a group already standing on it, which is most of
+        # a par 3 with a group waiting. The dwell is met the moment
+        # detection starts watching them and the first player can be
+        # over the ball already, so the hold was spent on the shot
+        # rather than on the faff. And because it doubled as
+        # `not_before` it also trimmed the clip's reach backwards --
+        # on a copy rig those seconds are already written to the
+        # segment ring, so it was discarding footage we were holding.
+        #
+        # STILL READ, so a rig that sets it is told it is ignored
+        # rather than left wondering why its clips grew. The GREEN
+        # keeps its own hold: that one waits because the ball has not
+        # arrived yet, which is a different reason and still a good
+        # one.
         self.record_delay = float(cfg.get("record_delay_seconds", 10))
+        if self.record_delay > 0:
+            log.info(
+                "record_delay_seconds=%.0f is set but is no longer "
+                "honoured on a tee — the clip starts at the trigger, "
+                "pre-roll and all, so the first player of a group "
+                "already on the tee is not missed. The setting can be "
+                "removed from config.yaml.",
+                self.record_delay,
+            )
         # Runaway-safety cap. A normal session ends when the tee box
         # has been empty for no_person_timeout_seconds; this cap is
         # only ever hit if the detector misclassifies something (eg a
@@ -2112,28 +2211,37 @@ class TeeAgent:
                             "and nothing is uploaded", session_id,
                         )
                     else:
-                        # LET THEM GET SET. The event is armed (the green
-                        # is already recording off the same trigger); the
-                        # tee just does not start rolling yet. An
-                        # operator Capture is exempt -- that click means
-                        # record now.
+                        # ── NO HOLD. THE CLIP STARTS AT THE TRIGGER ──
+                        #
+                        # This used to sleep `record_delay_seconds`
+                        # before recording, on the reasoning that "a
+                        # golfer needs at least that long to tee up":
+                        # a tee peg, a glove, a look down the fairway
+                        # and a couple of waggles, ten seconds at the
+                        # very fastest. True of a player who WALKS UP
+                        # to the tee, which is the case it was written
+                        # for.
+                        #
+                        # It is not true of a group already standing
+                        # there. The dwell is satisfied the moment
+                        # detection starts watching them, and the first
+                        # player can be over the ball already -- so the
+                        # ten seconds were spent on the shot instead of
+                        # on the faff. #2099 opens with a golfer who
+                        # has already hit.
+                        #
+                        # It cost more than the lead-in, too: the hold
+                        # was also `not_before`, which trims the clip's
+                        # reach backwards. On a copy rig those seconds
+                        # are ALREADY on disk in the segment ring --
+                        # the hold was throwing away footage we were
+                        # holding, to save a few seconds of upload.
+                        #
+                        # `record_delay_seconds` is read at startup
+                        # only to say it is being ignored, so a rig
+                        # that still sets it is told rather than left
+                        # wondering why its clips grew.
                         _not_before = None
-                        if pending_secs is None and self.record_delay > 0:
-                            log.info(
-                                "holding %.0fs before recording — a golfer "
-                                "needs at least that long to tee up",
-                                self.record_delay,
-                            )
-                            _not_before = time.time() + self.record_delay
-                            while (
-                                not self.stopping.is_set()
-                                and time.time() < _not_before
-                            ):
-                                time.sleep(
-                                    min(0.2, max(0.0, _not_before - time.time()))
-                                )
-                            if self.stopping.is_set():
-                                break
                         # WHICH ENGINE RECORDS THIS SWING. The copy
                         # engine is asked whether it is ready BEFORE the
                         # clip is committed to it: an unhealthy ring
@@ -2290,7 +2398,11 @@ class TeeAgent:
         it can notice the agent shutting down promptly.
         """
         state = {"last_seen": time.time(), "next_detect": 0.0,
-                 "polls": 0, "in_roi": 0, "no_frames": 0}
+                 "polls": 0, "in_roi": 0, "no_frames": 0,
+                 # Seen on the deck but not on a tee: the sightings
+                 # this policy now keeps a clip alive for and does not
+                 # attribute to a zone.
+                 "on_deck": 0}
 
         def _stop(now: float):
             if now < state["next_detect"]:
@@ -2327,6 +2439,14 @@ class TeeAgent:
                 getattr(detector, "last_height", 0.0) or 0.0)
             with self._roi_lock:
                 _roi = self.roi
+            # THE FRAME'S OWN WIDTH, where there is one. The pad is
+            # scaled by it, and the suites here stub a frame as a bare
+            # object() -- a fixture that cannot answer must not be able
+            # to end a recording.
+            try:
+                _fw = int(snap[-1][1].shape[1])
+            except Exception:  # noqa: BLE001
+                _fw = 0
             if stance is not None and _in_roi(
                     stance, _roi, self._last_height, self.body_frac):
                 state["in_roi"] += 1
@@ -2369,6 +2489,27 @@ class TeeAgent:
                         self._zone_of(stance, _roi),
                         _sx, _sy))
                 return None
+            # ── STILL ON THE DECK, JUST NOT ON A TEE ────────────────
+            #
+            # A pace outside every zone is still somebody standing on
+            # the tee, and ending their group's clip because they moved
+            # aside is the fault this is here for. See `deck_roi`.
+            #
+            # IT KEEPS THE CLIP ALIVE AND NOTHING ELSE. The sighting
+            # list above stays strict, because it answers a different
+            # question -- "was anybody on the BACK tee when that crack
+            # happened" -- and the audio trigger cuts on the answer. A
+            # sighting with no zone to its name would be read as a
+            # player on whichever tee the fallback picks, which is how
+            # a struck ball gets attributed to a tee nobody was on.
+            if stance is not None:
+                _deck = deck_roi(_roi, self._last_height, _fw,
+                                 self.keepalive_pad_bodies)
+                if _deck is not None and _in_roi(
+                        stance, _deck, self._last_height, self.body_frac):
+                    state["on_deck"] += 1
+                    state["last_seen"] = now
+                    return None
             if now - state["last_seen"] >= no_person_timeout:
                 return "no_person"
             return None
@@ -2394,6 +2535,13 @@ class TeeAgent:
         # THE HOLD APPLIES TO THE PRE-ROLL TOO. The buffer has been
         # filling throughout the wait, so keeping it would put the very
         # seconds we decided not to record at the front of the clip.
+        #
+        # UNREACHABLE FROM THE DWELL NOW -- the tee stopped holding, so
+        # `not_before` arrives as None and nothing is trimmed. Kept
+        # because the parameter is still the seam an operator Capture
+        # with a fixed length would use, and because deleting it would
+        # leave the reasoning above nowhere when somebody asks why the
+        # clips start where they do.
         # Drop everything older than the start line -- but never all of
         # it: the writer needs a frame to size itself from, and the last
         # couple are the freshest picture there is.

@@ -236,6 +236,26 @@ detection:
   # the cap at 12s just as it does at 30s. It ends the clip in the
   # gaps, which is where most of the 120 seconds was being spent.
   no_person_timeout_seconds: 12
+  # HOW FAR OUTSIDE A ZONE STILL COUNTS AS BEING ON THE TEE, for the
+  # purpose of KEEPING A CLIP ALIVE only -- as a fraction of the
+  # detected person's own height, which is the one thing in frame
+  # whose size tracks distance from the camera.
+  #
+  # The zones are drawn tight on purpose, one box per tee, because a
+  # rectangle spanning both also holds the path between them and
+  # somebody walking it is a recording nobody asked for. That
+  # tightness then decided when a clip ENDED, which nobody chose: a
+  # golfer who steps a pace right to let his partner play leaves every
+  # zone, and `no_person_timeout_seconds` later the clip ends with
+  # four people standing in frame. On #2099 the second swing landed
+  # four seconds after the last in-zone sighting.
+  #
+  # So the keep-alive asks a wider question than the trigger -- the
+  # union of every zone plus this much slack. Starting a clip is
+  # unchanged and still strict. 0 restores the old behaviour exactly.
+  # The pad is clamped to between 2% and 10% of the frame width, so a
+  # bad height reading cannot turn this into "anybody in frame".
+  keepalive_pad_bodies: 0.5
   # HOW MUCH OF A PERSON HAS TO BE IN A ZONE, measured up from their
   # feet. 0 is the feet alone; 1.0 is any part of them.
   #
@@ -290,6 +310,18 @@ buffer_seconds: 5
 # here rather than buffer_seconds before it. Raise it if your groups are
 # slower; lower it if you ever see a swing clipped at the front. An
 # operator Capture from the Cameras page ignores it entirely.
+# NO LONGER HONOURED ON A TEE. Kept so a rig that still sets it reads
+# as configured rather than as broken; the tee logs once at startup
+# that it is ignoring it. The green still holds -- that one waits
+# because the ball has not arrived yet.
+#
+# IT WAS WRITTEN FOR A PLAYER WHO WALKS UP. A group already standing
+# on the tee meets the dwell the moment detection starts watching them
+# and the first of them can be over the ball already, so the hold was
+# spent on the shot instead of on the tee peg and the waggles. #2099
+# opens with a golfer who has already hit. It doubled as `not_before`,
+# which trimmed the clip's reach backwards too -- and on a copy rig
+# those seconds are already on disk in the segment ring.
 record_delay_seconds: 10
 
 # A SAFETY RAIL — but it was briefly the clip length, and the history
