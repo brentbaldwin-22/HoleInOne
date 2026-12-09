@@ -28,6 +28,7 @@ logs what it removed instead of doing it silently.
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 import time
 from datetime import datetime, timedelta
@@ -238,8 +239,33 @@ def sweep_clips(
     days: int | None = None,
     dry_run: bool = True,
     clips_dir: Path | None = None,
+    when_free_below_gb: float | None = None,
 ) -> dict:
     """Delete raw footage older than `days` that nothing points at.
+
+    ONLY WHEN THE SPACE IS WANTED. The horizon used to run flat: a
+    file older than `days` was deleted whether or not anything needed
+    the room. That is the wrong shape for a golf course, and the
+    owner is the one who spotted it -- "if we are in the winter and we
+    have few swings over a 14 day period and we are not needing to
+    free space, we wouldn't, correct?" Correct, and it did.
+
+    An empty winter disk would still have thrown away a fortnight-old
+    practice swing with thirty-eight gigabytes free, for nothing. The
+    deletion here is PERMANENT (see the module docstring -- there is
+    no bucket behind this deployment to rehydrate from), so doing it
+    without a reason is not a tidy default, it is a loss.
+
+    So the horizon is now a response to pressure, not a calendar.
+    Above `when_free_below_gb` the sweep does nothing at all and says
+    so; below it the age rule applies as before. Age still decides
+    WHAT goes -- only the free space decides WHETHER anything does.
+    `sweep_to_headroom` remains the harder backstop underneath, for a
+    disk that is tight even after everything old has gone.
+
+    Pass 0 to sweep on age alone, which is what the admin endpoint's
+    manual "free space" button wants: somebody pressing that has
+    already decided they want the room.
 
     Returns a report whether or not it deleted anything, so the admin
     endpoint can show the operator exactly what a real run would remove
@@ -267,6 +293,30 @@ def sweep_clips(
     if not directory.is_dir():
         report["skipped"] = f"no such directory: {directory}"
         return report
+
+    # ── IS THE ROOM WANTED? ───────────────────────────────────────
+    _gate = (settings.clip_retention_age_free_gb
+             if when_free_below_gb is None else when_free_below_gb)
+    report["when_free_below_gb"] = _gate
+    if _gate > 0:
+        try:
+            _free_gb = shutil.disk_usage(directory).free / 1e9
+        except OSError as exc:
+            # A DISK WE CANNOT MEASURE IS NOT A DISK WE DELETE FROM.
+            # Falling through to the age rule here would restore the
+            # exact behaviour this gate exists to remove, on the one
+            # occasion nobody could see it happen.
+            report["skipped"] = f"could not read free space: {exc}"
+            log.warning("retention: %s", report["skipped"])
+            return report
+        report["free_gb"] = round(_free_gb, 2)
+        if _free_gb >= _gate:
+            report["skipped"] = (
+                f"{_free_gb:.2f} GB free is at or above the {_gate:.2f} GB "
+                f"mark, so nothing is aged out: the room is not wanted"
+            )
+            log.info("retention: %s", report["skipped"])
+            return report
 
     keep = protected_names(db)
     report["protected_by_db"] = len(keep)

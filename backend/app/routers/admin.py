@@ -23255,10 +23255,19 @@ def run_clip_retention(
     DRY RUN BY DEFAULT, and deliberately so: there is no object-storage
     mirror behind this deployment, so a file deleted here is gone. Call
     with ?dry_run=false once the sample reads the way you expect.
+
+    THE FREE-SPACE GATE DOES NOT APPLY HERE. The background sweeper
+    only ages footage out when the room is actually wanted, so a quiet
+    winter does not quietly delete a fortnight-old practice swing off
+    a disk that is 90% empty. But somebody pressing "Free space" on
+    the Storage card has already decided they want the room, and a
+    button that answered "nothing to do, you have plenty free" would
+    be refusing the thing it was pressed for.
     """
     from ..services import retention
 
-    return retention.sweep_clips(db, days=days, dry_run=dry_run)
+    return retention.sweep_clips(db, days=days, dry_run=dry_run,
+                                 when_free_below_gb=0)
 
 
 @router.post("/storage/headroom")

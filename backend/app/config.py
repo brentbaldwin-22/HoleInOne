@@ -370,6 +370,20 @@ class Settings(BaseSettings):
     # When free space is under this, the sweeper keeps deleting the
     # OLDEST unprotected raw footage -- ignoring the horizon -- until
     # it is satisfied. 0 turns that off and leaves age alone in charge.
+    # ── WHEN THE AGE HORIZON IS ALLOWED TO ACT ───────────────────
+    #
+    # Above this much free space the horizon above does NOTHING: no
+    # footage is aged out, however old it is, because nothing needs
+    # the room. Below it, `clip_retention_days` applies as it always
+    # did, and `clip_retention_min_free_gb` below is the harder
+    # backstop under that.
+    #
+    # The point is a quiet season. A winter fortnight with a handful
+    # of swings used to age out footage from a 90%-empty disk for no
+    # reason at all, and deletion here cannot be undone. Set to 0 to
+    # go back to a flat calendar horizon.
+    clip_retention_age_free_gb: float = 15.0
+
     clip_retention_min_free_gb: float = 3.0
     # Never sweep footage younger than this, whatever the free space.
     # A disk at 100% is exactly when clips are being written, and an
