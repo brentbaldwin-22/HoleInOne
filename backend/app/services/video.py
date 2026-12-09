@@ -89,6 +89,15 @@ CLIP_SECONDS_TEE_ONLY_AFTER_IMPACT: float = 6.0  # post-impact duration when gre
 SEEK_PAD_SEC = 5.0
 
 
+# HOW LITTLE FREE SPACE MEANS "DO NOT BOTHER". Deliberately small --
+# this is not a retention policy and must not start refusing work on a
+# disk the retention sweeper is still happy with (its floor is
+# settings.clip_retention_min_free_gb). It is the point past which a
+# cut is going to fail anyway, and failing before ffmpeg runs is the
+# only way the operator gets told why in their own terms.
+_CUT_MIN_FREE_BYTES = 250 * 1024 * 1024
+
+
 def cut_segment(
     input_path: Path,
     output_path: Path,
@@ -137,6 +146,35 @@ def cut_segment(
         log.warning("ffmpeg missing; cannot cut %s", input_path)
         return False
     duration = max(0.1, float(end_sec) - float(start_sec))
+    # ── IS THERE ANYWHERE TO PUT IT? ──────────────────────────────
+    #
+    # ASKED BEFORE FFMPEG, because afterwards it is somebody else's
+    # sentence about a file handle. A full disk is the single most
+    # likely reason a cut fails on this deployment -- it is why the
+    # retention service exists, it took the 20 GB disk down on
+    # 2026-10-24, and it took the 42 GB one down on 2026-12-09, where
+    # it reached the operator as "ffmpeg could not cut the tee angle"
+    # on every clip they touched. The Storage card said "100% used"
+    # the whole time, on a different page, and nothing connected the
+    # two for them.
+    #
+    # ffmpeg's own "No space left on device" now comes back too (see
+    # below), but it arrives as a half-written file and a line from
+    # the muxer. This says it in the operator's terms, before any
+    # work is done, and names the control that fixes it.
+    try:
+        _free = shutil.disk_usage(output_path.parent).free
+    except OSError:
+        _free = None
+    if _free is not None and _free < _CUT_MIN_FREE_BYTES:
+        msg = ("the disk is full: %.2f GB free. Clear space on the "
+               "Storage card (Clear cached images first -- those are "
+               "rebuilt on demand and cost nothing to lose) and try "
+               "again." % (_free / 1e9))
+        log.warning("refusing to cut %s: %s", input_path, msg)
+        if why is not None:
+            why.append(msg)
+        return False
     if fast:
         # Fast seek: -ss before -i jumps to nearest keyframe without
         # decoding, then -c copy streams bytes through.

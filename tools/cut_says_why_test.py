@@ -114,6 +114,46 @@ try:
     ok_("...and clamps the window to the recording",
         "end = min(end, _dur)" in _pf0)
 
+    # ── A FULL DISK IS SAID IN THE OPERATOR'S TERMS ───────────────
+    #
+    # What #2182 actually was. The Storage card read "100% used --
+    # writes are failing or about to" the whole time, on a different
+    # page, and the cutting room said "ffmpeg could not cut the tee
+    # angle" on every clip. Nothing connected the two.
+    import app.services.video as V  # noqa: E402
+    _real = V.shutil.disk_usage
+
+    class _Usage:
+        total, used = 42_090_000_000, 42_090_000_000
+        free = 10_000_000          # 0.01 GB
+
+    V.shutil.disk_usage = lambda _p: _Usage()
+    try:
+        _w = []
+        _full = cut_segment(GOOD, TMP / "e.mp4", 5.0, 12.0, fast=True, why=_w)
+    finally:
+        V.shutil.disk_usage = _real
+    ok_("a cut onto a full disk fails", _full is False)
+    ok_("...before ffmpeg runs, so no half file is left",
+        not (TMP / "e.mp4").exists())
+    ok_("...and says the disk is full in words, not ffmpeg's",
+        _w and "disk is full" in _w[0], "got %r" % (_w,))
+    ok_("...and names the control that fixes it",
+        _w and "Storage card" in _w[0] and "cached images" in _w[0],
+        "got %r" % (_w,))
+    ok_("...and reports how little is left",
+        _w and "0.01 GB" in _w[0], "got %r" % (_w,))
+    # IT MUST NOT BECOME A RETENTION POLICY. A threshold anywhere near
+    # the sweeper's floor would start refusing work on a disk the
+    # sweeper is perfectly happy with.
+    from app.config import settings as _st  # noqa: E402
+    ok_("the refusal threshold sits well below the sweeper's floor",
+        V._CUT_MIN_FREE_BYTES < _st.clip_retention_min_free_gb * 1e9 / 4,
+        "%.2f GB vs a %.1f GB floor"
+        % (V._CUT_MIN_FREE_BYTES / 1e9, _st.clip_retention_min_free_gb))
+    ok_("a disk with room is not refused",
+        cut_segment(GOOD, TMP / "f.mp4", 5.0, 12.0, fast=True) is True)
+
     # ── THE ENDPOINT PUTS IT ON THE CARD ──────────────────────────
     _pf = (ROOT / "backend" / "app" / "routers" /
            "production_flow.py").read_text()
