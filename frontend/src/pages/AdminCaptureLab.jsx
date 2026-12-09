@@ -39,6 +39,16 @@ function relEpoch(sec) {
   return `${Math.round(s / 3600)}h ago`;
 }
 
+// DOES THE CAMERA AGREE WITH THE CONFIG about how long a segment is?
+// A quarter is well inside ordinary GOV jitter and well under the 2x
+// that a mismatched camera gives.
+function segMismatch(ring) {
+  const m = Number(ring?.segment_seconds_measured);
+  const c = Number(ring?.segment_seconds);
+  if (!(m > 0) || !(c > 0)) return false;
+  return Math.abs(m - c) > c * 0.25;
+}
+
 export default function AdminCaptureLab() {
   const [adminPassword, setAdminPassword] = useState(
     () => localStorage.getItem(ADMIN_PW_STORAGE) || "",
@@ -209,9 +219,22 @@ export default function AdminCaptureLab() {
                             + `${ring.seconds_span}s covered`
                           : `${ring.segments ?? 0} segments · ${mb(ring.bytes_held)}`}
                         bad={!!ring.losing} />
+                  {/* THE MEASURED LENGTH, NOT THE SETTING. The two
+                      disagree whenever the camera's GOV does not match
+                      `copy_segment_seconds`, and `-segment_time` is a
+                      LOWER bound under -c:v copy, so the camera wins.
+                      The ring has carried both numbers since it was
+                      written and nothing ever showed them: on 9 Dec a
+                      2s-GOV green read its real boundaries as holes
+                      for a morning. */}
                   <Stat label="segment size"
-                        value={`${ring.segment_seconds ?? "—"}s`}
-                        sub={`window ${ring.window_seconds ?? "—"}s`} />
+                        value={`${ring.segment_seconds_measured
+                          ?? ring.segment_seconds ?? "—"}s`}
+                        sub={segMismatch(ring)
+                          ? `camera's GOV — config says `
+                            + `${ring.segment_seconds}s`
+                          : `window ${ring.window_seconds ?? "—"}s`}
+                        bad={segMismatch(ring)} />
                   <Stat label="clips cut"
                         value={ring.clips_extracted ?? 0}
                         sub={ring.clips_failed

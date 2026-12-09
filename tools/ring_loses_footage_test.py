@@ -340,6 +340,67 @@ ok_("a 2s camera genuinely dropping a third is still caught",
 ok_("...measured at its real 2s unit",
     C.segment_unit(_gov2_lossy, 1.0) == 2.0)
 
+# ── 10d. AND THE RIG SAYS SO, instead of knowing it quietly ─────────
+#
+# `status()` has carried both the configured and the measured segment
+# length since it was written, with a comment reading "a gap between
+# them is the rig telling you its copy_segment_seconds no longer
+# matches its camera". Nothing logged it and no card showed it, so the
+# rig told nobody -- and on 9 Dec a 2s-GOV green counted its own
+# boundaries as holes for a morning while the number that would have
+# ended it in one line sat in a dict.
+import logging  # noqa: E402
+
+_seen = []
+
+
+class _Catch(logging.Handler):
+    def emit(self, rec):
+        _seen.append(rec.getMessage())
+
+
+_h = _Catch()
+C.log.addHandler(_h)
+try:
+    _r = ring_with([float(i) * 2.0 for i in range(20)], unit=1.0,
+                   window=600.0)
+finally:
+    C.log.removeHandler(_h)
+_said = [m for m in _seen if "copy_segment_seconds" in m]
+ok_("a 2s camera under a 1s setting is called out", len(_said) == 1,
+    "%d lines mentioned it" % len(_said))
+if _said:
+    ok_("...with both numbers in the line",
+        "2.00" in _said[0] and "1.00" in _said[0], _said[0][:90])
+    ok_("...and says which one wins",
+        "LOWER" in _said[0] or "lower" in _said[0], _said[0][:90])
+
+_seen.clear()
+C.log.addHandler(_h)
+try:
+    _r2 = ring_with(clean(20), unit=1.0, window=600.0)
+finally:
+    C.log.removeHandler(_h)
+ok_("a camera that DOES match says nothing",
+    not [m for m in _seen if "copy_segment_seconds" in m], _seen[:2])
+
+_seen.clear()
+C.log.addHandler(_h)
+try:
+    for _ in range(4):
+        _r._measure(_r.segments(include_current=True))
+finally:
+    C.log.removeHandler(_h)
+ok_("...and the mismatch is said ONCE, not every sweep",
+    not [m for m in _seen if "copy_segment_seconds" in m],
+    "a warning every half second is a warning nobody reads")
+
+_lab = (ROOT / "frontend" / "src" / "pages"
+        / "AdminCaptureLab.jsx").read_text()
+ok_("the card shows the measured length, not the setting",
+    "ring.segment_seconds_measured" in _lab)
+ok_("...and flags the two disagreeing", "segMismatch(ring)" in _lab)
+
 # ── 11. the status tells the truth about what is held ────────────────
 st = ring_with(holed(60, [5, 9, 14, 21, 27, 33, 40, 44, 50, 55])).status()
 ok_("seconds_held counts the segments, not the span",

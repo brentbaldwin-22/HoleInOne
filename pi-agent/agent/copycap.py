@@ -123,6 +123,9 @@ _LOSS_COOLDOWN = 120.0
 # could not be restarted out of trouble in the morning may be fine
 # after lunch.
 _LOSS_GIVE_UP = 3
+# Below this many segments the measured length is not worth comparing
+# to the setting: a ring with three files in it is still filling.
+MIN_UNMATCHED_SAMPLE = 8
 
 
 def _scrub(text: str) -> str:
@@ -352,6 +355,7 @@ class SegmentRing:
         # A stream that died and a stream that kept arriving while
         # losing a fifth of itself are different faults wanting
         # different cures, and one total cannot tell them apart.
+        self._unmatched_logged = False
         self._loss_restarts = 0
         self._loss_restart_at = 0.0
         self._loss_gave_up = False
@@ -525,7 +529,41 @@ class SegmentRing:
         _st = [t for t in (_seg_start(q) for q in segs) if t is not None]
         if len(_st) >= 2:
             self._seg_len = segment_unit(_st, self.segment_seconds)
+            self._say_if_unmatched(len(_st))
         return self._seg_len
+
+    def _say_if_unmatched(self, n_samples: int) -> None:
+        """Say once when the camera's GOV is not what the config says.
+
+        THE RING HAS ALWAYS KNOWN AND NEVER SAID. `status()` has
+        carried both numbers since it was written, with a comment
+        reading "a gap between them is the rig telling you its
+        `copy_segment_seconds` no longer matches its camera" -- and
+        nothing logged it and no card showed it, so the rig told
+        nobody.
+
+        It cost 9 Dec. The green's GOV is 2s against a 1s setting;
+        every clip report counted its real boundaries as holes and the
+        ring tore itself down every two minutes on the strength of it.
+        One line would have ended that in a minute, and the line was
+        one `if` away the whole time.
+        """
+        if self._unmatched_logged or n_samples < MIN_UNMATCHED_SAMPLE:
+            return
+        _cfg = float(self.segment_seconds)
+        if _cfg <= 0 or abs(self._seg_len - _cfg) <= _cfg * 0.25:
+            return
+        self._unmatched_logged = True
+        log.warning(
+            "copycap: this camera's segments measure %.2fs but "
+            "copy_segment_seconds is %.2f — `-segment_time` is a LOWER "
+            "bound under -c:v copy, so the camera's GOV is what you "
+            "get. Clip starts are quantised to %.0fs, not %.0f. Set "
+            "the camera's GOV to %.0fs, or copy_segment_seconds to "
+            "%.2f so the two agree.",
+            self._seg_len, _cfg, self._seg_len, _cfg, _cfg,
+            self._seg_len,
+        )
 
     def _recent_loss(self, segs=None) -> tuple[float, int, float]:
         """(seconds missing, holes, span judged) over the recent past.
