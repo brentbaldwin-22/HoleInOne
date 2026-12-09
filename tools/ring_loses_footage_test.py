@@ -292,6 +292,54 @@ ok_("...and not mistaken for a clean 2s camera",
     miss / span > C._LOSS_FRAC, "%.3f" % (miss / span))
 ok_("...and it restarts", worst._losing() is True)
 
+# ── 10c. THE GREEN, 9 DEC: A 2s GOV READ AS 1s ──────────────────────
+#
+# Every judgement that morning read the same: 28-29s missing in 28-29
+# holes of 57-59s, 49%, from 07:00 until it was found. That is not
+# loss. It is one second present, one second missing, alternating --
+# which is exactly a 2-second GOV whose unit has been measured as one
+# second, on a camera the Cameras card showed delivering a clean 60
+# fps.
+#
+# `segment_unit` took the MINIMUM spacing. The reasoning holds for
+# holes, which only make gaps larger, and fails for everything else
+# that makes one gap short: a restart join, an agent restart whose
+# ring still holds the last run's segments, one irregular GOV. Any
+# single one of those decided the answer for a 185-second listing.
+#
+# AND THE LOSS WATCH MADE IT SELF-SUSTAINING. A false reading
+# restarted the ring, the restart left another short join, and the
+# join was the evidence for the next false reading. The first one
+# fired twenty seconds after a clean start, poisoned by the previous
+# run's leftovers.
+_gov2 = [float(i) * 2.0 for i in range(30)]
+ok_("a clean 2s-GOV ring measures 2s", C.segment_unit(_gov2, 1.0) == 2.0)
+ok_("...and reports no holes", C.gap_map(_gov2, 1.0) == [])
+# The shape that broke it: one short join among thirty good spacings.
+_joined = [0.0, 1.0] + [1.0 + i * 2.0 for i in range(1, 30)]
+ok_("test_one_short_join_does_not_decide_the_segment_length",
+    C.segment_unit(_joined, 1.0) == 2.0,
+    "measured %s -- a single restart join poisoning a 185s listing is "
+    "what cost the green a morning" % C.segment_unit(_joined, 1.0))
+ok_("...so a 2s camera with a restart join still reports no loss",
+    C.gap_map(_joined, 1.0) == [], C.gap_map(_joined, 1.0))
+# And the ring, end to end, on that shape.
+_r = ring_with(_joined, unit=1.0, window=600.0,
+               child_started_at=_joined[0] - 1.0)
+_miss, _holes, _span = _r._recent_loss()
+ok_("...and the live watch sees nothing to restart for",
+    (_miss, _holes) == (0.0, 0), "%s missing in %s holes" % (_miss, _holes))
+ok_("...so the ring is left alone", _r._losing() is False)
+# REAL LOSS ON THAT SAME CAMERA IS STILL FOUND. The median only moves
+# if most segments go missing, and a third going missing is the case
+# this has to catch.
+_gov2_lossy = [t for i, t in enumerate(_gov2) if i % 3]
+ok_("a 2s camera genuinely dropping a third is still caught",
+    len(C.gap_map(_gov2_lossy, 1.0)) >= 8,
+    C.gap_map(_gov2_lossy, 1.0))
+ok_("...measured at its real 2s unit",
+    C.segment_unit(_gov2_lossy, 1.0) == 2.0)
+
 # ── 11. the status tells the truth about what is held ────────────────
 st = ring_with(holed(60, [5, 9, 14, 21, 27, 33, 40, 44, 50, 55])).status()
 ok_("seconds_held counts the segments, not the span",

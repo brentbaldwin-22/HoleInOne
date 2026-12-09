@@ -166,12 +166,35 @@ def segment_unit(starts: "list[float]", configured: float) -> float:
     the smallest spacing observed is the segment length. That needs no
     configuration to be right, and it is right per recording rather
     than per deployment.
+
+    THE MEDIAN, NOT THE MINIMUM, AND THAT IS THE SECOND CORRECTION.
+    The reasoning above is sound about HOLES and wrong about
+    everything else that can make one spacing short: a restart join,
+    an agent restart whose ring still holds the last run's segments,
+    one irregular GOV. `min` lets any single one of those decide the
+    answer for the whole listing, and the listing is 185 seconds long.
+
+    On the green, 9 Dec, that cost a morning. Its GOV is 2s -- the
+    very camera #2074 was about -- so every real boundary measured
+    1.0s of "hole" the moment the unit read 1.0 instead of 2.0: 28
+    holes in 59 seconds, 49%, on a camera delivering a clean 60 fps.
+    The loss watch then restarted the ring, the restart left another
+    short join, and the false reading sustained itself every two
+    minutes from 07:00 until it was found.
+
+    A median cannot be moved by a minority of short spacings, and it
+    is still the segment length whenever most segments arrive -- which
+    is the case the unit has to be right for. It gives up the ability
+    to measure a stream losing MORE than half its segments uniformly;
+    that case reads as a longer segment, and the delivery meter on the
+    Cameras card is what catches it.
     """
     steps = [starts[i] - starts[i - 1] for i in range(1, len(starts))]
     steps = [s for s in steps if s > 0]
     if not steps:
         return float(configured)
-    return min(steps)
+    steps.sort()
+    return steps[len(steps) // 2]
 
 
 def gap_map(starts: "list[float]", segment_seconds: float,
