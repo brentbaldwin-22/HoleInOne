@@ -150,12 +150,34 @@ check("...and the file says what that costs",
 print("\n2. the green half is trimmed whichever way it ends")
 check("the default run", A.D3_GREEN_SEC, 6.0)
 check("a landing the operator marked", A.LANDING_TAIL_SEC, 1.0)
-check("the span of a plotted comet", A.D3_GREEN_TAIL_SEC, 1.0)
-# A FLOOR AND A CEILING STAY WHERE THEY WERE. They are not part of
-# the shape: one stops a cut reading as a glitch, the other catches a
-# wrong number in a saved track.
+# ── THE COMET TAIL LEFT THIS SHAPE, ON PURPOSE (#2164) ────────────
+#
+# This line used to read 1.0 beside the other two, because all three
+# were "how long after the end of the thing we are watching". That
+# grouping was wrong, and the stills on #2164 are why: the other two
+# end at a moment the clip has SHOWN, and a plotted comet ends at
+# TOUCHDOWN, which on a ball that releases is the middle of the shot.
+# Trimming it with its neighbours cut four seconds of rollout off.
+#
+# So it is no longer part of this shape and is not checked here --
+# `rollout_tail_test.py` owns it. What IS checked is that it left:
+# pinning it at 1.0 here is what would silently put the bug back.
+check("the span of a plotted comet is no longer trimmed like the rest",
+      A.D3_GREEN_TAIL_SEC > 1.0, True)
+# A FLOOR STAYS WHERE IT WAS -- it is not part of the shape; it stops
+# a cut reading as a glitch.
 check("the floor is untouched", A.D3_MIN_GREEN_SEC, 1.0)
-check("the ceiling is untouched", A.D3_MAX_GREEN_SEC, 12.0)
+# THE CEILING MOVED WITH THE TAIL AND HAD TO. Every rule but this one
+# lengthens, so a tail that can ask for seven seconds past touchdown
+# walks straight into the cap -- and a cap that bites a real rollout
+# is the same bug again with a different owner. It still catches what
+# it was put there to catch: a wrong number in a saved track, which
+# once produced a 47-second clip of a six-second shot.
+check("the ceiling clears a plotted descent plus its tail",
+      A.D3_MAX_GREEN_SEC >= A.D3_GREEN_TAIL_SEC + A.D3_LANDING_HOLD_SEC + 4.0,
+      True)
+check("...and still catches a nonsense track", A.D3_MAX_GREEN_SEC <= 20.0,
+      True)
 
 print("\n3. which adds up to the twelve seconds asked for")
 # The tee half runs from the pre-roll to the cutover, and the cutover

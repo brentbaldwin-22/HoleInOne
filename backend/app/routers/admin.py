@@ -12153,6 +12153,33 @@ def _apply_distance_plate(db, row, clip, final, slot, rep=None,
     # somebody had marked the pin the clip was still encoded twice.
     # "ffmpeg overlay 46.3s x2" on #2027, which is half that run.
     _stamp = stamp or _stamp_distance_plate
+    # ── THE GRAPHIC IS OFF; THE MEASUREMENT IS NOT ─────────────────
+    #
+    # Turned off at the owner's request -- "get rid of the distance to
+    # the pin graphic for now, we can fine tune that later" -- and
+    # turned off HERE, at the drawing, rather than at the two call
+    # sites, for two reasons.
+    #
+    # ONE: there are three stamping branches above, and the switch has
+    # to be in front of all three or it is not a switch.
+    #
+    # TWO, and this is the whole point: the number is still measured,
+    # still written to clip.distance_from_pin_feet, still logged, and
+    # still reported in rep["distances"]. Only the panel is gone. Gate
+    # the CALL instead and the yardage silently stops being recorded
+    # on every clip produced from now on, and nobody finds out until
+    # somebody asks the database a question it can no longer answer.
+    #
+    # The no-op returns True because to every branch above True means
+    # "the plate is handled, keep going and record the number" -- and
+    # it does not fill the caller's collector, so plate_text stays
+    # None, no panel is composited, and (see intro_overlay's tail,
+    # which is set only when a panel image exists) no still frame is
+    # appended to hold it on screen. Dropping the freeze is not a side
+    # effect here; on #2164 the freeze WAS the bug.
+    if not D3_DISTANCE_PLATE:
+        def _stamp(_path, _text, rest_at_sec=None):
+            return True
     try:
         from ..services import ctp as _ctp
 
@@ -40289,6 +40316,15 @@ D3_POST_TRACER_SEC = 0.0     # tee tail after the tracer line stops
 # about THIS ball, and the ball arriving is the thing the cut is
 # about.
 D3_CUTOVER_LEAD_SEC = 1.5
+# ── THE DISTANCE-TO-THE-PIN PANEL: OFF ────────────────────────────
+#
+# False draws no panel on a produced clip. The distance is still
+# measured and still stored on the clip; see _apply_distance_plate for
+# why the switch lives at the drawing and not at the call.
+#
+# Flip to True to get it back.
+D3_DISTANCE_PLATE = False
+
 D3_LANDING_HOLD_SEC = 0.4    # tee tail after the ball touches down
 D3_MAX_EXTRA_TEE_SEC = 8.0   # ...but never hold on the tee this much longer
 # HOW MUCH GREEN RUNS BEFORE THE BALL LANDS. The tee half is cut at the
@@ -40371,7 +40407,32 @@ D3_MIN_BRIDGE_SEC = 0.35
 # operator marked, or the span of a plotted comet -- and trimming one
 # would make the same shot twelve seconds or fourteen depending on
 # which parts of it had been marked by hand.
-D3_GREEN_TAIL_SEC = 1.0
+# ── 1.0 -> 7.0, BECAUSE A PLOTTED DESCENT ENDS AT TOUCHDOWN ───────
+#
+# This is how long the clip runs past the LAST POINT THE OPERATOR
+# PLOTTED, and the thing nobody had said out loud is that a descent
+# chain is plotted to where the ball lands -- not to where it stops.
+# A ball that lands on the front of a green and releases runs for
+# seconds after the last dot, and the clip was ending 1.4s after it.
+#
+# #2164 swing 1002, measured off the stills: plotted to touchdown at
+# about 5.5s, so the live picture ended at 5.5 + 0.4 + 1.0 = 6.9s and
+# froze. The ball rolled until about 12. Six of the shot's twelve
+# seconds were the part nobody saw.
+#
+# 7.0 clears that with about a second of the ball at rest. It is a
+# blunt number and it is deliberately blunt: the rollout is the one
+# part of the shot whose length nothing in the produce knows, because
+# the chain stops before it starts. An operator who wants it tighter
+# sets an end frame, which beats this.
+D3_GREEN_TAIL_SEC = 7.0
+
+# ...AND THE TAIL WHEN SOMEBODY ALREADY CHOSE THE END. Here the comet
+# rule is not guessing at a rollout, it is only refusing to cut the
+# descent off mid-fall, and half a second past touchdown does that.
+# Using the figure above instead would overrule nearly every end frame
+# an operator could set, which is not a default, it is a veto.
+D3_COMET_MIN_TAIL_SEC = 0.5
 # ── BACK TO 6.0, BECAUSE THE CUTOVER RULE CHANGED UNDER IT ─────────
 #
 # This went 6.0 -> 5.5 -> 5.0 while the tee half was being reckoned
@@ -40398,7 +40459,13 @@ D3_MIN_GREEN_SEC = 1.0
 # saved track produced a 47-second clip of a six-second shot. A ball
 # lands, holds and is done; twelve seconds is past generous for that,
 # and a clip that wants more than that is reporting a bug, not a shot.
-D3_MAX_GREEN_SEC = 12.0
+# RAISED WITH THE TAIL. 12.0 was past generous for a ball that lands
+# and holds; it is not generous for one that lands and releases, and
+# the tail above can now legitimately ask for 13-14s. The cap is here
+# to catch a BUG -- one wrong number in a saved track once produced a
+# 47-second clip of a six-second shot -- and 16 still catches that
+# while letting a long rollout through.
+D3_MAX_GREEN_SEC = 16.0
 # How long the clip runs past the landing when the operator marked one.
 # Long enough to see the ball settle, short enough that it does not sit
 # on an empty green. The wizard mirrors this so its copy matches the cut.
@@ -41996,8 +42063,15 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     tee_video_dur = _want_dur
 
             _green_sec = D3_GREEN_SEC
+            # DID A PERSON CHOOSE THE END? The rollout buffer below is
+            # generous on purpose, and a generous default must not
+            # overrule somebody who looked at the clip and said "stop
+            # here". Tracked rather than inferred from `_green_sec`,
+            # which by then cannot be told apart from the default.
+            _operator_end = False
             if end_green_sec is not None and green_path is not None:
                 _want = float(end_green_sec) - _g_start
+                _operator_end = True
                 if _want < D3_MIN_GREEN_SEC:
                     log.warning(
                         "d3 produce: swing %s end frame is %.2fs after the "
@@ -42016,23 +42090,105 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # frame the operator set BEFORE plotting a descent is not a
             # decision to hide the descent; it is an older answer to a
             # different question.
+            #
+            # ── WHY THERE ARE TWO TAILS ────────────────────────────
+            #
+            # A DESCENT CHAIN IS PLOTTED TO TOUCHDOWN, NOT TO REST.
+            # That is the whole of #2164: the last dot is where the
+            # ball hit the green, the clip ended a beat after the last
+            # dot, and a ball that lands on the front and releases is
+            # still moving for seconds after that. Nothing in the
+            # produce knows how long, because the measurement everyone
+            # plots STOPS BEFORE THE ROLLOUT STARTS. So when no person
+            # has said where to stop, hold on well past touchdown and
+            # let a short clip be slightly long rather than cut the
+            # best part off.
+            #
+            # But when a person HAS said where to stop, the same
+            # generous number would silently overrule them on nearly
+            # every swing -- it is larger than most end frames anyone
+            # would set. So their end frame stands, and the comet rule
+            # drops to the small tail it needs to do its actual job,
+            # which is only ever "do not cut the descent off".
+            #
+            # An end frame that lands BEFORE touchdown is not a
+            # judgement about the rollout at all, so it gets the full
+            # buffer too: that is the old-answer case the note above
+            # describes.
             if _comet_span is not None:
-                _need = (_comet_span[1] + D3_LANDING_HOLD_SEC
-                         + D3_GREEN_TAIL_SEC) - _g_start
+                _touchdown = _comet_span[1] + D3_LANDING_HOLD_SEC
+                _keeps_descent = _operator_end and (
+                    _green_sec + _g_start >= _touchdown - 0.01)
+                _tail = (D3_COMET_MIN_TAIL_SEC if _keeps_descent
+                         else D3_GREEN_TAIL_SEC)
+                _need = (_touchdown + _tail) - _g_start
                 if _need > _green_sec:
                     log.info(
                         "d3 produce: swing %s green side %.2fs -> %.2fs so "
-                        "the plotted descent (%.2fs..%.2fs) is inside it",
+                        "the plotted descent (%.2fs..%.2fs) is inside it, "
+                        "with a %.1fs tail past touchdown (%s)",
                         i, _green_sec, _need, _comet_span[0], _comet_span[1],
+                        _tail,
+                        "the operator set the end, so just enough not to "
+                        "clip the descent" if _keeps_descent
+                        else "nobody set an end past touchdown, so the full "
+                             "rollout buffer",
                     )
                     _green_sec = _need
 
-            # The one rule that shortens. Everything above lengthens.
+            # ── IS THE FOOTAGE EVEN THERE? ─────────────────────────
+            #
+            # Every rule above decides how much green the clip WANTS.
+            # Nothing until now asked whether the green recording holds
+            # it. `green_dur` goes straight to the one-pass, ffmpeg
+            # reads to the end of the file and stops, exits zero, and
+            # the clip ships short -- which looks exactly like the
+            # policy having chosen that length. This project has been
+            # bitten by that shape of failure often enough to name it.
+            #
+            # It did not matter much at a 1.0s tail. At 7.0s it will:
+            # asking for seven seconds past touchdown asks the GREEN
+            # RIG for them, and if its stop policy let go of the ball
+            # first, no produce-side number can conjure them back. So
+            # say which of the two cut the rollout off, every time,
+            # because the fixes are in different repositories.
+            if green_path is not None:
+                _g_have = float(
+                    (probe_video_info(green_path) or {}).get("duration")
+                    or 0.0)
+                if _g_have > 0.0:
+                    _g_room = max(0.0, _g_have - _g_start)
+                    if _green_sec > _g_room + 0.01:
+                        log.warning(
+                            "d3 produce: swing %s wants %.2fs of green from "
+                            "%.2fs but the green recording is only %.2fs "
+                            "long — %.2fs short. Trimmed to %.2fs. THE "
+                            "CLIP WILL END BEFORE THE BALL DOES if it was "
+                            "still rolling: this is the green rig stopping "
+                            "too early, not the produce choosing to stop.",
+                            i, _green_sec, _g_start, _g_have,
+                            _green_sec - _g_room, _g_room,
+                        )
+                        out.setdefault("green_short", []).append({
+                            "swing": int(_slot),
+                            "wanted_sec": round(_green_sec, 2),
+                            "available_sec": round(_g_room, 2),
+                            "green_duration_sec": round(_g_have, 2),
+                        })
+                        _green_sec = _g_room
+
+            # The one rule that shortens on purpose. Everything above
+            # lengthens (the trim just above is not a choice, it is the
+            # file running out).
             if _green_sec > D3_MAX_GREEN_SEC:
                 log.warning(
                     "d3 produce: swing %s green side asked for %.2fs — "
-                    "capped at %.1fs. Something upstream is wrong: a clip "
-                    "of a ball landing does not need that long.",
+                    "capped at %.1fs. A ball that lands and releases can "
+                    "legitimately need ten-plus seconds, which is why this "
+                    "cap moved up with the tail; past it, something "
+                    "upstream is wrong. One bad frame number in a saved "
+                    "track once produced a 47-second clip of a "
+                    "six-second shot.",
                     i, _green_sec, D3_MAX_GREEN_SEC,
                 )
                 _green_sec = D3_MAX_GREEN_SEC
