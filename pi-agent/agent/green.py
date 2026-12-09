@@ -62,15 +62,34 @@ class GreenAgent:
         self.client = BackendClient(cfg["backend_url"], cfg["auth_token"])
         self.cam_cfg = cfg.get("camera", {})
         self.buffer_seconds = float(cfg.get("buffer_seconds", 5))
-        # SAME HOLD AS THE TEE, and for the same reason: the trigger
-        # says a golfer has walked onto the tee box, not that anyone is
-        # about to hit. Nothing reaches the green for another twenty
-        # seconds at least, so the front of the clip was pure cost. The
-        # green measures the hold from when the trigger REACHES it,
-        # which is a long-poll return away from the tee's own start
-        # line — close enough that both halves begin together, and the
-        # backend aligns the cut on wall clock regardless.
+        # ── NO LONGER HONOURED HERE EITHER ──────────────────────────
+        #
+        # It was the SAME HOLD AS THE TEE and right for the same
+        # reason: the trigger says a golfer has walked onto the tee
+        # box, not that anyone is about to hit, and nothing reaches
+        # the green for twenty seconds at least. It worked because
+        # BOTH halves held — they started together and the pair lined
+        # up.
+        #
+        # The tee stopped holding, because a group already standing on
+        # it can be over the ball when the dwell completes. That left
+        # this one alone: the tee opens at trigger-5s and the green at
+        # trigger+5s, fifteen seconds apart, which reads on the cards
+        # as a green short of footage it never lost — and leaves a
+        # fast swing landing about three seconds inside this window.
+        #
+        # STILL READ, so a rig that sets it is told it is ignored
+        # rather than left wondering why its green clips grew.
         self.record_delay = float(cfg.get("record_delay_seconds", 10))
+        if self.record_delay > 0:
+            log.info(
+                "record_delay_seconds=%.0f is set but is no longer "
+                "honoured on a green — the clip starts when the trigger "
+                "reaches it, pre-roll and all, so a group that hits "
+                "straight away is not landing before the camera rolls. "
+                "The setting can be removed from config.yaml.",
+                self.record_delay,
+            )
         # Runaway-safety cap — recording normally ends on the tee's
         # /event-stop signal, this only kicks in if the signal never
         # arrives. 10 min handles a slow foursome.
@@ -294,20 +313,35 @@ class GreenAgent:
                     except Exception as exc:  # noqa: BLE001
                         log.warning("could not cut at the impact (%s) — "
                                     "falling back to recording", exc)
+                # ── NO HOLD. THE GREEN ROLLS FROM THE TRIGGER ────────
+                #
+                # It used to sleep `record_delay_seconds` on the
+                # reasoning that "the ball is not coming this way yet"
+                # -- true, and it was the right call while the TEE
+                # held for the same ten seconds. The two cancelled:
+                # both halves started together and the pair lined up.
+                #
+                # The tee stopped holding, because a group already
+                # standing on it can be over the ball when the dwell
+                # completes and the hold was being spent on the shot.
+                # That left this one alone on its side of the pair,
+                # and the asymmetry is the whole of it: the tee clip
+                # now opens at trigger-5s and the green at trigger+5s,
+                # fifteen seconds apart, which reads on the cards as
+                # the green being short of footage it never lost.
+                #
+                # Worse than cosmetic. The same group that made the
+                # tee's hold wrong hits within a second or two of the
+                # trigger, and a seven-second flight then lands about
+                # three seconds inside this window. It works today. It
+                # is three seconds from not working, for a saving of
+                # ten seconds of green footage per clip.
+                #
+                # The runaway cap and the tee's stop signal still end
+                # the recording; only the wait at the front is gone.
+                # `record_delay_seconds` is read at startup to say it
+                # is ignored, as on the tee.
                 _not_before = None
-                if self.record_delay > 0:
-                    log.info(
-                        "holding %.0fs before recording — the ball is not "
-                        "coming this way yet", self.record_delay,
-                    )
-                    _not_before = time.time() + self.record_delay
-                    while (
-                        not self.stopping.is_set()
-                        and time.time() < _not_before
-                    ):
-                        time.sleep(min(0.2, max(0.0, _not_before - time.time())))
-                    if self.stopping.is_set():
-                        break
                 self._record_and_upload(session_id, not_before=_not_before)
         finally:
             self.stopping.set()

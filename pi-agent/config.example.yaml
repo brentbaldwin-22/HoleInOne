@@ -357,10 +357,18 @@ buffer_seconds: 5
 # here rather than buffer_seconds before it. Raise it if your groups are
 # slower; lower it if you ever see a swing clipped at the front. An
 # operator Capture from the Cameras page ignores it entirely.
-# NO LONGER HONOURED ON A TEE. Kept so a rig that still sets it reads
-# as configured rather than as broken; the tee logs once at startup
-# that it is ignoring it. The green still holds -- that one waits
-# because the ball has not arrived yet.
+# NO LONGER HONOURED, ON EITHER ROLE. Kept so a rig that still sets
+# it reads as configured rather than as broken; both halves log once
+# at startup that they are ignoring it.
+#
+# THE GREEN WAS LEFT HOLDING FOR A DAY AND THAT WAS THE MISTAKE. Its
+# hold was right for the same reason as the tee's -- the ball is not
+# coming this way yet -- and it WORKED because both halves held: they
+# started together and the pair lined up. Dropping only the tee's
+# left the two fifteen seconds apart, which reads on the cards as a
+# green short of footage it never lost, and leaves a group that hits
+# straight away landing about three seconds inside the green's
+# window. Symmetry was doing more work here than either number was.
 #
 # IT WAS WRITTEN FOR A PLAYER WHO WALKS UP. A group already standing
 # on the tee meets the dwell the moment detection starts watching them

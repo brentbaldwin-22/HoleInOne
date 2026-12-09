@@ -272,9 +272,26 @@ ok_("...and nothing sleeps the record delay away",
 ok_("...while the setting is still read, to say it is ignored",
     'cfg.get("record_delay_seconds"' in src
     and "no longer " in src and "honoured on a tee" in src)
+# ── 5b. AND NEITHER DOES THE GREEN ──────────────────────────────────
+#
+# Its hold was right for the same reason as the tee's, and it worked
+# because BOTH halves held: they started together and the pair lined
+# up. Dropping only the tee's left them fifteen seconds apart -- the
+# tee opening at trigger-5s and the green at trigger+5s -- which
+# reads as a green short of footage it never lost, and leaves a group
+# that hits straight away landing about three seconds inside the
+# green's window. The asymmetry was the fault, not either number.
 _green = (ROOT / "pi-agent" / "agent" / "green.py").read_text()
-ok_("the GREEN keeps its hold — it waits for the ball, not for a golfer",
-    "_not_before = time.time() + self.record_delay" in _green)
+ok_("test_the_green_does_not_hold_either",
+    "_not_before = time.time() + self.record_delay" not in _green,
+    "the tee and the green have to start together or the pair drifts")
+ok_("...and nothing sleeps it away there",
+    "holding %.0fs before recording" not in _green)
+ok_("...while the setting is still read, to say it is ignored",
+    'cfg.get("record_delay_seconds"' in _green
+    and "no longer " in _green and "honoured on a green" in _green)
+ok_("the green still stops on the tee's signal and its own cap",
+    "max_clip_seconds" in _green and "_record_and_upload" in _green)
 
 print()
 print("%s  %d check(s)%s"
