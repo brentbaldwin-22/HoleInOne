@@ -2466,18 +2466,27 @@ def flow_manual_cut(upload_id: int, payload: dict = Body(default={}),
     _green_name = "flowcut-%s-green.mp4" % _tok
 
     _tee_ok = _green_ok = False
+    # WHAT FFMPEG ACTUALLY SAID. See cut_segment: this used to be
+    # thrown away, and the operator was left with a bare "could not
+    # cut" for a half-uploaded source, a full disk and a window past
+    # the end of the file alike.
+    _tee_why: list = []
     try:
         _tee_ok = bool(cut_segment(src, _sub / _tee_name, start, end,
-                                   fast=True))
+                                   fast=True, why=_tee_why))
     except Exception as exc:  # noqa: BLE001
         log.warning("flow: manual tee cut %s of %s failed: %s",
                     idx, row.id, exc)
+        _tee_why.append(str(exc))
     if not _tee_ok:
         # NOTHING RECORDED WITHOUT A FILE. A cut row whose tee angle
         # does not exist shows up in the stage as a cut that cannot be
         # opened or produced, and the operator has no way to tell it
         # from one that merely has not finished.
-        raise HTTPException(500, "ffmpeg could not cut the tee angle")
+        raise HTTPException(
+            500, "ffmpeg could not cut the tee angle at %.1f-%.1fs: %s"
+                 % (start, end,
+                    _tee_why[0] if _tee_why else "no reason reported"))
     if _green_src is not None:
         # THE SAME OFFSET THE LISTENER'S CUTS GET. A mark made by hand
         # is a tee-clock instant like any other.

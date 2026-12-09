@@ -52,9 +52,15 @@ _listen = inspect.getsource(F.flow_run) if hasattr(F, "flow_run") else ""
 _src = (ROOT / "backend/app/routers/production_flow.py").read_text()
 
 print("\n1. both angles of a hand cut are stream copies")
+# MATCHED ON WHAT IT MEANS, NOT ON ITS WHITESPACE. This pinned the
+# call's exact line wrapping, so adding an argument to it -- `why=`,
+# which carries the reason a failed cut gives the operator -- read as
+# the cut having stopped being a stream copy. A test that breaks when
+# a line is re-wrapped is reporting on the formatter.
+_tee_call = _manual[_manual.find("cut_segment(src, _sub / _tee_name"):][:240]
 check("the tee cut is fast-seek",
-      "cut_segment(src, _sub / _tee_name, start, end,\n"
-      "                                   fast=True)" in _manual)
+      _tee_call.startswith("cut_segment(src, _sub / _tee_name")
+      and "fast=True" in _tee_call)
 check("...and so is the green", "_ga, _gb, fast=True" in _manual)
 check("nothing re-encodes a preview any more",
       "MANUAL_SEEK_PAD_SEC" not in _manual)

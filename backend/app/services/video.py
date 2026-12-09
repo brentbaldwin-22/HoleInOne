@@ -96,6 +96,7 @@ def cut_segment(
     end_sec: float,
     fast: bool = False,
     seek_pad_sec: float | None = None,
+    why: "list | None" = None,
 ) -> bool:
     """Cut a [start_sec, end_sec] window out of input_path into a new MP4.
 
@@ -178,13 +179,59 @@ def cut_segment(
                 "-ss", str(float(start_sec)),
                 *_enc,
             ]
+    # ── WHY IT FAILED, KEPT ───────────────────────────────────────
+    #
+    # BOTH FAILURE PATHS USED TO THROW THE REASON AWAY. One logged the
+    # command and the exit code, which says a cut failed and nothing
+    # about why; ffmpeg's own sentence went to the server's stderr,
+    # detached from the request that caused it. The other -- ffmpeg
+    # exiting ZERO and writing an empty file, which is what a damaged
+    # or half-uploaded source actually does -- returned False with no
+    # log at all.
+    #
+    # The operator got "ffmpeg could not cut the tee angle" either
+    # way. That sentence is a category, not a diagnosis: a source that
+    # never finished uploading, a disk with nothing left on it and a
+    # window past the end of the file are three different problems
+    # with three different fixes, and this told them apart for nobody.
+    # #2182, where the only honest answer to "why am I getting this
+    # all of a sudden" was that the code had not kept it.
+    #
+    # `why` is an out-parameter because every one of the seventeen
+    # callers reads this as a bool and must keep doing so. A caller
+    # that wants the sentence passes a list; the rest are unchanged
+    # and get it in the log either way.
+    def _why(msg: str) -> None:
+        log.warning("ffmpeg cut failed for %s (%.2f-%.2fs): %s",
+                    input_path, float(start_sec), float(end_sec), msg)
+        if why is not None:
+            why.append(msg)
+
     try:
-        subprocess.run(cmd, check=True, timeout=600)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-        log.warning("ffmpeg cut failed for %s: %s", input_path, exc)
+        r = subprocess.run(cmd, timeout=600, capture_output=True)
+    except subprocess.TimeoutExpired:
+        _why("ffmpeg timed out after 600s")
+        output_path.unlink(missing_ok=True)
+        return False
+    _err = (r.stderr or b"").decode("utf-8", "replace").strip()
+    if r.returncode != 0:
+        # ffmpeg's LAST line is the one that names the cause; the
+        # earlier ones are usually the demuxer narrating its way there.
+        _last = _err.splitlines()[-1] if _err else ""
+        _why(_last or ("ffmpeg exited %d with nothing to say"
+                       % r.returncode))
         output_path.unlink(missing_ok=True)
         return False
     if not output_path.exists() or output_path.stat().st_size == 0:
+        # EXIT ZERO AND AN EMPTY FILE. The shape this project keeps
+        # being bitten by: a failure that reads like a result. Usually
+        # a source whose data stops before the window asked for --
+        # the container still declares its full length, so nothing
+        # upstream notices -- or a full disk.
+        _why(_err.splitlines()[-1] if _err else
+             "ffmpeg wrote no frames and reported no error: the source "
+             "probably has no data in this window (a short or damaged "
+             "upload), or the disk is full")
         output_path.unlink(missing_ok=True)
         return False
     return True
