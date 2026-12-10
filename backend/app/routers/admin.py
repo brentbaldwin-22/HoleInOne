@@ -12330,6 +12330,17 @@ def _apply_distance_plate(db, row, clip, final, slot, rep=None,
 # before the landing made a 47-second clip out of a six-second shot.
 D3_MAX_COMET_SEC = 3.0
 
+# THE SAME BOUND FOR A FLIGHT SOMEBODY DREW, set where no real one
+# reaches it. The green view's arc tool draws from the tee box to the
+# first plotted descent point, which on a long par 4 is most of the
+# ball's time in the air -- seconds, not the sub-second a FALL takes.
+# Bounding those at D3_MAX_COMET_SEC would discard the drawing and say
+# so only in the log.
+#
+# It is still bounded, because an unbounded list is how the 47-second
+# clip happened. Nothing stops a bug asking for a minute of arc.
+D3_MAX_DRAWN_COMET_SEC = 15.0
+
 
 def _saved_green_track(row, slot: int, fps: float | None = None):
     """The descent this swing's operator plotted by hand, or None.
@@ -12397,8 +12408,45 @@ def _saved_green_track(row, slot: int, fps: float | None = None):
                        else max(int(p["frame"]) for p in _t))
         except (TypeError, ValueError):
             _anchor = max(int(p["frame"]) for p in _t)
+        # ── A DRAWN ARC IS NOT A STRAY POINT ──────────────────────
+        #
+        # The budget below is about points NOBODY MEANT: a gull, another
+        # shot's descent, a search prepending to the chain, a point that
+        # outlived a re-produce. That is the whole case for it, and it
+        # is a good one.
+        #
+        # It is not a case against a flight somebody drew. The green
+        # view's arc tool exists because the ball enters that frame
+        # small, fast and against the sky -- a descent there is
+        # routinely three or four dots where the tee side has forty --
+        # so an operator marks the tee box and draws the rest. That
+        # curve is seconds long BY CONSTRUCTION, and measuring it
+        # against a budget written for accidents would have thrown most
+        # of it away and logged the loss at info level, where nobody
+        # looking at the clip would ever find it.
+        #
+        # So the budget applies to what it was written for. Drawn
+        # points carry `drawn` and are kept, bounded only by a limit
+        # loose enough that no real flight meets it -- a runaway here
+        # cannot inflate the clip the way a stray point used to,
+        # because the green half has its own cap and its own footage
+        # clamp downstream, both of which warn.
         _budget = int(round(D3_MAX_COMET_SEC * (fps or 30.0)))
-        _keep = [p for p in _t if int(p["frame"]) >= _anchor - _budget]
+        _drawn_budget = int(round(D3_MAX_DRAWN_COMET_SEC * (fps or 30.0)))
+        def _in_window(p):
+            _f = int(p["frame"])
+            if p.get("drawn"):
+                return _f >= _anchor - _drawn_budget
+            return _f >= _anchor - _budget
+        _keep = [p for p in _t if _in_window(p)]
+        _n_drawn = sum(1 for p in _keep if p.get("drawn"))
+        if _n_drawn:
+            log.info(
+                "green track for swing %s: %d of %d points were drawn by "
+                "hand on the green view; the %.1fs descent budget does not "
+                "apply to those.",
+                slot, _n_drawn, len(_keep), D3_MAX_COMET_SEC,
+            )
         if len(_keep) < len(_t):
             log.info(
                 "green track for swing %s: dropped %d point(s) more than "
@@ -13524,6 +13572,65 @@ def _map_landing_to_tee(db, row, spot, green_size=None, tee_size=None,
     return [round(pt[0], 1), round(pt[1], 1)], None
 
 
+@router.post("/long-uploads/{upload_id}/tee-spot")
+def save_tee_spot(
+    upload_id: int,
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+):
+    """Remember where the golfer hits from, in green-camera pixels.
+
+    Body: {"green": [x, y]} — or null to forget it.
+
+    This is the far anchor of the green view's arc tool: the operator
+    marks the tee box once in the green picture and every swing on the
+    hole can draw its flight back to it.
+
+    STORED LIKE THE PIN, BUT WITHOUT ITS HISTORY, and the difference is
+    the point. A flagstick is a fact about the hole ON THE DAY -- it
+    moves every morning, so the pin keeps dated entries and a swing
+    from Tuesday gets Tuesday's. A tee box does not move. One value per
+    hole, until somebody repoints the camera, at which point marking it
+    again is the correction.
+
+    IT DOES NOT NEED A GREEN→TEE MAPPING, which is why this is not a
+    branch of save_hole_pin. The pin has to be carried into the tee
+    frame to aim a tracer, so it refuses without a calibration; this is
+    a position in the green picture and nothing else, and refusing it
+    for want of a calibration would withhold the arc tool from exactly
+    the uncalibrated holes that have no other way to draw a flight.
+    """
+    row = db.get(LongVideoUpload, upload_id)
+    if not row:
+        raise HTTPException(404, "long upload not found")
+    course, hole, vm = _view_map_for(db, row)
+    if course is None:
+        raise HTTPException(409, "this upload is not attached to a course")
+    _key, _legacy, _ = _view_map_key(db, row)
+    _all = dict(course.view_maps or {})
+    # THE SAME SLOT THE MAPPING WAS READ FROM -- see save_hole_pin, which
+    # learned this the hard way: writing under the new key while the
+    # read resolves to a legacy record saves successfully and reads back
+    # empty for ever.
+    if _key not in _all and _legacy is not None and _legacy in _all:
+        _key = _legacy
+    _vm = dict(vm or {})
+    _g = payload.get("green")
+    if _g is None:
+        _vm.pop("tee_spot_green", None)
+    else:
+        try:
+            _vm["tee_spot_green"] = [float(_g[0]), float(_g[1])]
+        except (TypeError, ValueError, IndexError):
+            raise HTTPException(400, "the tee spot must be an [x, y] pair")
+    _all[_key] = _vm
+    course.view_maps = _all
+    db.commit()
+    log.info("tee spot for hole %s: %s", hole, _vm.get("tee_spot_green"))
+    return {"ok": True, "hole": hole,
+            "tee_spot_green": _vm.get("tee_spot_green")}
+
+
 @router.get("/long-uploads/{upload_id}/view-map")
 def get_upload_view_map(upload_id: int, db: Session = Depends(get_db)):
     """The green→tee mapping in force for this upload's hole."""
@@ -13545,6 +13652,11 @@ def get_upload_view_map(upload_id: int, db: Session = Depends(get_db)):
         "hole": hole,
         "view_map": vm,
         "pin_green": (_pin_e or {}).get("green"),
+        # WHERE THE GOLFER HITS FROM, in green-camera pixels, for the
+        # green view's arc tool. Unlike the pin this has no history and
+        # wants none: a flagstick moves every morning, a tee box does
+        # not. One value per hole until somebody moves the camera.
+        "tee_spot_green": (vm or {}).get("tee_spot_green"),
         "pin_effective_at": (_pin_e or {}).get("effective_at"),
         "pin_note": _pin_why,
         "n_pins": len(_pin_entries(vm)),

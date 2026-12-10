@@ -120,6 +120,9 @@ export class Boundary extends Component {
   }
 }
 import { parseApiDate } from "../time.js";
+import {
+  descentHeading, smoothApex, greenArcFrames, arcSeconds as greenArcSeconds,
+} from "./greenArc.js";
 import { ViewMapModal } from "../components/ViewMapModal.jsx";
 import { D3TeeBox } from "../components/TeeBoxEditor.jsx";
 import { GateTuning } from "../components/GateTuning.jsx";
@@ -2965,6 +2968,27 @@ export function ClickToPlotModal({
   // through the calibration rather than stored, so re-calibrating the
   // hole corrects the flag too instead of leaving a stale coordinate.
   const [pinGreen, setPinGreen] = useState(null);   // {x, y}
+  // ── THE GREEN VIEW'S ARC ────────────────────────────────────────
+  //
+  // `teeSpotGreen` is where the golfer hits from, in GREEN pixels: the
+  // far anchor of the arc, a fact about the hole rather than the
+  // swing, loaded with the flag and saved the same way.
+  //
+  // `gArcFrames` is which frames of `greenMarks` the drawing owns, so
+  // that re-drawing replaces its own curve and clearing takes the
+  // curve without taking the operator's plotted descent with it. The
+  // tee side learned this one the hard way.
+  const [teeSpotGreen, setTeeSpotGreen] = useState(null);  // {x, y}
+  const [gArcApex, setGArcApex] = useState(null);          // {x, y}
+  const [gArcFrames, setGArcFrames] = useState([]);
+  const [gArcNote, setGArcNote] = useState(null);
+  // HOW MUCH OF THE DRAWN FLIGHT TO KEEP. null is all of it. See
+  // greenArc.js: the shape always comes from the whole flight, but
+  // the produce cuts to the green camera on the chain's earliest
+  // point, so emitting all of it moves that cut by the same amount.
+  // Right for a green-only replay, wrong for "draw the descent more".
+  const [gArcKeep, setGArcKeep] = useState(1.5);
+  const [placeTeeSpot, setPlaceTeeSpot] = useState(false);
   const [pinTee, setPinTee] = useState(null);       // {x, y}, derived
   const [pinNote, setPinNote] = useState(null);
   // ONE-CLICK PLACEMENT, only for what is not there yet. Once a thing
@@ -3096,8 +3120,16 @@ export function ClickToPlotModal({
         // upload's capture time. `view_map.pin_green` is the newest one
         // on record -- right for a swing shot today, wrong for one shot
         // before the last time the flag moved.
+        if (!live) return;
+        // THE TEE SPOT COMES BACK FIRST, and on its own `if`. It was
+        // inside the flag's early return, which meant a hole with no
+        // flag marked -- the normal state of an uncalibrated hole --
+        // silently had no arc tool either, for a reason nothing on
+        // screen would have explained.
+        const ts = vm?.tee_spot_green ?? vm?.view_map?.tee_spot_green;
+        if (ts) setTeeSpotGreen({ x: Math.round(ts[0]), y: Math.round(ts[1]) });
         const g = vm?.pin_green ?? vm?.view_map?.pin_green;
-        if (!live || !g) return;
+        if (!g) return;
         setPinGreen({ x: Math.round(g[0]), y: Math.round(g[1]) });
         if (vm?.pin_note) setPinNote(vm.pin_note);
       } catch { /* no mapping yet: the flag simply has nowhere to be */ }
@@ -3138,6 +3170,22 @@ export function ClickToPlotModal({
         : (out?.reason || "flag saved for this hole"));
     } catch (e) {
       setPinNote(e?.message || String(e));
+    }
+  }
+
+  async function setTeeSpotFromGreen(pt) {
+    setTeeSpotGreen(pt);
+    setPlaceTeeSpot(false);
+    try {
+      await api.saveTeeSpot(adminPassword, row.id, { green: [pt.x, pt.y] });
+      setGArcNote("tee spot saved for this hole");
+    } catch (e) {
+      // SAVED ON SCREEN, NOT ON THE SERVER. The point stays where it
+      // was dropped so the arc can be drawn right now, and the note
+      // says it will not be there next time -- which is the one thing
+      // the operator cannot see for themselves.
+      setGArcNote(`tee spot set for this swing only — it did not save: ${
+        e?.message || String(e)}`);
     }
   }
 
@@ -4076,6 +4124,108 @@ export function ClickToPlotModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arcSec, flightParts?.total, flightParts?.ascent, flightParts?.between]);
 
+  // ── THE GREEN VIEW'S ARC ────────────────────────────────────────
+  //
+  // Same gesture as the tee's, pointed at the other camera and running
+  // the other way. The tee draws FORWARD from the last thing seen; the
+  // green draws BACKWARD from the FIRST thing seen, because that is
+  // the direction the missing footage is in: the ball enters the green
+  // frame small, fast and against the sky, so a descent chain is
+  // routinely three or four dots where the tee side has forty.
+  //
+  // It is not an extender. Nothing calls it, no produce reaches it,
+  // and it fills no gap on its own -- an operator marks the tee box,
+  // presses a button and drags a handle, and the curve is theirs the
+  // same way a plotted dot is theirs. "Never extend a tracer past its
+  // last point" is about the RENDERER inventing flight, which this
+  // still never does.
+  const gArcOwned = new Set(gArcFrames);
+  // WHERE THE DRAWING MEETS THE MEASUREMENT: the earliest point the
+  // arc does NOT own. Filtering its own points out is what lets the
+  // arc be re-drawn -- without it the second press would join the
+  // curve to its own first frame and collapse to nothing.
+  const gArcJoin = cometPoints.find((p) => !gArcOwned.has(p.frame)) || null;
+  // The plotted chain alone, for the heading and for its own span.
+  const gPlotted = cometPoints.filter((p) => !gArcOwned.has(p.frame));
+
+  function buildGreenArc(apex = gArcApex) {
+    if (!teeSpotGreen) {
+      setGArcNote("mark where the golfer hits from first — drag the tee "
+        + "spot onto the tee box in this picture");
+      return;
+    }
+    if (!gArcJoin) {
+      setGArcNote("plot at least one descent point first — the arc is "
+        + "drawn to where the ball comes into view, so it needs to know "
+        + "where that is");
+      return;
+    }
+    const gf = Number(row.green_fps) || 0;
+    // THE CHAIN'S OWN SPAN, which is the part of the flight that is
+    // already measured. What is left is what the arc draws.
+    const span = gPlotted.length > 1 && gf > 0
+      ? (gPlotted[gPlotted.length - 1].frame - gPlotted[0].frame) / gf
+      : 0;
+    const secs = greenArcSeconds(
+      flightParts ? flightParts.total : flightUsed, span);
+    const peak = apex
+      || smoothApex(teeSpotGreen, gArcJoin, descentHeading(gPlotted));
+    const out = greenArcFrames({
+      from: teeSpotGreen, to: gArcJoin, apex: peak, fps: gf, seconds: secs,
+      keepSeconds: gArcKeep, frameLo: 0,
+    });
+    if (!out.frames.length) {
+      setGArcNote(out.why || "nothing to draw");
+      return;
+    }
+    setGreenMarks((m) => {
+      const kept = { ...m };
+      // ITS OWN PREVIOUS CURVE GOES, nothing else does. Re-drawing
+      // after a drag must not leave the old one behind, and must not
+      // take the plotted descent with it.
+      for (const f of gArcFrames) delete kept[f];
+      return { ...kept, ...out.points };
+    });
+    setGArcFrames(out.frames);
+    setGArcApex(out.apex);
+    // SAY WHEN IT DID NOT ALL FIT. An arc silently missing its first
+    // second looks exactly like an arc the operator asked to be that
+    // length.
+    const _kept = (out.frames.length / (gf || 1));
+    // THE CUT MOVES WITH IT, and that is the thing an operator cannot
+    // see from the picture. The produce starts the green half at the
+    // chain's earliest point, so this says how far back the clip now
+    // begins -- which is the difference between "a few more descent
+    // dots" and "the whole shot from behind the green".
+    setGArcNote(
+      `drew ${out.frames.length} points over ${_kept.toFixed(1)}s`
+      + `, so the clip now cuts to the green camera ${_kept.toFixed(1)}s `
+      + `before the ball comes into view`
+      + (gArcKeep ? ` (shaped on the full ${secs.toFixed(1)}s flight)` : "")
+      + (out.shortBy > 0.05
+        ? ` — ${out.shortBy.toFixed(1)}s of the flight is before this `
+          + `recording starts, so the curve begins in mid-air`
+        : ""));
+  }
+
+  // A DIFFERENT AMOUNT IS A DIFFERENT CLIP. Leaving the old curve up
+  // under a changed setting shows a cut the operator did not pick.
+  useEffect(() => {
+    if (gArcFrames.length) buildGreenArc(gArcApex);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gArcKeep]);
+
+  function clearGreenArc() {
+    setGreenMarks((m) => {
+      const kept = { ...m };
+      for (const f of gArcFrames) delete kept[f];
+      return kept;
+    });
+    setGArcFrames([]);
+    setGArcApex(null);
+    setGArcNote(null);
+  }
+
   const arcOwned = new Set(arcFrames);
   // THE CHIPS BELOW THE MAP, and how many of them there may be. An
   // arc is one decision; the points placed by hand are many, and each
@@ -4393,8 +4543,20 @@ export function ClickToPlotModal({
                 ? {
                     landing_frame: landing.frame,
                     landing_spot: { x: landing.x, y: landing.y },
+                    // DRAWN POINTS SAY SO. The backend bounds how far
+                    // before the landing a descent may reach, because a
+                    // stray point 39 seconds early once made a
+                    // 47-second clip out of a six-second shot. That
+                    // bound is about points nobody MEANT -- a gull, a
+                    // search prepending, a point that outlived a
+                    // re-produce -- and a hand-drawn arc is the exact
+                    // opposite of that. Marking them is what lets the
+                    // bound keep doing its job without quietly eating
+                    // most of a flight somebody drew on purpose.
                     green_track: cometPoints.length > 1
-                      ? cometPoints : null,
+                      ? cometPoints.map((p) => (gArcOwned.has(p.frame)
+                        ? { ...p, drawn: true } : p))
+                      : null,
                   }
                 : {
                     landing_frame: null,
@@ -5189,6 +5351,20 @@ export function ClickToPlotModal({
                     id: "landing", x: landing.x, y: landing.y, icon: "ball",
                     title: "Where the ball finished. Drag it onto the ball.",
                   }] : []),
+                  // THE ARC'S FAR ANCHOR, and the handle that shapes
+                  // it. Dragged, not armed -- the tee box is a thing in
+                  // the picture, and picking it up and putting it down
+                  // is what an operator means.
+                  ...(teeSpotGreen ? [{
+                    id: "teespot", x: teeSpotGreen.x, y: teeSpotGreen.y,
+                    icon: "ball",
+                    title: "Where the golfer hits from. Drag it onto the tee box — it stays put for every swing on this hole, and the flight is drawn back to it.",
+                  }] : []),
+                  ...(gArcFrames.length && gArcApex ? [{
+                    id: "garcapex", x: gArcApex.x, y: gArcApex.y,
+                    icon: "ball",
+                    title: "The top of the drawn flight. Drag it to change how high the ball went.",
+                  }] : []),
                   ...(pinGreen ? [{
                     id: "pin", x: pinGreen.x, y: pinGreen.y, icon: "flag",
                     title: "The flagstick. Drag it to the BASE of the stick — the tee view follows through the calibration, and it stays put for every swing on this hole.",
@@ -5197,6 +5373,11 @@ export function ClickToPlotModal({
                 onHandleDrag={(id, pt) => {
                   if (!pt) return;
                   if (id === "pin") { setPinGreen(pt); return; }
+                  // The tee spot moves freely while held; it is only
+                  // written to the hole on drop, so a drag across the
+                  // picture does not post a dozen times.
+                  if (id === "teespot") { setTeeSpotGreen(pt); return; }
+                  if (id === "garcapex") { buildGreenArc(pt); return; }
                   // A descent handle carries its own frame in its id.
                   // Without this every drag rewrote the LANDING's
                   // frame, so correcting an early point silently moved
@@ -5212,12 +5393,20 @@ export function ClickToPlotModal({
                 }}
                 onHandleDrop={(id, pt) => {
                   if (id === "pin" && pt) setPinFromGreen(pt);
+                  if (id === "teespot" && pt) {
+                    setTeeSpotFromGreen(pt);
+                    // A MOVED ANCHOR IS A DIFFERENT FLIGHT. Leaving the
+                    // old curve on screen under a new tee spot shows a
+                    // shot nobody drew.
+                    if (gArcFrames.length) buildGreenArc(gArcApex);
+                  }
                   if (id === "landing") setCometReason(null);
                 }}
                 // Nothing placed yet? One click puts it down; after that
                 // it is dragged like everything else.
-                placingBall={placeOnGreen != null}
+                placingBall={placeOnGreen != null || placeTeeSpot}
                 onPlaceBall={(pt) => {
+                  if (placeTeeSpot) { setTeeSpotFromGreen(pt); return; }
                   if (placeOnGreen === "pin") { setPinFromGreen(pt); }
                   else {
                     const f = greenViewFrame ?? green.frame ?? 0;
@@ -5904,10 +6093,105 @@ export function ClickToPlotModal({
                     style={{ width: "100%", marginTop: 3,
                              color: "var(--danger)" }}
                     disabled={!cometPoints.length}
-                    onClick={() => { setGreenMarks({}); setLandingFrameState(null); setCometReason(null); }}
+                    onClick={() => { setGreenMarks({}); setLandingFrameState(null); setCometReason(null); setGArcFrames([]); setGArcApex(null); setGArcNote(null); }}
                     title="Remove every plotted descent point for this swing.">
               ✕ clear descent ({cometPoints.length})
             </button>
+            {/* ── DRAWING THE REST OF THE FLIGHT ──────────────────
+                Under the plotting button, because it is the same job:
+                the ball enters this frame small, fast and against the
+                sky, so a descent is routinely three dots where the tee
+                side has forty, and the rest of the flight happened
+                somewhere the camera could not pick it out.
+
+                NOT AN EXTENDER. It runs when it is pressed and never
+                otherwise; the curve belongs to whoever dragged it. */}
+            <button type="button"
+                    className="ghost small"
+                    style={{ width: "100%", marginTop: 3 }}
+                    disabled={!teeSpotGreen || !gArcJoin}
+                    onClick={() => { setCam("green"); buildGreenArc(); }}
+                    title={!teeSpotGreen
+                      ? "Mark where the golfer hits from first — the tee spot below."
+                      : (!gArcJoin
+                        ? "Plot at least one descent point first: the arc is drawn to where the ball comes into view."
+                        : "Draw the flight from the tee box to your first descent point, one dot per frame. Then drag the apex to set how high it went.")}>
+              {gArcFrames.length
+                ? `◠ redraw the flight (${gArcFrames.length})`
+                : "◠ draw the flight back to the tee"}
+            </button>
+            {gArcFrames.length > 0 && (
+              <button type="button" className="ghost small"
+                      style={{ width: "100%", marginTop: 3,
+                               color: "var(--danger)" }}
+                      onClick={clearGreenArc}
+                      title="Remove the drawn curve. Your plotted descent points stay.">
+                ✕ clear the drawn flight ({gArcFrames.length})
+              </button>
+            )}
+            <div className="row" style={{ gap: 4, marginTop: 4,
+                                          flexWrap: "wrap",
+                                          alignItems: "center" }}>
+              <span className="tiny muted">keep</span>
+              {[["0.75s", 0.75], ["1.5s", 1.5], ["3s", 3], ["all", null]]
+                .map(([lab, v]) => (
+                  <button key={lab} type="button"
+                          className={gArcKeep === v ? "small" : "ghost small"}
+                          style={{ width: "auto", padding: "2px 7px" }}
+                          onClick={() => setGArcKeep(v)}
+                          title={v === null
+                            ? "Keep the whole flight. The clip then cuts to the green camera at the strike — a replay shot entirely from behind the green."
+                            : `Keep the last ${lab} of the flight. The shape is still taken from the whole thing; this is how much of it goes on the clip, and how much earlier the clip cuts to the green camera.`}>
+                    {lab}
+                  </button>
+                ))}
+            </div>
+            {gArcNote && (
+              <div className="tiny muted" style={{ marginTop: 4 }}>
+                {gArcNote}
+              </div>
+            )}
+          </PlotField>
+
+          <PlotField
+            label="Tee spot (green view)" icon="⛳"
+            value={teeSpotGreen
+              ? `${teeSpotGreen.x}, ${teeSpotGreen.y}` : null}
+            accent="#f59e0b"
+            hint="Where the golfer hits from, seen from the green. Belongs to the hole; it stays put from swing to swing."
+          >
+            <div className="tiny muted" style={{ marginBottom: 6 }}>
+              The far end of the drawn flight. A tee box does not move,
+              so this is marked once per hole — unlike the flag, which
+              moves every morning.
+            </div>
+            <button type="button"
+                    className={placeTeeSpot ? "small" : "ghost small"}
+                    style={{ width: "100%" }}
+                    onClick={() => {
+                      setCam("green");
+                      setPlaceTeeSpot((v) => !v);
+                    }}
+                    title="Click the green view where the golfer is hitting from. After that it is dragged like the flag.">
+              {placeTeeSpot
+                ? "⛳ click the green view (press to stop)"
+                : (teeSpotGreen ? "⛳ move the tee spot" : "⛳ mark the tee spot")}
+            </button>
+            {teeSpotGreen && (
+              <button type="button" className="ghost small"
+                      style={{ width: "100%", marginTop: 3,
+                               color: "var(--danger)" }}
+                      onClick={() => {
+                        clearGreenArc();
+                        setTeeSpotGreen(null);
+                        api.saveTeeSpot(adminPassword, row.id, { green: null })
+                          .then(() => setGArcNote("tee spot cleared for this hole"))
+                          .catch((e) => setGArcNote(e?.message || String(e)));
+                      }}
+                      title="Forget the tee spot for this hole. Any drawn flight goes with it.">
+                ✕ clear the tee spot
+              </button>
+            )}
           </PlotField>
 
           <PlotField
