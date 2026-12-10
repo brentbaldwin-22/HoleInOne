@@ -42020,9 +42020,14 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     # `_starts_drawn`: the lead exists to let the eye
                     # find a ball that is not on screen yet, and the
                     # first frame of a drawn arc already has one on it.
-                    _lead = 0.0 if _starts_drawn else D3_DESCENT_LEAD_SEC
+                    # NAMED FOR WHAT IT IS. `_lead` already means the
+                    # audio impact lead in this file, and exactly one
+                    # place is allowed to subtract that one -- a test
+                    # guards it, and caught this.
+                    _descent_lead = (0.0 if _starts_drawn
+                                     else D3_DESCENT_LEAD_SEC)
                     _cutover_green = max(
-                        0.0, float(_descent_first_sec) - _lead)
+                        0.0, float(_descent_first_sec) - _descent_lead)
                     if _starts_drawn:
                         log.info(
                             "d3 produce: swing %s cutting to the green at "
