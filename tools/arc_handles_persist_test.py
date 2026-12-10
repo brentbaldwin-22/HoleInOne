@@ -101,7 +101,7 @@ ok_("...the tee passes one", "arcPreview={arcPreview}" in PAGE)
 ok_("...and so does the green", "arcPreview={gArcPreview}" in PAGE)
 ok_("the preview is sampled off the SAME curve the arc uses",
     "arcAt(arcStart, arcEnd, arcApex, i / 160)" in PAGE
-    and "greenArcAt(teeSpotGreen, gArcJoin, peak, i / 160)" in PAGE,
+    and "greenArcAt(teeSpotGreen, gArcJoin, gArcPeak, i / 160)" in PAGE,
     "a preview drawn from its own maths is a second opinion, not a "
     "preview")
 ok_("it is display only and never saved",
@@ -112,6 +112,35 @@ ok_("the preview is not clipped at the frame edge",
     'overflow: "visible"' in PAGE,
     "a real shot leaves the top of the picture; an arc cut off there "
     "is the shape of a shot that did not")
+
+# ── THE HANDLE IS THERE WHENEVER THE CURVE IS ─────────────────────
+#
+# "I don't see the blue circle on the green view to adjust the arc
+# height?" The faint preview appears as soon as there is a tee spot
+# and a descent to join; the handle waited for the arc to have been
+# DRAWN. So the operator was shown a curve with no handle on it and
+# nothing on screen saying why.
+ok_("one apex value feeds the preview and the handle",
+    "const gArcPeak = (teeSpotGreen && gArcJoin)" in PAGE,
+    "two of them is how a handle comes to sit off the curve it shapes")
+ok_("the preview is drawn through it",
+    "greenArcAt(teeSpotGreen, gArcJoin, gArcPeak, i / 160)" in PAGE)
+ok_("the handle shows whenever there is a curve, not only after a draw",
+    "...(gArcPeak ? [{" in PAGE and "x: gArcPeak.x, y: gArcPeak.y" in PAGE,
+    "gating it on gArcFrames.length is what hid it")
+ok_("...and it is the solved default until somebody drags it",
+    "gArcApex || smoothApex(teeSpotGreen, gArcJoin," in PAGE)
+ok_("dragging it moves the apex whether or not an arc is drawn",
+    "setGArcApex(pt);" in PAGE
+    and "if (gArcFrames.length) buildGreenArc(pt);" in PAGE,
+    "before the draw this has to shape the preview, so that what gets "
+    "drawn is the curve that was being looked at")
+
+# ── AND AN OFF-FRAME HANDLE CAN STILL BE GRABBED ──────────────────
+ok_("a handle past the top edge rides the edge rather than vanishing",
+    "Math.max(h.unclamped ? frameH * 0.02 : 0, h.y)" in PAGE,
+    "the stage clips, so a handle at a negative percentage is one "
+    "that cannot be grabbed back")
 
 # ── THE TWO APEX HANDLES ARE ONE CONTROL ──────────────────────────
 _n_blue = PAGE.count('colour: "#67e8f9", unclamped: true')

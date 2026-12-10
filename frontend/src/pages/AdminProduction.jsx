@@ -4294,14 +4294,19 @@ export function ClickToPlotModal({
   //
   // Drawn from the same from/apex/to as `buildGreenArc`, so the faint
   // line and the solid one are one curve.
+  // THE APEX THE CURVE IS ACTUALLY DRAWN THROUGH, whether the
+  // operator has dragged it or it is still the solved default. One
+  // value, so the faint preview, the blue handle and `buildGreenArc`
+  // cannot disagree about where the top of this flight is.
+  const gArcPeak = (teeSpotGreen && gArcJoin)
+    ? (gArcApex || smoothApex(teeSpotGreen, gArcJoin,
+                              descentHeading(gPlotted)))
+    : null;
   const gArcPreview = (() => {
-    if (!teeSpotGreen || !gArcJoin) return [];
-    const peak = gArcApex
-      || smoothApex(teeSpotGreen, gArcJoin, descentHeading(gPlotted));
-    if (!peak) return [];
+    if (!gArcPeak) return [];
     const out = [];
     for (let i = 0; i <= 160; i += 1) {
-      const q = greenArcAt(teeSpotGreen, gArcJoin, peak, i / 160);
+      const q = greenArcAt(teeSpotGreen, gArcJoin, gArcPeak, i / 160);
       out.push({ x: Math.round(q.x), y: Math.round(q.y) });
     }
     return out;
@@ -5493,8 +5498,22 @@ export function ClickToPlotModal({
                   // other like a control. `unclamped` is what lets it
                   // be dragged above the top of the picture, which is
                   // where the apex of a high shot belongs.
-                  ...(gArcFrames.length && gArcApex ? [{
-                    id: "garcapex", x: gArcApex.x, y: gArcApex.y,
+                  // ── WHENEVER THERE IS A CURVE TO SHAPE ──────
+                  //
+                  // This waited for `gArcFrames.length` -- for the
+                  // arc to have been DRAWN -- while the faint preview
+                  // appears as soon as there is a tee spot and a
+                  // descent to join. So the operator was shown a
+                  // curve with no handle on it and nothing saying
+                  // why. "I don't see the blue circle on the green
+                  // view to adjust the arc height?"
+                  //
+                  // It rides on `gArcPeak`, which is the dragged apex
+                  // when there is one and the solved default when
+                  // there is not, so the handle is always on the
+                  // curve the eye is following.
+                  ...(gArcPeak ? [{
+                    id: "garcapex", x: gArcPeak.x, y: gArcPeak.y,
                     colour: "#67e8f9", unclamped: true,
                     title: "The top of the flight. Drag it to change how high the ball went — up past the top of the frame is fine, and usual: a real shot leaves the picture.",
                   }] : []),
@@ -5510,7 +5529,15 @@ export function ClickToPlotModal({
                   // written to the hole on drop, so a drag across the
                   // picture does not post a dozen times.
                   if (id === "teespot") { setTeeSpotGreen(pt); return; }
-                  if (id === "garcapex") { buildGreenArc(pt); return; }
+                  // THE APEX MOVES EITHER WAY; the drawn points
+                  // follow only when there are some. Before the arc
+                  // is drawn this shapes the preview, so what gets
+                  // drawn is the curve that was being looked at.
+                  if (id === "garcapex") {
+                    setGArcApex(pt);
+                    if (gArcFrames.length) buildGreenArc(pt);
+                    return;
+                  }
                   // A descent handle carries its own frame in its id.
                   // Without this every drag rewrote the LANDING's
                   // frame, so correcting an early point silently moved
