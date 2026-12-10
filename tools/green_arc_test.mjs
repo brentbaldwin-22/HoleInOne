@@ -17,7 +17,8 @@
 
 import { readFileSync } from "node:fs";
 import {
-  descentHeading, arcAt, liftedApex, smoothApex, greenArcFrames, arcSeconds,
+  descentHeading, descentSpeed, arcAt, liftedApex, smoothApex,
+  greenArcFrames, arcSeconds, MAX_DRAWN_DESCENT_SEC,
 } from "../frontend/src/pages/greenArc.js";
 
 const FAIL = [];
@@ -93,17 +94,28 @@ ok_("no heading falls back to the plausible shape, not to a crash",
 
 // ── THE FRAMES ────────────────────────────────────────────────────
 ok_("one point per frame, no gaps",
-    rS.frames.length === TO.frame - rS.startFrame
-    && rS.frames.every((f, i) => f === rS.startFrame + i));
+    rS.frames.length > 0
+    && rS.frames.every((f, i) => f === rS.frames[0] + i));
 ok_("...and every frame actually carries a point",
     rS.frames.every((f) => rS.points[f]
                     && Number.isFinite(rS.points[f].x)
                     && Number.isFinite(rS.points[f].y)));
-ok_("4 seconds at 30fps is 120 frames", rS.frames.length === 120,
+// WAS "4 seconds at 30fps is 120 frames". A four-second drawn descent
+// is not a thing any more: "if the ball is descending straight from
+// off the top of the frame, the descent won't take more than 1 second
+// (60 frames). That would be the max."
+ok_("an unbounded ask is held at the falling-ball maximum",
+    rS.frames.length === Math.round(MAX_DRAWN_DESCENT_SEC * 30),
     `got ${rS.frames.length}`);
+ok_("...and still ends on the frame before the join",
+    Math.max(...rS.frames) === TO.frame - 1);
+// INDEXED ON WHAT WAS DRAWN, not on where the arc notionally began.
+// With the cap biting, `startFrame` is the frame a full-length arc
+// would have started on and no point is written there; `frames[0]` is
+// where the drawing actually starts.
 ok_("it starts AT the tee spot",
-    rS.points[rS.startFrame].x === FROM.x
-    && rS.points[rS.startFrame].y === FROM.y);
+    rS.points[rS.frames[0]].x === FROM.x
+    && rS.points[rS.frames[0]].y === FROM.y);
 ok_("THE MEASUREMENT IS NOT OVERWRITTEN: the join frame is left alone",
     rS.points[TO.frame] === undefined,
     "the first plotted descent point is a measurement, not a drawing");
@@ -132,6 +144,85 @@ ok_("...travelling the right way, because it is paced over what it drew",
     "pacing a clamped arc over the span it WANTED leaves a step at the join");
 ok_("an arc that fits says nothing", rS.shortBy === 0);
 
+// ── THE PACE, WHICH IS WHAT "TOO SLOW" WAS ────────────────────────
+//
+// #2175 swing 1001: the measured descent runs f5009-f5032, 23 frames,
+// and the drawing put NINETY points over the stretch above it. "the
+// descent flight that we draw is too slow... I'd expect the draw
+// points to be roughly 25 points in this instance."
+//
+// The frames came from `keepSeconds` as a share of the FLIGHT, which
+// paces the drawn ball at the whole flight's average rate. On this
+// camera that is a crawl: the early flight happens next to the tee,
+// far away, and covers almost no screen distance. The ball's own
+// measured speed is the only honest pace, and it is right there in
+// the chain the drawing joins.
+const M2175 = [];
+for (let i = 0; i < 24; i += 1) {
+  M2175.push({ frame: 5009 + i, x: 1135 + 0.4 * i, y: 330 + 10 * i });
+}
+const V = descentSpeed(M2175);
+ok_("a measured descent gives a speed", V !== null && Math.abs(V - 10) < 0.2,
+    `got ${V}`);
+ok_("one point is a position, not a speed", descentSpeed([M2175[0]]) === null);
+ok_("points on one frame give no speed",
+    descentSpeed([{ frame: 5, x: 1, y: 1 }, { frame: 5, x: 9, y: 9 }]) === null);
+ok_("a ball that has not moved gives no speed",
+    descentSpeed([{ frame: 5, x: 1, y: 1 }, { frame: 9, x: 1, y: 1 }]) === null);
+
+const _p = greenArcFrames({
+  from: { x: 1168, y: 556 }, to: M2175[0], apex: null, fps: 60,
+  seconds: 4.3, keepSeconds: 0.75, speed: V, frameLo: 0,
+});
+ok_("#2175: the drawn descent is about as many frames as the measured one",
+    Math.abs(_p.frames.length - 23) <= 6,
+    `drew ${_p.frames.length}; the measured descent is 23 and the old `
+    + `code drew 90`);
+ok_("...and says it was paced on the ball",
+    /measured descent/.test(_p.pacedBy || ""), _p.pacedBy);
+ok_("...and reports the speed it used",
+    Math.abs((_p.speed || 0) - V) < 1e-9);
+
+// PAIRED WITH ITS OPPOSITE: without a speed it falls back to the
+// clock, which is the old behaviour and must still work.
+const _noV = greenArcFrames({
+  from: { x: 1168, y: 556 }, to: M2175[0], apex: null, fps: 60,
+  seconds: 4.3, keepSeconds: 0.75, speed: null, frameLo: 0,
+});
+ok_("with no speed it falls back to the clock", _noV.frames.length > 0
+    && /clock/.test(_noV.pacedBy || ""), _noV.pacedBy);
+
+// A FASTER BALL REACHES FURTHER BACK IN THE SAME NUMBER OF FRAMES.
+const FAST = M2175.map((p, i) => ({ ...p, y: 330 + 30 * i }));
+const _f = greenArcFrames({
+  from: { x: 1168, y: 556 }, to: M2175[0], apex: null, fps: 60,
+  seconds: 4.3, keepSeconds: 0.4, speed: descentSpeed(FAST), frameLo: 0,
+});
+const _s = greenArcFrames({
+  from: { x: 1168, y: 556 }, to: M2175[0], apex: null, fps: 60,
+  seconds: 4.3, keepSeconds: 0.4, speed: V, frameLo: 0,
+});
+ok_("a faster descent reaches further back up the arc",
+    _f.reachedPx >= _s.reachedPx,
+    `fast ${_f.reachedPx}px vs slow ${_s.reachedPx}px`);
+
+// ── AND NEVER LONGER THAN A FALLING BALL TAKES ────────────────────
+//
+// "If the ball is descending straight from off the top of the frame,
+// the descent won't take more than 1 second (60 frames). That would
+// be the max."
+const _long = greenArcFrames({
+  from: { x: 200, y: 2000 }, to: M2175[0], apex: { x: 600, y: -4000 },
+  fps: 60, seconds: 9.0, keepSeconds: 8.0, speed: V, frameLo: 0,
+});
+ok_("a long ask is capped at the falling-ball maximum",
+    _long.frames.length <= Math.round(MAX_DRAWN_DESCENT_SEC * 60),
+    `drew ${_long.frames.length}, cap is `
+    + `${Math.round(MAX_DRAWN_DESCENT_SEC * 60)}`);
+ok_("...and says it was capped", _long.cappedAtMax === true);
+ok_("the maximum is the one second asked for",
+    MAX_DRAWN_DESCENT_SEC === 1.0);
+
 // ── KEEPING ONLY THE TAIL ─────────────────────────────────────────
 //
 // Both uses were asked for in one breath: "an instant replay of a
@@ -149,10 +240,26 @@ ok_("keeping one second emits one second of frames",
     rK.frames.length === 30, `got ${rK.frames.length}`);
 ok_("...ending at the join, like the full arc",
     Math.max(...rK.frames) === TO.frame - 1);
-ok_("...and it is the TAIL of the whole flight, not a refitted stub",
-    rK.frames.every((f) => rK.points[f].x === rS.points[f].x
-                           && rK.points[f].y === rS.points[f].y),
-    "a curve fitted to the last second alone is a guess about a fragment");
+// ON THE WHOLE FLIGHT'S CURVE, CHECKED AS GEOMETRY. This compared
+// frame for frame against the full arc, which held only while both
+// were sampled at the same rate. They are not any more: the kept
+// piece is paced on the ball, so the same point lands on a different
+// frame. What has to stay true is the claim underneath -- these are
+// points ON the whole flight's curve, not a curve refitted to the
+// last second, which would be a guess about a fragment.
+const _onCurve = (q) => {
+  let best = Infinity;
+  for (let i = 0; i <= 2000; i += 1) {
+    const c = arcAt(FROM, TO, apexS, i / 2000);
+    best = Math.min(best, Math.hypot(c.x - q.x, c.y - q.y));
+  }
+  return best;
+};
+const _worstOff = Math.max(...rK.frames.map((f) => _onCurve(rK.points[f])));
+ok_("...and every point of it lies on the whole flight's curve",
+    _worstOff < 1.5,
+    `worst ${_worstOff.toFixed(2)}px off the full arc -- a curve fitted `
+    + `to the last second alone is a guess about a fragment`);
 ok_("...so it still arrives along the ball's heading", (() => {
   const l = rK.points[TO.frame - 1];
   const a = { x: TO.x - l.x, y: TO.y - l.y };

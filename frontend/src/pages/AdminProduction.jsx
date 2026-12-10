@@ -121,7 +121,8 @@ export class Boundary extends Component {
 }
 import { parseApiDate } from "../time.js";
 import {
-  descentHeading, smoothApex, greenArcFrames, arcSeconds as greenArcSeconds,
+  descentHeading, descentSpeed, smoothApex, greenArcFrames,
+  arcSeconds as greenArcSeconds, MAX_DRAWN_DESCENT_SEC,
 } from "./greenArc.js";
 import { ViewMapModal } from "../components/ViewMapModal.jsx";
 import { D3TeeBox } from "../components/TeeBoxEditor.jsx";
@@ -2987,7 +2988,7 @@ export function ClickToPlotModal({
   // the produce cuts to the green camera on the chain's earliest
   // point, so emitting all of it moves that cut by the same amount.
   // Right for a green-only replay, wrong for "draw the descent more".
-  const [gArcKeep, setGArcKeep] = useState(1.5);
+  const [gArcKeep, setGArcKeep] = useState(0.75);
   const [placeTeeSpot, setPlaceTeeSpot] = useState(false);
   const [pinTee, setPinTee] = useState(null);       // {x, y}, derived
   const [pinNote, setPinNote] = useState(null);
@@ -4172,7 +4173,12 @@ export function ClickToPlotModal({
       || smoothApex(teeSpotGreen, gArcJoin, descentHeading(gPlotted));
     const out = greenArcFrames({
       from: teeSpotGreen, to: gArcJoin, apex: peak, fps: gf, seconds: secs,
-      keepSeconds: gArcKeep, frameLo: 0,
+      keepSeconds: gArcKeep,
+      // THE SPEED THE MEASURED DESCENT IS ACTUALLY ARRIVING AT. Without
+      // it the drawn ball is paced at the whole flight's average rate,
+      // which on this camera is a crawl -- see greenArc.js.
+      speed: descentSpeed(gPlotted),
+      frameLo: 0,
     });
     if (!out.frames.length) {
       setGArcNote(out.why || "nothing to draw");
@@ -4195,13 +4201,23 @@ export function ClickToPlotModal({
     // THE CUT MOVES WITH IT, and that is the thing an operator cannot
     // see from the picture. The produce starts the green half at the
     // chain's earliest point, so this says how far back the clip now
-    // begins -- which is the difference between "a few more descent
-    // dots" and "the whole shot from behind the green".
+    // begins. It also says what the drawing was PACED against, because
+    // "too slow" was the fault and the pace is the fix.
     setGArcNote(
-      `drew ${out.frames.length} points over ${_kept.toFixed(1)}s`
-      + `, so the clip now cuts to the green camera ${_kept.toFixed(1)}s `
+      `drew ${out.frames.length} points over ${_kept.toFixed(2)}s`
+      + (out.speed ? `, at the ${out.speed.toFixed(1)} px/frame the `
+        + `measured descent is arriving at` : "")
+      + `, so the clip now cuts to the green camera ${_kept.toFixed(2)}s `
       + `before the ball comes into view`
-      + (gArcKeep ? ` (shaped on the full ${secs.toFixed(1)}s flight)` : "")
+      + (out.cappedAtMax
+        ? ` — capped at the ${MAX_DRAWN_DESCENT_SEC}s a falling ball takes`
+        : "")
+      + (out.ranOutOfCurve
+        ? " — that is the whole arc from the tee spot; move the tee spot "
+          + "further out for more" : "")
+      + (!out.speed
+        ? " — paced on the clock, because one plotted point is a "
+          + "position and not a speed" : "")
       + (out.shortBy > 0.05
         ? ` — ${out.shortBy.toFixed(1)}s of the flight is before this `
           + `recording starts, so the curve begins in mid-air`
@@ -6133,15 +6149,20 @@ export function ClickToPlotModal({
                                           flexWrap: "wrap",
                                           alignItems: "center" }}>
               <span className="tiny muted">keep</span>
-              {[["0.75s", 0.75], ["1.5s", 1.5], ["3s", 3], ["all", null]]
+              {/* NOTHING PAST THE CAP. A button reading "3s" that
+                  quietly gives one second is the kind of control this
+                  project keeps having to apologise for, and the drawn
+                  descent is bounded at MAX_DRAWN_DESCENT_SEC because
+                  "if the ball is descending straight from off the top
+                  of the frame, the descent won't take more than 1
+                  second". */}
+              {[["0.4s", 0.4], ["0.75s", 0.75], ["1s", 1]]
                 .map(([lab, v]) => (
                   <button key={lab} type="button"
                           className={gArcKeep === v ? "small" : "ghost small"}
                           style={{ width: "auto", padding: "2px 7px" }}
                           onClick={() => setGArcKeep(v)}
-                          title={v === null
-                            ? "Keep the whole flight. The clip then cuts to the green camera at the strike — a replay shot entirely from behind the green."
-                            : `Keep the last ${lab} of the flight. The shape is still taken from the whole thing; this is how much of it goes on the clip, and how much earlier the clip cuts to the green camera.`}>
+                          title={`Draw ${lab} of flight before the ball comes into view. The ball moves at the speed the measured descent is arriving at, so this is how long the drawn part lasts and how much earlier the clip cuts to the green camera. How far back up the arc it reaches follows from that speed.`}>
                     {lab}
                   </button>
                 ))}

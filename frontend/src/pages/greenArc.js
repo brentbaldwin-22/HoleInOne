@@ -52,6 +52,41 @@ export function descentHeading(points, span = 4) {
   return { x: dx / len, y: dy / len };
 }
 
+// HOW FAST THE BALL IS ACTUALLY MOVING WHERE THE DRAWING STOPS.
+//
+// Pixels per frame, read off the measured descent at the join. This
+// is the number the drawn part has to match: a drawn ball that
+// arrives slower than the measured one carries on at a different
+// speed the instant the drawing hands over, and the eye reads that
+// as the tracer stalling.
+//
+// Taken over several points for the same reason `descentHeading` is:
+// consecutive dots are a few pixels apart and a single pair is mostly
+// the operator's hand. Null when there is no chain to read.
+export function descentSpeed(points, span = 4) {
+  const pts = (points || [])
+    .filter((p) => p && Number.isFinite(p.frame)
+                   && Number.isFinite(p.x) && Number.isFinite(p.y))
+    .sort((a, b) => a.frame - b.frame);
+  if (pts.length < 2) return null;
+  const a = pts[0];
+  const b = pts[Math.min(span, pts.length - 1)];
+  const df = b.frame - a.frame;
+  if (!(df > 0)) return null;
+  const d = Math.hypot(b.x - a.x, b.y - a.y);
+  return d > 0 ? d / df : null;
+}
+
+// HOW LONG A DRAWN DESCENT MAY LAST, in seconds.
+//
+// "If the ball is descending straight from off the top of the frame,
+// the descent won't take more than 1 second (60 frames). That would
+// be the max."
+//
+// A backstop under the speed above, not a substitute for it: where
+// the chain is too short to read a speed from, this is all there is.
+export const MAX_DRAWN_DESCENT_SEC = 1.0;
+
 // THE CURVE: a quadratic through the apex handle.
 //
 // Lifted from the tee side unchanged, deliberately. A quadratic
@@ -127,10 +162,14 @@ export function smoothApex(from, to, heading) {
 // that, because an arc silently missing its first second looks exactly
 // like an arc the operator asked to be that length.
 export function greenArcFrames({ from, to, apex, fps, seconds,
-                                 keepSeconds = null, frameLo = 0 }) {
+                                 keepSeconds = null, speed = null,
+                                 maxSeconds = MAX_DRAWN_DESCENT_SEC,
+                                 frameLo = 0 }) {
   const out = {
     points: {}, frames: [], apex: null,
-    startFrame: null, keptFrom: null, drewFrom: null, shortBy: 0, why: null,
+    startFrame: null, keptFrom: null, drewFrom: null, shortBy: 0,
+    speed: null, pacedBy: null, cappedAtMax: false,
+    reachedPx: 0, ranOutOfCurve: false, tFrom: 0, why: null,
   };
   if (!from || !to) { out.why = "needs both a tee spot and a descent point"; return out; }
   if (!Number.isFinite(to.frame)) { out.why = "the descent point has no frame"; return out; }
@@ -175,14 +214,79 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
   // `t` is still measured over the full span, so what is kept is the
   // real tail of the real flight rather than the same curve squeezed
   // into fewer frames.
+  // ── HOW LONG IT RUNS, AND HOW FAR THAT REACHES ─────────────────
+  //
+  // These were one number and they are not one question.
+  //
+  // `keepSeconds` is how long the drawn part lasts ON THE CLIP, which
+  // is what the panel has always said it is -- "the clip now cuts to
+  // the green camera 1.5s before the ball comes into view". How far
+  // back along the curve that reaches used to follow from the FLIGHT:
+  // 1.5s of a 4.3s flight is 35% of the curve, drawn over 90 frames.
+  //
+  // That paces the drawn ball at the whole flight's average rate, and
+  // on the GREEN camera that is badly wrong. The early flight happens
+  // next to the tee, far away, and covers almost no screen distance,
+  // so those frames crawl down the picture at a fraction of the speed
+  // the measured descent arrives at. #2175 swing 1001: 90 drawn
+  // points where the measured descent crosses the same sort of
+  // distance in 23. "the descent flight that we draw is too slow."
+  //
+  // So the frames come from `keepSeconds` and the REACH comes from
+  // the ball: walk back from the join at the speed the descent is
+  // actually moving, and draw the piece of curve that covers.
   const keep = Number(keepSeconds);
-  const firstKept = keep > 0
-    ? Math.max(startFrame, to.frame - Math.round(keep * f))
-    : startFrame;
+  const v = Number(speed);
+  const maxN = Math.max(2, Math.round(Number(maxSeconds) * f));
+  let n = Math.round(keep > 0 ? keep * f : span);
+  n = Math.max(2, Math.min(n, maxN, to.frame - frameLo));
+  out.cappedAtMax = n >= maxN;
+  out.speed = v > 0 ? v : null;
+
+  let tFrom = 0;
+  if (v > 0) {
+    // HOW FAR BACK `n` FRAMES OF BALL REACHES. Walked rather than
+    // solved: a quadratic's arc length has no closed form worth
+    // having here, and stepping it finely is exact enough that the
+    // answer lands on a pixel.
+    const want = n * v;
+    const STEPS = 512;
+    let acc = 0;
+    let prev = arcAt(from, to, peak, 1);
+    tFrom = 0;
+    for (let i = 1; i <= STEPS; i += 1) {
+      const t = 1 - i / STEPS;
+      const q = arcAt(from, to, peak, t);
+      acc += Math.hypot(q.x - prev.x, q.y - prev.y);
+      prev = q;
+      if (acc >= want) { tFrom = t; break; }
+    }
+    out.pacedBy = "the measured descent";
+    out.reachedPx = Math.round(Math.min(acc, want));
+    // RAN OUT OF CURVE. The whole arc is shorter than `n` frames of
+    // ball, so the drawing starts at the tee spot and takes fewer
+    // frames than asked -- said, not silently stretched back to `n`,
+    // because stretching is the fault this whole block removes.
+    if (acc < want) {
+      tFrom = 0;
+      n = Math.max(2, Math.min(n, Math.round(acc / v) || 2));
+      out.ranOutOfCurve = true;
+    }
+  } else {
+    // NOTHING TO PACE AGAINST. One plotted point is a position, not a
+    // speed, so this keeps the old reading -- a share of the flight --
+    // now bounded, which it never was.
+    tFrom = keep > 0 ? Math.max(0, Math.min(1, 1 - keep / secs)) : 0;
+    out.pacedBy = "the clock (no measured descent to read a speed from)";
+  }
+  out.tFrom = tFrom;
+
+  const firstKept = to.frame - n;
   out.keptFrom = firstKept;
   out.drewFrom = startFrame;
-  for (let fr = firstKept; fr < to.frame; fr += 1) {
-    const t = (fr - startFrame) / span;
+  for (let i = 0; i < n; i += 1) {
+    const fr = firstKept + i;
+    const t = tFrom + (1 - tFrom) * (i / n);
     const q = arcAt(from, to, peak, t);
     out.points[fr] = { x: Math.round(q.x), y: Math.round(q.y) };
     out.frames.push(fr);
