@@ -41944,6 +41944,28 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # picture it is drawn beside already is.
             _descent_first_sec = (landing or {}).get("first_sec")
             _descent_first_from = "the caller"
+            # ── DOES THE CHAIN BEGIN WITH A DRAWN POINT? ───────────
+            #
+            # The lead-in below opens the green camera a second before
+            # the chain's first frame, so the viewer watches the ball
+            # ARRIVE rather than finding it already there. That is
+            # right for a chain that starts where the camera first
+            # picks the ball up -- there is nothing to show before it.
+            #
+            # A drawn arc has something to show. Its first frame is
+            # the start of a line the operator drew, so the second of
+            # lead-in is a second of empty sky with the tracer waiting
+            # just off the bottom of it: "when we cut to green view we
+            # should see the comet immediately - that's the point of
+            # drawing the arc - we see the ball flight the whole time
+            # ... it takes almost a full second for the comet to
+            # appear."
+            _starts_drawn = False
+            if _gfps_l > 0:
+                _gt_lead = _saved_green_track(row, _slot, _gfps_l) or []
+                if _gt_lead:
+                    _p0 = min(_gt_lead, key=lambda q: int(q["frame"]))
+                    _starts_drawn = bool(_p0.get("drawn"))
             if _descent_first_sec is None and _gfps_l > 0:
                 _gt_first = _saved_green_track(row, _slot, _gfps_l) or []
                 if _gt_first:
@@ -41994,9 +42016,19 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             _cutover_green = None
             if _descent_first_sec is not None:
                 try:
+                    # NO LEAD-IN IN FRONT OF A DRAWN ARC. See
+                    # `_starts_drawn`: the lead exists to let the eye
+                    # find a ball that is not on screen yet, and the
+                    # first frame of a drawn arc already has one on it.
+                    _lead = 0.0 if _starts_drawn else D3_DESCENT_LEAD_SEC
                     _cutover_green = max(
-                        0.0,
-                        float(_descent_first_sec) - D3_DESCENT_LEAD_SEC)
+                        0.0, float(_descent_first_sec) - _lead)
+                    if _starts_drawn:
+                        log.info(
+                            "d3 produce: swing %s cutting to the green at "
+                            "%.2fs, the first frame of the drawn arc — no "
+                            "lead-in, because the tracer is on screen from "
+                            "that frame", i, _cutover_green)
                 except (TypeError, ValueError):
                     _cutover_green = None
 
