@@ -44,26 +44,50 @@ def ok_(name, cond, detail=""):
 
 print(__doc__.strip().splitlines()[0])
 import numpy as np  # noqa: E402
+import app.services.ai_tracer as _AI  # noqa: E402
 from app.services.ai_tracer import (  # noqa: E402
     _visible_count, render_tracer_video,
 )
 
 # ── 1. THE RULE, WHICH BOTH CALLERS NOW READ ────────────────────────
+#
+# THE PACED REVEAL IS NO LONGER THE DEFAULT. `TRACER_FULL_ARC` draws
+# the whole shape from the frame the tracer begins -- "can we just
+# draw the full arc on both tee and green view (it helps for
+# visualization)" -- so this section asks for the mode it is about
+# rather than relying on which one happens to be shipped. The
+# machinery is unchanged and still has to work, because the switch
+# exists to be flipped back.
+def _vis(f, pts, sched, whole=False):
+    _was = _AI.TRACER_FULL_ARC
+    try:
+        _AI.TRACER_FULL_ARC = whole
+        return _visible_count(f, pts, sched)
+    finally:
+        _AI.TRACER_FULL_ARC = _was
+
+
 PTS = [(10, 1, 1), (11, 2, 2), (12, 3, 3), (13, 4, 4)]
-ok_("nothing is shown before the line starts", _visible_count(5, PTS, None) == 0)
+ok_("nothing is shown before the line starts", _vis(5, PTS, None) == 0)
 ok_("a prefix is shown part way through",
-    _visible_count(12, PTS, None) == 3, str(_visible_count(12, PTS, None)))
-ok_("and all of it afterwards", _visible_count(99, PTS, None) == 4)
-ok_("an empty flight shows nothing", _visible_count(12, [], None) == 0)
+    _vis(12, PTS, None) == 3, str(_vis(12, PTS, None)))
+ok_("and all of it afterwards", _vis(99, PTS, None) == 4)
+ok_("an empty flight shows nothing", _vis(12, [], None) == 0)
 # WITH A SCHEDULE the tip advances at the ball's own observed pace
 # rather than one point per frame, which is the whole reason the
 # schedule exists.
 SCHED = (10, 14, [0, 2, 3, 4])
 ok_("a reveal schedule decides the prefix when there is one",
-    _visible_count(11, PTS, SCHED) == 2)
+    _vis(11, PTS, SCHED) == 2)
 ok_("...and is clamped at both ends",
-    _visible_count(1, PTS, SCHED) == 0
-    and _visible_count(500, PTS, SCHED) == 4)
+    _vis(1, PTS, SCHED) == 0
+    and _vis(500, PTS, SCHED) == 4)
+# AND THE SHIPPED DEFAULT, asked for once here so that a change to it
+# is a change somebody has to make on purpose.
+ok_("the whole arc is what ships",
+    _AI.TRACER_FULL_ARC is True
+    and _vis(11, PTS, SCHED, whole=True) == 4
+    and _vis(1, PTS, SCHED, whole=True) == 0)
 
 # ── 2. GEOMETRY WITHOUT A VIDEO ─────────────────────────────────────
 TRACK = [{"frame": 100 + i, "found": True,
@@ -94,9 +118,19 @@ if L is not None:
     ok_("...and sits inside the frame",
         L.x0 >= 0 and L.y0 >= 0 and L.x1 <= 1920 and L.y1 <= 1080)
     vc = info["visible_count"]
-    ok_("the tip advances over the flight",
-        vc(100) < vc(120) < vc(200), "%d %d %d" % (vc(100), vc(120), vc(200)))
+    # THE WHOLE SHAPE, FROM THE FRAME IT STARTS. This asked that the
+    # tip ADVANCE -- vc(100) < vc(120) < vc(200) -- which was the
+    # paced reveal measured end to end through the real renderer. The
+    # reveal is still there and still tested above and in
+    # whole_arc_test; what ships is the whole arc, and this is the
+    # test that would otherwise have gone on describing the old look
+    # while the clips showed a different one.
+    ok_("the whole line is drawn from the start",
+        vc(100) == info["points"] and vc(120) == info["points"],
+        "%d %d of %d" % (vc(100), vc(120), info["points"]))
     ok_("...and is complete by the end", vc(200) == info["points"])
+    ok_("...and nothing is drawn before the tracer begins",
+        vc(0) == 0, str(vc(0)))
     # IT REALLY DRAWS. A plan that returns empty layers is a clip with
     # no tracer on it and nothing on screen to say so.
     f = np.zeros((1080, 1920, 3), np.uint8)

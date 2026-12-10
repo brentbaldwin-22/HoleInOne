@@ -36,8 +36,13 @@ FAIL, RAN = [], []
 
 
 def ok_(name, cond, detail=""):
+    # `%s` ON A TUPLE IS A FORMAT STRING, not a value: every check
+    # here that passes one as its detail raised TypeError the moment
+    # it failed, so the first real failure in this file killed the run
+    # instead of naming itself. A test helper that dies reporting is
+    # worse than one that reports nothing.
     print("%-4s %s%s" % ("ok" if cond else "FAIL", name,
-                         "" if cond else "  (%s)" % detail))
+                         "" if cond else "  (%s)" % (detail,)))
     RAN.append(name)
     if not cond:
         FAIL.append(name)
@@ -196,15 +201,28 @@ _PTS = [{"frame": f, "found": True, "x": float(x), "y": float(y)}
 _LATE, _LAST = FEND - 19, FEND - 4   # 0.32s and 0.07s before the cut
 
 
-def _vc(write_end):
-    _r = render_tracer_video(
-        None, None, (60.0, 600.0), F0, _PTS, layers_only=True,
-        size_hint=(1280, 720, 60.0), rest_verified=True,
-        write_end=write_end)
-    if not _r.get("ok"):
-        return None
-    _f = _r["visible_count"]
-    return _f(_LATE), _f(_LAST)
+def _vc(write_end, whole=False):
+    # WITH THE REVEAL ASKED FOR. The shipped default draws the whole
+    # arc from the start (TRACER_FULL_ARC, "can we just draw the full
+    # arc on both tee and green view"), under which nothing grows into
+    # anything and every question below would answer the same way.
+    # The pacing still exists and still has to be right -- the switch
+    # is there to be flipped back -- so this names the mode it is
+    # about instead of inheriting one.
+    import app.services.ai_tracer as _AI
+    _was = _AI.TRACER_FULL_ARC
+    try:
+        _AI.TRACER_FULL_ARC = whole
+        _r = render_tracer_video(
+            None, None, (60.0, 600.0), F0, _PTS, layers_only=True,
+            size_hint=(1280, 720, 60.0), rest_verified=True,
+            write_end=write_end)
+        if not _r.get("ok"):
+            return None
+        _f = _r["visible_count"]
+        return _f(_LATE), _f(_LAST), int(_r.get("points") or 0)
+    finally:
+        _AI.TRACER_FULL_ARC = _was
 
 
 _before = _vc(None)
@@ -215,6 +233,17 @@ ok_("through the renderer: fitted, it is still growing into the cut",
     _after is not None and _after[0] < _after[1], _after)
 ok_("...and the fit is what changed it", _before != _after,
     (_before, _after))
+# AND UNDER WHAT SHIPS, neither of them grows, because both are
+# already complete. The pacing above is machinery held in reserve;
+# this is what an operator actually sees.
+# Measured against ITS OWN render's point count, not against the
+# paced one's: two renders are two line-fits, and comparing a count
+# from one against a count from the other compares two things that
+# were never promised to be the same length.
+_whole = _vc(FEND, whole=True)
+ok_("with the whole arc drawn, both frames show all of it",
+    _whole is not None and _whole[2] > 0
+    and _whole[0] == _whole[1] == _whole[2], _whole)
 
 # ── WHICH OF THE TWO REASONS A LINE STILL FREEZES ─────────────────
 #
