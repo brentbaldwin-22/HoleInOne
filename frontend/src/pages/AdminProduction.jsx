@@ -122,7 +122,8 @@ export class Boundary extends Component {
 import { parseApiDate } from "../time.js";
 import {
   descentHeading, descentSpeed, smoothApex, greenArcFrames,
-  arcSeconds as greenArcSeconds, MAX_DRAWN_DESCENT_SEC,
+  arcAt as greenArcAt, arcSeconds as greenArcSeconds,
+  MAX_DRAWN_DESCENT_SEC,
 } from "./greenArc.js";
 import { ViewMapModal } from "../components/ViewMapModal.jsx";
 import { D3TeeBox } from "../components/TeeBoxEditor.jsx";
@@ -2980,8 +2981,23 @@ export function ClickToPlotModal({
   // curve without taking the operator's plotted descent with it. The
   // tee side learned this one the hard way.
   const [teeSpotGreen, setTeeSpotGreen] = useState(null);  // {x, y}
-  const [gArcApex, setGArcApex] = useState(null);          // {x, y}
-  const [gArcFrames, setGArcFrames] = useState([]);
+  // SAME FOR THE GREEN. "same on green view, I want to be able to
+  // easily adjust the arc if i go in and edit an already produced
+  // video."
+  //
+  // The frames are not stored here and do not need to be: the saved
+  // descent already flags its drawn points, because the backend's
+  // stray-point budget has to tell them apart. One source, read twice.
+  const [gArcApex, setGArcApex] = useState(() => {
+    const a = swing.green_arc?.apex;
+    return Array.isArray(a)
+      ? { x: Math.round(a[0]), y: Math.round(a[1]) } : null;
+  });
+  const [gArcFrames, setGArcFrames] = useState(
+    () => (swing.green_track || [])
+      .filter((q) => q && q.drawn && Number.isFinite(Number(q.frame)))
+      .map((q) => Number(q.frame))
+      .sort((a, b) => a - b));
   const [gArcNote, setGArcNote] = useState(null);
   // HOW MUCH OF THE DRAWN FLIGHT TO KEEP. null is all of it. See
   // greenArc.js: the shape always comes from the whole flight, but
@@ -3013,13 +3029,47 @@ export function ClickToPlotModal({
   // makes, which is what the produce renders from. Nothing new
   // downstream; the arc just fills in the frames faster than clicking
   // two hundred of them would.
-  const [arcEnd, setArcEnd] = useState(null);     // {x, y} on the tee view
-  const [arcApex, setArcApex] = useState(null);   // {x, y}, y may be < 0
+  // ── THE HANDLES COME BACK WITH THE CLIP ────────────────────────
+  //
+  // "when i go back into an already produced clip, I want the blue
+  // handle on the drawn arc to still be there so I can adjust (along
+  // with landing area)."
+  //
+  // The arc's POINTS always came back -- they are in the saved ball
+  // track like any other -- so the line was there and the two things
+  // that shape it were not. Re-opening a produced clip to nudge the
+  // apex meant drawing the whole arc again from scratch, and the
+  // second drawing is never quite the first.
+  //
+  // Only the two handles are stored. The points are not: they are
+  // derived from these, and a record that carries both can disagree
+  // with itself.
+  const _savedArc = swing.tracer_arc || null;
+  const [arcEnd, setArcEnd] = useState(
+    () => (Array.isArray(_savedArc?.end)
+      ? { x: Math.round(_savedArc.end[0]), y: Math.round(_savedArc.end[1]) }
+      : null));                                  // {x, y} on the tee view
+  const [arcApex, setArcApex] = useState(
+    () => (Array.isArray(_savedArc?.apex)
+      ? { x: Math.round(_savedArc.apex[0]), y: Math.round(_savedArc.apex[1]) }
+      : null));                                  // {x, y}, y may be < 0
   // WHICH FRAMES THE ARC OWNS, so re-drawing it replaces its own
   // points and clearing it takes only those -- a hand-plotted ascent
   // the arc was told to start from is the operator's work and is not
   // the arc's to throw away.
-  const [arcFrames, setArcFrames] = useState([]);
+  // RESTORED FROM THE SAVED RANGE, intersected with the points that
+  // actually came back: the arc owns a frame only if there is still a
+  // point on it, so a track trimmed since the save does not leave the
+  // arc claiming frames nobody has.
+  const [arcFrames, setArcFrames] = useState(() => {
+    const r = _savedArc?.frames;
+    if (!Array.isArray(r) || r.length !== 2) return [];
+    const [a, b] = r.map(Number);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return [];
+    const out = [];
+    for (let f = a; f <= b; f += 1) if (baked[f] !== undefined) out.push(f);
+    return out;
+  });
   // HOW LONG THE BALL IS IN THE AIR, and where that number came from.
   // The server's carry-time table off the hole's yardage -- the same
   // one the renderer paces its own continuation with -- so the arc
@@ -4231,6 +4281,32 @@ export function ClickToPlotModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gArcKeep]);
 
+  // ── THE WHOLE GREEN ARC, FOR THE WIZARD'S EYES ONLY ────────────
+  //
+  // "Same thing for the draw arc function from the green view. I want
+  // to see it all."
+  //
+  // What goes on the CLIP is the last fraction of a second of this,
+  // because the drawn points move the produce's cutover and a long
+  // one would open the green camera on empty sky. The curve itself
+  // runs from the tee spot to where the ball comes into view, and the
+  // operator is shaping all of it.
+  //
+  // Drawn from the same from/apex/to as `buildGreenArc`, so the faint
+  // line and the solid one are one curve.
+  const gArcPreview = (() => {
+    if (!teeSpotGreen || !gArcJoin) return [];
+    const peak = gArcApex
+      || smoothApex(teeSpotGreen, gArcJoin, descentHeading(gPlotted));
+    if (!peak) return [];
+    const out = [];
+    for (let i = 0; i <= 160; i += 1) {
+      const q = greenArcAt(teeSpotGreen, gArcJoin, peak, i / 160);
+      out.push({ x: Math.round(q.x), y: Math.round(q.y) });
+    }
+    return out;
+  })();
+
   function clearGreenArc() {
     setGreenMarks((m) => {
       const kept = { ...m };
@@ -4256,6 +4332,23 @@ export function ClickToPlotModal({
     return { shown: all.slice(0, 60),
              more: Math.max(0, all.length - 60) };
   })();
+  // ── THE WHOLE TEE ARC, FOR THE WIZARD'S EYES ONLY ──────────────
+  //
+  // `buildArc` fills `marks` for as long as the TEE HALF runs, which
+  // is up to the cut -- right for the clip, and it leaves the
+  // operator dragging an apex while seeing two thirds of what it
+  // does. Sampled off the same from/apex/end the real arc uses, so it
+  // is that curve and not an impression of it.
+  const arcPreview = (() => {
+    if (!arcStart || !arcEnd || !arcApex) return [];
+    const out = [];
+    for (let i = 0; i <= 160; i += 1) {
+      const q = arcAt(arcStart, arcEnd, arcApex, i / 160);
+      out.push({ x: Math.round(q.x), y: Math.round(q.y) });
+    }
+    return out;
+  })();
+
   const markPath = Object.entries(marks)
     .map(([f, p]) => ({ frame: Number(f), x: p.x, y: p.y }))
     .filter((p) => Number.isFinite(p.frame)
@@ -4539,6 +4632,23 @@ export function ClickToPlotModal({
                   ? { tracer_end: [tracerEnd.x, tracerEnd.y] } : {})),
               ...(flightSec != null
                 ? { tracer_flight_sec: flightSec } : {}),
+              // ── THE TWO HANDLES THAT SHAPE A DRAWN ARC ────────
+              //
+              // Stored so re-opening a produced clip gives them back
+              // to drag, rather than an arc that can only be redrawn
+              // from nothing. Explicit nulls when the arc is gone,
+              // for the reason the landing block below gives: the
+              // save merges key by key and keeps whatever it is not
+              // told about, so an absent key means "unchanged" and
+              // not "cleared".
+              tracer_arc: (arcEnd && arcApex && arcFrames.length
+                ? { end: [arcEnd.x, arcEnd.y],
+                    apex: [arcApex.x, arcApex.y],
+                    frames: [arcFrames[0], arcFrames[arcFrames.length - 1]] }
+                : null),
+              green_arc: (gArcApex && gArcFrames.length
+                ? { apex: [gArcApex.x, gArcApex.y] }
+                : null),
               // CLEARING IS A VALUE, NOT AN ABSENCE.
               //
               // This block used to collapse to `{}` when there was no
@@ -5328,6 +5438,7 @@ export function ClickToPlotModal({
                 frameW={green.width}
                 frameH={green.height}
                 marks={greenMarks}
+                arcPreview={gArcPreview}
                 // Step the green camera the same way the tee steps, over
                 // the whole green clip — the descent is a second or two
                 // and the frame it starts on is not knowable in advance.
@@ -5373,13 +5484,19 @@ export function ClickToPlotModal({
                   // is what an operator means.
                   ...(teeSpotGreen ? [{
                     id: "teespot", x: teeSpotGreen.x, y: teeSpotGreen.y,
-                    icon: "ball",
+                    colour: "#fbbf24", unclamped: true,
                     title: "Where the golfer hits from. Drag it onto the tee box — it stays put for every swing on this hole, and the flight is drawn back to it.",
                   }] : []),
+                  // THE SAME CONTROL, THE SAME COLOUR. This was a
+                  // ball icon while the tee's apex is a blue circle,
+                  // so one handle looked like a plotted point and the
+                  // other like a control. `unclamped` is what lets it
+                  // be dragged above the top of the picture, which is
+                  // where the apex of a high shot belongs.
                   ...(gArcFrames.length && gArcApex ? [{
                     id: "garcapex", x: gArcApex.x, y: gArcApex.y,
-                    icon: "ball",
-                    title: "The top of the drawn flight. Drag it to change how high the ball went.",
+                    colour: "#67e8f9", unclamped: true,
+                    title: "The top of the flight. Drag it to change how high the ball went — up past the top of the frame is fine, and usual: a real shot leaves the picture.",
                   }] : []),
                   ...(pinGreen ? [{
                     id: "pin", x: pinGreen.x, y: pinGreen.y, icon: "flag",
@@ -5530,6 +5647,7 @@ export function ClickToPlotModal({
               marks={marks}
               // AND DRAWS THEM. See `markPath`.
               markPath={markPath}
+              arcPreview={arcPreview}
               // THE SWING'S OWN BOUNDS, not the dot window. The dot
               // window is impact−5…impact+40, and the commonest reason
               // to want the video is that the impact frame is WRONG --
@@ -16865,6 +16983,23 @@ function PlotHeatCanvas({
   bgUrl, dots, denseDots, frameW, frameH, marks, onToggleDot, onClose,
   scanRegion, track, ballXY, placingBall, onPlaceBall, comet,
   note, noteColour, shape, handles, onHandleDrag, onHandleDrop, markPath,
+  // THE REST OF THE ARC, SHOWN BUT NOT SENT.
+  //
+  // "I know that we'll cut from the tee view before we see the full
+  // tracer arc, but I still want it drawn out in the wizard."
+  //
+  // The clip only ever uses the part of a drawn flight that happens
+  // before the camera changes, and on the green only the last
+  // fraction of a second of it. Both are right for the CLIP and leave
+  // the operator shaping a curve they can only see a third of. This
+  // is the whole curve, drawn faintly behind the real one: display
+  // only, never saved, never produced -- `marks` and `greenMarks`
+  // still hold exactly what the clip gets.
+  //
+  // Points outside the frame are kept rather than clipped. A real
+  // shot leaves the top of the picture and comes back, and an arc cut
+  // off at the edge is the shape of a shot that did not.
+  arcPreview,
   // STEP THE REAL VIDEO UNDER THE DOTS. The map's background is a
   // motion-heat composite: every frame of the window smeared into one
   // picture, which is what makes a flight legible as a streak and makes
@@ -17365,6 +17500,35 @@ function PlotHeatCanvas({
             A LINE AS WELL AS THE POINTS, because the thing being
             built is a path and reading one off scattered dots is
             work. Display only -- clicking is the dot layers' job. */}
+        {hasDims && (arcPreview?.length || 0) > 1 && (
+          <svg
+            viewBox={`0 0 ${frameW} ${frameH}`}
+            preserveAspectRatio="none"
+            style={{
+              position: "absolute", inset: 0, width: "100%", height: "100%",
+              pointerEvents: "none", zIndex: 6,
+              // NOT CLIPPED TO THE FRAME. The default would cut the
+              // curve off at the top edge, which is exactly the part
+              // of a high shot worth seeing.
+              overflow: "visible",
+            }}
+          >
+            <polyline
+              points={arcPreview.map((q) => `${q.x},${q.y}`).join(" ")}
+              fill="none" stroke="#0b1220" strokeOpacity={0.35}
+              strokeWidth={Math.max(4, frameW / 320)}
+              strokeLinecap="round" strokeLinejoin="round"
+            />
+            <polyline
+              points={arcPreview.map((q) => `${q.x},${q.y}`).join(" ")}
+              fill="none" stroke="#fbbf24" strokeOpacity={0.45}
+              strokeWidth={Math.max(1.5, frameW / 900)}
+              strokeDasharray={`${Math.max(6, frameW / 150)} ${
+                Math.max(5, frameW / 200)}`}
+              strokeLinecap="round" strokeLinejoin="round"
+            />
+          </svg>
+        )}
         {hasDims && (markPath?.length || 0) > 0 && (
           <svg
             viewBox={`0 0 ${frameW} ${frameH}`}
