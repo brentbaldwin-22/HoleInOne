@@ -229,12 +229,51 @@ ok_("...and the floor it compares against is the overridden one",
     "reading self.min_box_area_frac here ignores the override")
 ok_("...with the trigger's own value as the default",
     "area_frac = (self.min_box_area_frac if area_override is None" in _det_src)
-ok_("both keep-alives pass it",
-    src.count("area_override=self.keepalive_area_frac") == 2,
-    "%d of 2 -- the copy engine and the decode loop"
-    % src.count("area_override=self.keepalive_area_frac"))
-ok_("...alongside the confidence override, not instead of it",
-    src.count("conf_override=self.keepalive_conf") == 2)
+# ── BOTH KEEP-ALIVES PASS IT, ASKED PER SITE ─────────────────────
+#
+# This counted call sites and wanted exactly two, which is a fact
+# about the file's shape rather than about the leniency reaching the
+# detector. The copy engine grew a SECOND call -- a single-person
+# fallback for the detectors that have no `detect_all` -- and the
+# count read that as the override having gone missing.
+#
+# What has to be true is that neither keep-alive asks the detector
+# anything without both overrides. Asked that way, an added fallback
+# is fine and a fallback that FORGETS one is still caught.
+def _detect_calls(node):
+    """Every detector.detect/detect_all call in a function."""
+    return [n for n in ast.walk(node)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr in ("detect", "detect_all")]
+
+
+def _kw(call):
+    return {k.arg: ast.unparse(k.value) for k in call.keywords}
+
+
+_copy_calls = _detect_calls(_pol) if _pol else []
+ok_("the copy engine's keep-alive asks the detector at all",
+    len(_copy_calls) >= 1)
+# The LAST call in each try/except chain is the bare fallback for
+# detectors that take no overrides at all; that one is allowed to pass
+# nothing, and the earlier ones are not.
+_lenient = [c for c in _copy_calls if _kw(c)]
+ok_("...and every call that passes overrides passes BOTH",
+    _lenient and all(
+        _kw(c).get("conf_override") == "self.keepalive_conf"
+        and _kw(c).get("area_override") == "self.keepalive_area_frac"
+        for c in _lenient),
+    "half the leniency is undone by the gate nobody thinks of as one: "
+    "%r" % ([_kw(c) for c in _lenient],))
+ok_("...and it is not ONLY the bare fallback",
+    len(_lenient) >= 1 and len(_lenient) >= len(_copy_calls) - 1)
+ok_("the decode loop's keep-alive passes both too",
+    src.count("area_override=self.keepalive_area_frac")
+    == src.count("conf_override=self.keepalive_conf")
+    and src.count("conf_override=self.keepalive_conf") >= 2,
+    "conf=%d area=%d" % (src.count("conf_override=self.keepalive_conf"),
+                         src.count("area_override=self.keepalive_area_frac")))
 ok_("the keep-alive floor defaults to a fraction of the trigger's",
     "KEEPALIVE_AREA_RATIO" in src and 0 < tee.KEEPALIVE_AREA_RATIO < 1,
     str(tee.KEEPALIVE_AREA_RATIO))

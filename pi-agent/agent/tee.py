@@ -244,10 +244,27 @@ class YoloPersonDetector:
         # behaviour, which is the right thing to fall back to.
         self.last_height = 0.0
 
-    def detect(self, frame, conf_override: Optional[float] = None,
-               area_override: Optional[float] = None
-               ) -> Optional[tuple[int, int]]:
-        """The most confident person's FEET, or None.
+    def detect_all(self, frame, conf_override: Optional[float] = None,
+                   area_override: Optional[float] = None
+                   ) -> "list[tuple[int, int, float]]":
+        """EVERY person the model is sure enough about, feet first.
+
+        Each entry is (x, y, box_height) at the person's FEET, most
+        confident first.
+
+        THIS USED TO RETURN ONE PERSON AND THROW THE REST AWAY, which
+        is the right answer to "is somebody there, start recording" and
+        was quietly the wrong one to "is anybody still on the tee".
+        The keep-alive asked the second question and got the first:
+        with a playing partner standing upright by the cart and the
+        golfer bent over the ball, the partner wins on confidence, the
+        golfer is discarded before anyone looks at a zone, and the clip
+        ends at address with him plainly in frame. #2171, 26s, one
+        player on the tee.
+
+        The pipeline below is unchanged -- every box here was already
+        computed and already survived NMS. Only the last line was
+        throwing them out.
 
         TWO GATES, AND BOTH TAKE AN OVERRIDE. `conf_override` has been
         here since the keep-alive needed to be lenient about a golfer
@@ -280,7 +297,7 @@ class YoloPersonDetector:
         person_scores = out[:, 4 + self.PERSON_CLASS]
         keep = person_scores >= conf
         if not np.any(keep):
-            return None
+            return []
         rows = out[keep]
         scores = person_scores[keep]
         min_area_px = area_frac * (w * h)
@@ -296,20 +313,41 @@ class YoloPersonDetector:
             boxes.append([int(x), int(y), int(bw_px), int(bh_px)])
             confs.append(float(sc))
         if not boxes:
-            return None
+            return []
         idxs = cv2.dnn.NMSBoxes(boxes, confs, conf, self.iou)
         if idxs is None or len(idxs) == 0:
-            return None
+            return []
         idxs = np.array(idxs).flatten()
-        # Among surviving boxes, the most confident person -- reported at
-        # their FEET. See _in_roi for why it is the feet and not the
-        # middle.
-        best = max(idxs, key=lambda i: confs[i])
-        x, y, bw_px, bh_px = boxes[best]
+        # EVERY SURVIVOR, most confident first, each at their FEET and
+        # carrying their OWN height. See _in_roi for why it is the feet
+        # and not the middle, and why the height has to travel with the
+        # point rather than in one shared attribute.
+        return [
+            (int(boxes[i][0] + boxes[i][2] / 2),
+             int(boxes[i][1] + boxes[i][3]),
+             float(boxes[i][3]))
+            for i in sorted(idxs, key=lambda i: confs[i], reverse=True)
+        ]
+
+    def detect(self, frame, conf_override=None, area_override=None):
+        """The most confident person's FEET, or None. The old contract.
+
+        ONE PIPELINE, TWO VIEWS. This used to be the pipeline and
+        `detect_all` did not exist, so everybody the model found except
+        the single best one was computed and thrown away -- which is
+        fine for "is somebody there, start recording" and was quietly
+        wrong for "is anybody still on the tee". Expressed in terms of
+        the list so the two cannot drift.
+        """
+        people = self.detect_all(frame, conf_override=conf_override,
+                                 area_override=area_override)
+        if not people:
+            return None
+        x, y, bh_px = people[0]
         # The box height was computed and thrown away here; `_in_roi`
         # needs it to ask whether any of the person is in a zone.
-        self.last_height = float(bh_px)
-        return int(x + bw_px / 2), int(y + bh_px)
+        self.last_height = bh_px
+        return x, y
 
     def close(self):
         pass
@@ -1437,13 +1475,20 @@ class TeeAgent:
         except Exception:  # noqa: BLE001
             return None
 
-    def _zone_of(self, stance, roi):
+    def _zone_of(self, stance, roi, height=None):
         """Which zone this sighting belongs to, by the SAME test that
         let it through. Using the point version here while the trigger
-        uses the body one is how a trigger gets filed under no zone."""
+        uses the body one is how a trigger gets filed under no zone.
+
+        `height` is THIS person's box height. It defaults to the shared
+        `_last_height` for the single-stance callers, but the keep-alive
+        now walks several people in one frame and they are not all the
+        same size -- filing a distant player under the nearest one's
+        height is how a sighting lands in the wrong zone or in none."""
         if stance is None:
             return None
-        return _roi_zone(stance, roi, self._last_height, self.body_frac)
+        _h = self._last_height if height is None else height
+        return _roi_zone(stance, roi, _h, self.body_frac)
 
     def _note_near_miss(self, now, stance, roi) -> None:
         """Somebody was detected, in none of the zones. Say so, rarely.
@@ -2469,14 +2514,53 @@ class TeeAgent:
             # -- which is every rig here -- the guard was not running at
             # all. Same TypeError fallback, for detectors that do not
             # take the override.
+            # ── EVERYBODY IN THE FRAME, NOT THE MOST CONFIDENT ONE ──
+            #
+            # `detect` answers "is somebody there", which is the right
+            # question for STARTING a clip and the wrong one for
+            # keeping it. It returns the single highest-confidence
+            # person and discards the rest -- so a playing partner
+            # standing upright by the cart outranks the golfer bent
+            # over the ball, the golfer is thrown away before anything
+            # looks at a zone, and the clip ends at address with him
+            # plainly in frame.
+            #
+            # That is #2171: 26 seconds, one player on the tee, the
+            # clip stopping as he settles over it. And it is why the
+            # owner saw it "more when there is only one person" --
+            # with a group, somebody upright is usually ALSO on the
+            # tee, so the one survivor happens to be in a zone and the
+            # fault hides. With one player at address there is nobody
+            # to hide behind.
+            #
+            # Lowering the confidence (keepalive_conf) helped and could
+            # not fix this: the golfer can clear the bar and still lose
+            # to a more confident body outside the zones. Only looking
+            # at all of them fixes it.
             try:
-                stance = detector.detect(
+                people = detector.detect_all(
                     snap[-1][1], conf_override=self.keepalive_conf,
                     area_override=self.keepalive_area_frac)
-            except TypeError:
-                stance = detector.detect(snap[-1][1])
-            self._last_height = float(
-                getattr(detector, "last_height", 0.0) or 0.0)
+            except (AttributeError, TypeError):
+                # The fallback detectors are single-person by nature.
+                # Same TypeError fallback as before for ones that do
+                # not take the overrides.
+                try:
+                    _one = detector.detect(
+                        snap[-1][1], conf_override=self.keepalive_conf,
+                        area_override=self.keepalive_area_frac)
+                except TypeError:
+                    _one = detector.detect(snap[-1][1])
+                _h = float(getattr(detector, "last_height", 0.0) or 0.0)
+                people = ([(_one[0], _one[1], _h)]
+                          if _one is not None else [])
+            # THE NEAREST BODY SETS THE SHARED HEIGHT, which is what the
+            # rest of this class reads. Taking the first (most
+            # confident) would hand a distant speck's height to a deck
+            # pad measured in bodies.
+            people = list(people or [])
+            self._last_height = (max(float(p[2]) for p in people)
+                                 if people else 0.0)
             with self._roi_lock:
                 _roi = self.roi
             # THE FRAME'S OWN WIDTH, where there is one. The pad is
@@ -2487,8 +2571,16 @@ class TeeAgent:
                 _fw = int(snap[-1][1].shape[1])
             except Exception:  # noqa: BLE001
                 _fw = 0
-            if stance is not None and _in_roi(
-                    stance, _roi, self._last_height, self.body_frac):
+            # THE FIRST ONE ON A TEE, in confidence order, which is the
+            # one worth filing as the sighting. Everybody else only has
+            # to answer "is the deck still occupied".
+            _on_tee = None
+            for _p in people:
+                if _in_roi((_p[0], _p[1]), _roi, _p[2], self.body_frac):
+                    _on_tee = _p
+                    break
+            if _on_tee is not None:
+                stance = (_on_tee[0], _on_tee[1])
                 state["in_roi"] += 1
                 state["last_seen"] = now
                 # AND REMEMBER THAT WE SAW THEM, which this did not do
@@ -2526,7 +2618,12 @@ class TeeAgent:
                     _sx, _sy = _stance_xy(stance)
                     _seen.append((
                         now,
-                        self._zone_of(stance, _roi),
+                        # ITS OWN HEIGHT, not the frame's tallest body.
+                        # The zone test that let this sighting through
+                        # used the player's own size, and filing it
+                        # under somebody else's puts it in a different
+                        # zone from the one it passed.
+                        self._zone_of(stance, _roi, _on_tee[2]),
                         _sx, _sy))
                 return None
             # ── STILL ON THE DECK, JUST NOT ON A TEE ────────────────
@@ -2542,11 +2639,15 @@ class TeeAgent:
             # sighting with no zone to its name would be read as a
             # player on whichever tee the fallback picks, which is how
             # a struck ball gets attributed to a tee nobody was on.
-            if stance is not None:
-                _deck = deck_roi(_roi, self._last_height, _fw,
+            # ANY OF THEM ON THE DECK WILL DO. The deck is padded by a
+            # body height, so it is measured per person: a distant
+            # player gets a small pad and a near one a large pad, which
+            # is the point of scaling it by a body in the first place.
+            for _p in people:
+                _deck = deck_roi(_roi, _p[2], _fw,
                                  self.keepalive_pad_bodies)
                 if _deck is not None and _in_roi(
-                        stance, _deck, self._last_height, self.body_frac):
+                        (_p[0], _p[1]), _deck, _p[2], self.body_frac):
                     state["on_deck"] += 1
                     state["last_seen"] = now
                     return None
