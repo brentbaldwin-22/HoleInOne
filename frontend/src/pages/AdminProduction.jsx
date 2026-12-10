@@ -121,7 +121,7 @@ export class Boundary extends Component {
 }
 import { parseApiDate } from "../time.js";
 import {
-  descentHeading, descentSpeed, smoothApex, greenArcFrames,
+  descentHeading, descentSpeed, descentAccel, smoothApex, greenArcFrames,
   arcAt as greenArcAt, arcSeconds as greenArcSeconds,
   MAX_DRAWN_DESCENT_SEC,
 } from "./greenArc.js";
@@ -4232,6 +4232,11 @@ export function ClickToPlotModal({
       // it the drawn ball is paced at the whole flight's average rate,
       // which on this camera is a crawl -- see greenArc.js.
       speed: descentSpeed(gPlotted),
+      // AND HOW FAST THAT IS CHANGING. Without it the walk back up
+      // the arc uses the arrival speed for every frame, which is the
+      // quickest the ball ever moves -- so a one-second drawing
+      // reached the tee.
+      accel: descentAccel(gPlotted),
       frameLo: 0,
     });
     if (!out.frames.length) {

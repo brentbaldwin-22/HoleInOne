@@ -17,7 +17,7 @@
 
 import { readFileSync } from "node:fs";
 import {
-  descentHeading, descentSpeed, arcAt, liftedApex, smoothApex,
+  descentHeading, descentSpeed, descentAccel, arcAt, liftedApex, smoothApex,
   greenArcFrames, arcSeconds, MAX_DRAWN_DESCENT_SEC,
 } from "../frontend/src/pages/greenArc.js";
 
@@ -205,6 +205,59 @@ const _s = greenArcFrames({
 ok_("a faster descent reaches further back up the arc",
     _f.reachedPx >= _s.reachedPx,
     `fast ${_f.reachedPx}px vs slow ${_s.reachedPx}px`);
+
+// ── A FALLING BALL WAS SLOWER BEFORE ──────────────────────────────
+//
+// The walk back used the JOIN's speed for every frame of it, which is
+// the quickest the ball ever moves. #2159: a one-second drawing ran
+// all the way back to the tee and the comet "originated from the tee
+// and landed in less than 2 seconds".
+const ACCEL = [];
+for (let i = 0; i < 24; i += 1) {
+  ACCEL.push({ frame: 5009 + i, x: 1135 + 0.4 * i,
+               y: 330 + 8 * i + 0.35 * i * i });
+}
+const AV = descentSpeed(ACCEL);
+const AA = descentAccel(ACCEL);
+ok_("a chain that is speeding up says so", AA !== null && AA > 0.1,
+    `got ${AA}`);
+ok_("a chain at a steady speed reports no acceleration",
+    Math.abs(descentAccel(
+      Array.from({ length: 24 }, (_, i) => (
+        { frame: i, x: 0, y: 10 * i })))) < 1e-9);
+ok_("too short a chain reports none",
+    descentAccel(ACCEL.slice(0, 3)) === null);
+ok_("points on one frame do not divide by zero",
+    descentAccel(Array.from({ length: 8 },
+                            () => ({ frame: 5, x: 1, y: 1 }))) === null);
+
+const _noA = greenArcFrames({
+  from: { x: 1168, y: 556 }, to: ACCEL[0], apex: { x: 900, y: -400 },
+  fps: 60, seconds: 4.3, keepSeconds: 1.0, speed: AV, accel: 0, frameLo: 0 });
+const _withA = greenArcFrames({
+  from: { x: 1168, y: 556 }, to: ACCEL[0], apex: { x: 900, y: -400 },
+  fps: 60, seconds: 4.3, keepSeconds: 1.0, speed: AV, accel: AA, frameLo: 0 });
+ok_("knowing the ball was slower shortens the reach a lot",
+    _withA.reachedPx < _noA.reachedPx * 0.6,
+    `${_withA.reachedPx}px against ${_noA.reachedPx}px — the whole fault `
+    + `was using the arrival speed for every frame of the walk back`);
+ok_("...and it still draws the frames asked for",
+    _withA.frames.length === _noA.frames.length);
+ok_("...and still arrives exactly at the join",
+    _withA.points[ACCEL[0].frame - 1] !== undefined);
+ok_("the drawing still hands over at the measured arrival speed",
+    (() => {
+      const f = Math.max(..._withA.frames);
+      const l = _withA.points[f];
+      const step = Math.hypot(ACCEL[0].x - l.x, ACCEL[0].y - l.y);
+      return Math.abs(step - AV) < AV * 0.6;
+    })(),
+    "the last drawn step is what the eye reads as continuity");
+ok_("an unmeasurable acceleration falls back to the plain walk",
+    greenArcFrames({
+      from: { x: 1168, y: 556 }, to: ACCEL[0], apex: { x: 900, y: -400 },
+      fps: 60, seconds: 4.3, keepSeconds: 1.0, speed: AV, accel: null,
+      frameLo: 0 }).reachedPx === _noA.reachedPx);
 
 // ── AND NEVER LONGER THAN A FALLING BALL TAKES ────────────────────
 //

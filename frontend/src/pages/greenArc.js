@@ -77,6 +77,44 @@ export function descentSpeed(points, span = 4) {
   return d > 0 ? d / df : null;
 }
 
+// HOW FAST THAT SPEED IS CHANGING, in pixels per frame per frame.
+//
+// A BALL FALLING IS GETTING FASTER, and the walk back up the arc has
+// to know it. Stepping back from the join at the join's own speed
+// uses the quickest the ball ever moves for every frame of the
+// drawing, so the reach overshoots badly: on #2159 a one-second
+// drawing ran all the way back to the tee and the comet "originated
+// from the tee and landed in less than 2 seconds".
+//
+// Measured off the chain's own two halves rather than assumed. A
+// descent is short, so this is a coarse number -- but it is the
+// difference between a reach that is roughly right and one that is
+// three times too long, and it is real data either way.
+//
+// Positive means speeding up (the normal case). Null when there is
+// not enough chain to see it.
+export function descentAccel(points, minPoints = 6) {
+  const pts = (points || [])
+    .filter((p) => p && Number.isFinite(p.frame)
+                   && Number.isFinite(p.x) && Number.isFinite(p.y))
+    .sort((a, b) => a.frame - b.frame);
+  if (pts.length < minPoints) return null;
+  const mid = Math.floor(pts.length / 2);
+  const leg = (a, b) => {
+    const df = b.frame - a.frame;
+    return df > 0 ? Math.hypot(b.x - a.x, b.y - a.y) / df : null;
+  };
+  const v1 = leg(pts[0], pts[mid]);
+  const v2 = leg(pts[mid], pts[pts.length - 1]);
+  if (v1 === null || v2 === null) return null;
+  // The two legs' speeds sit at their own midpoints in time, so the
+  // gap between those is what the change is spread over.
+  const t1 = (pts[0].frame + pts[mid].frame) / 2;
+  const t2 = (pts[mid].frame + pts[pts.length - 1].frame) / 2;
+  const dt = t2 - t1;
+  return dt > 0 ? (v2 - v1) / dt : null;
+}
+
 // HOW LONG A DRAWN DESCENT MAY LAST, in seconds.
 //
 // "If the ball is descending straight from off the top of the frame,
@@ -163,6 +201,7 @@ export function smoothApex(from, to, heading) {
 // like an arc the operator asked to be that length.
 export function greenArcFrames({ from, to, apex, fps, seconds,
                                  keepSeconds = null, speed = null,
+                                 accel = null,
                                  maxSeconds = MAX_DRAWN_DESCENT_SEC,
                                  frameLo = 0 }) {
   const out = {
@@ -249,7 +288,19 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
     // solved: a quadratic's arc length has no closed form worth
     // having here, and stepping it finely is exact enough that the
     // answer lands on a pixel.
-    const want = n * v;
+    // HOW FAR `n` FRAMES OF BALL REACHES, WITH THE BALL SLOWING AS
+    // IT GOES BACK. `a` is how fast the descent is speeding up, so
+    // k frames before the join the ball was moving `v - a*k`. Summed
+    // rather than taken as a rectangle, which is what made the reach
+    // overshoot to the tee.
+    //
+    // Floored at a third of the join speed: extrapolating a short
+    // chain's acceleration far enough back gives zero and then
+    // negative, and a ball that has stopped in mid-air is a worse
+    // answer than a slow one.
+    const a = Number(accel) > 0 ? Number(accel) : 0;
+    let want = 0;
+    for (let k = 1; k <= n; k += 1) want += Math.max(v * 0.35, v - a * k);
     const STEPS = 512;
     let acc = 0;
     let prev = arcAt(from, to, peak, 1);
@@ -269,7 +320,13 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
     // because stretching is the fault this whole block removes.
     if (acc < want) {
       tFrom = 0;
-      n = Math.max(2, Math.min(n, Math.round(acc / v) || 2));
+      // Re-derived against the same slowing model, not against `v`.
+      let _k = 0, _run = 0;
+      while (_k < n && _run < acc) {
+        _k += 1;
+        _run += Math.max(v * 0.35, v - a * _k);
+      }
+      n = Math.max(2, Math.min(n, _k || 2));
       out.ranOutOfCurve = true;
     }
   } else {
