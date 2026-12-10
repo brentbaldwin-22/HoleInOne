@@ -149,7 +149,23 @@ check("...and the file says what that costs",
 
 print("\n2. the green half is trimmed whichever way it ends")
 check("the default run", A.D3_GREEN_SEC, 6.0)
-check("a landing the operator marked", A.LANDING_TAIL_SEC, 1.0)
+# ── AND THE LANDING TAIL LEFT IT FOR THE SAME REASON (#2177) ─────
+#
+# This was pinned at 1.0 beside the default run, and it is the same
+# mistake as the comet tail below: a landing frame marks where the
+# ball TOUCHES DOWN. Ending a second after it ends a second into the
+# rollout.
+#
+# It survived the #2164 fix because of how it reaches the cut. The
+# wizard is the only caller that passes an end frame, and what it
+# passes is landing + LANDING_TAIL_SEC -- so the rollout rule, which
+# steps aside for an end frame, deferred to a derived default. #2177
+# swing 1001: the ball lands and the clip stops less than a second
+# later, on the path the fix was supposed to cover.
+check("a landing the operator marked carries the rollout buffer",
+      A.LANDING_TAIL_SEC > 1.0, True)
+check("...and is the same number as the comet tail, by definition",
+      A.LANDING_TAIL_SEC, A.D3_GREEN_TAIL_SEC)
 # ── THE COMET TAIL LEFT THIS SHAPE, ON PURPOSE (#2164) ────────────
 #
 # This line used to read 1.0 beside the other two, because all three
@@ -240,7 +256,13 @@ check("the wizard has the number", _m is not None)
 check("...and it is the one the cut uses",
       float(_m.group(1)) if _m else None, A.LANDING_TAIL_SEC)
 check("...and prints it where the landing is placed",
-      "{LANDING_TAIL_SEC}s after this" in _page)
+      "{LANDING_TAIL_SEC}s past this" in _page)
+# THE SENTENCE HAS TO SAY WHICH FRAME. "Step to where the ball touches
+# down" and "the clip ends Ns after this" read as one instruction when
+# N was 1; at 7 the operator will wonder why. Saying it lands rather
+# than stops is what makes the number make sense.
+check("...and says that is where it LANDS, not where it stops",
+      "not where it stops" in _page)
 
 print("\n" + ("all ok" if not FAILED
                else "%d FAILED:\n  %s" % (len(FAILED), "\n  ".join(FAILED))))

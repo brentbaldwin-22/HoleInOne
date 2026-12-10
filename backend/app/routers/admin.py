@@ -39868,7 +39868,16 @@ def run_wizard_produce_job(
             # wants green-clock SECONDS, because every boundary in the
             # composite is kept in seconds so the two cameras' different
             # frame rates cannot introduce drift. The clip ends
-            # LANDING_TAIL_SEC after the ball touches down.
+            # LANDING_TAIL_SEC after the ball touches down -- which is
+            # the ROLLOUT buffer, not a settling beat: a landing frame
+            # is where the ball arrives, and on a green that releases
+            # it keeps going for seconds afterwards.
+            #
+            # THIS IS A DERIVED DEFAULT, NOT AN OPERATOR'S CHOICE, and
+            # the produce cannot tell the two apart -- it sees only
+            # `end_green_sec`. That is why this has to carry the buffer
+            # itself: the rollout rule downstream steps aside for an
+            # end frame, so anything passed here outranks it.
             _end_sec = None
             _land_sec = None
             _first_sec = None
@@ -40432,8 +40441,22 @@ D3_MIN_BRIDGE_SEC = 0.35
 # 7.0 clears that with about a second of the ball at rest. It is a
 # blunt number and it is deliberately blunt: the rollout is the one
 # part of the shot whose length nothing in the produce knows, because
-# the chain stops before it starts. An operator who wants it tighter
-# sets an end frame, which beats this.
+# the chain stops before it starts.
+#
+# THIS LINE USED TO SAY "an operator who wants it tighter sets an end
+# frame, which beats this", and that was wrong in both halves. No
+# operator-set end frame exists: `end_green_sec` has exactly one
+# caller, the wizard, and what it passes is a DERIVED default
+# (landing + LANDING_TAIL_SEC). So the sentence described a control
+# nobody has, while the deference it described was real -- and a
+# derived default collected it. #2177 swing 1001 is what that cost:
+# the ball lands and the clip stops less than a second later, on a
+# path the #2164 fix was supposed to have covered.
+#
+# LANDING_TAIL_SEC is defined as this constant now, so the wizard's
+# default carries the buffer instead of vetoing it. If a real end
+# frame is ever added, D3_COMET_MIN_TAIL_SEC is the tail it gets and
+# the deference becomes true.
 D3_GREEN_TAIL_SEC = 7.0
 
 # ...AND THE TAIL WHEN SOMEBODY ALREADY CHOSE THE END. Here the comet
@@ -40475,11 +40498,28 @@ D3_MIN_GREEN_SEC = 1.0
 # 47-second clip of a six-second shot -- and 16 still catches that
 # while letting a long rollout through.
 D3_MAX_GREEN_SEC = 16.0
-# How long the clip runs past the landing when the operator marked one.
-# Long enough to see the ball settle, short enough that it does not sit
-# on an empty green. The wizard mirrors this so its copy matches the cut.
-# Trimmed with the other two above; see `D3_GREEN_SEC`.
-LANDING_TAIL_SEC = 1.0
+# ── THE SAME QUESTION AS D3_GREEN_TAIL_SEC, SO THE SAME ANSWER ────
+#
+# How long the clip runs past the landing. This was 1.0 and it was the
+# #2164 bug over again, one level up and out of sight: a landing frame
+# marks where the ball TOUCHES DOWN, so ending a second after it ends a
+# second into the rollout.
+#
+# #2177 swing 1001 is what it looked like after #2164 was "fixed" --
+# the ball lands on the green and the clip stops less than a second
+# later -- and the reason it survived that fix is worth writing down.
+# The wizard is the ONLY caller that passes `end_green_sec`, and what
+# it passes is this: landing + LANDING_TAIL_SEC. The rollout rule
+# treats an end frame as a decision somebody made and steps aside for
+# it, so a derived default wearing an operator's clothes vetoed the
+# buffer on every wizard produce. A default that outranks the rule it
+# was supposed to defer to is not a default.
+#
+# DEFINED AS THE OTHER ONE, not as a copy of its value. Two constants
+# answering one question drift apart, and the drift is invisible --
+# each reads fine on its own line, and only a clip shows the
+# difference. If the rollout buffer is ever retuned, this follows.
+LANDING_TAIL_SEC = D3_GREEN_TAIL_SEC
 
 
 def _d3_first_frame_instants(db, row):

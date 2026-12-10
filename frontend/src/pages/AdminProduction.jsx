@@ -187,10 +187,20 @@ function addSeconds(iso, sec) {
   return new Date(d.getTime() + sec * 1000).toISOString();
 }
 
-// How long the clip runs past the landing. Long enough to see the ball
-// settle, short enough that it does not sit on an empty green. Mirrors
-// LANDING_TAIL_SEC on the backend, which is what actually cuts.
-const LANDING_TAIL_SEC = 1.0;
+// How long the clip runs past the landing. This is the ROLLOUT
+// buffer, not a settling beat: a landing frame marks where the ball
+// TOUCHES DOWN, and on a green that releases it keeps moving for
+// seconds afterwards. At 1.0 the clip stopped a second into the
+// rollout -- #2164, then #2177 swing 1001 again after the first fix
+// missed this path.
+//
+// Mirrors LANDING_TAIL_SEC on the backend, which is what actually
+// cuts, and which is in turn defined as D3_GREEN_TAIL_SEC. The number
+// is written out here because the sentence below SHOWS it to the
+// operator, and a UI promising a second while the cut gives seven is
+// worse than either number on its own. clip_shape_test pins the two
+// together so this cannot drift.
+const LANDING_TAIL_SEC = 7.0;
 
 // WHAT THE CARD IS ACTUALLY DOING. "queued" used to be the catch-all
 // here -- the value returned for anything that was not producing and
@@ -8123,8 +8133,9 @@ function WizardBody({
         >
           <div className="tiny muted" style={{ marginBottom: 6 }}>
             The GREEN camera. Step to the frame where the ball first
-            touches down. The clip ends {LANDING_TAIL_SEC}s after this, and
-            the tracer is drawn to arrive here.
+            touches down — where it LANDS, not where it stops. The clip
+            runs {LANDING_TAIL_SEC}s past this so a ball that releases is
+            still in frame, and the tracer is drawn to arrive here.
           </div>
           <div className="row" style={{ gap: 6, marginBottom: 6,
                                         flexWrap: "wrap" }}>

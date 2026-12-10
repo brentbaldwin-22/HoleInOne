@@ -185,6 +185,55 @@ ok_("an end frame before touchdown gets the full rollout buffer",
 ok_("...and says which tail it used and why",
     any("rollout buffer" in m for _k, m in _log_early))
 
+# ── #2177: THE WIZARD'S OWN END FRAME ─────────────────────────────
+#
+# The path the #2164 fix missed, and missed BECAUSE of the fix. The
+# wizard is the only caller that passes `end_green_sec`, and what it
+# passes is derived, not chosen: landing + LANDING_TAIL_SEC. The
+# rollout rule steps aside for an end frame, so a default in an
+# operator's clothes vetoed the buffer on every wizard produce, and
+# #2177 swing 1001 came out ending less than a second after the ball
+# landed -- the exact symptom #2164 was about.
+_LAND = TOUCH          # a marked landing frame sits at touchdown
+_wiz = G0 + decide(comet_end=TOUCH, g_start=G0,
+                   end_green_sec=_LAND + A.LANDING_TAIL_SEC)[0]
+ok_("#2177 does not end a beat after the ball lands",
+    _wiz > _LAND + 2.0,
+    "ends %.2fs for a landing at %.2fs" % (_wiz, _LAND))
+ok_("#2177 covers the rollout", _wiz >= ROLLS_UNTIL,
+    "ends %.2fs, ball still moving until %.2fs" % (_wiz, ROLLS_UNTIL))
+# THEY AGREE TO WITHIN THE LANDING HOLD, and that gap is real rather
+# than sloppy: the no-end-frame path measures its tail from
+# touchdown, which is the comet's last frame plus D3_LANDING_HOLD_SEC,
+# while the wizard measures from the landing frame itself. Marking a
+# landing therefore shortens the clip by the hold -- 0.4s, invisible
+# on screen, but pinned here so it stays that size instead of
+# quietly becoming the next version of this bug.
+ok_("the wizard's end frame and the no-end-frame default agree",
+    abs(_wiz - _live_end) <= A.D3_LANDING_HOLD_SEC + 0.01,
+    "wizard %.2fs vs default %.2fs -- a derived default must not "
+    "produce a materially different clip from no default at all"
+    % (_wiz, _live_end))
+
+# THE TWO CONSTANTS ARE ONE QUESTION. Kept as a definition, not a
+# copied value: two numbers answering "how long after the ball lands"
+# drift apart silently, and only a clip shows the difference.
+ok_("the wizard's tail IS the rollout buffer",
+    A.LANDING_TAIL_SEC == A.D3_GREEN_TAIL_SEC,
+    "%.1f vs %.1f" % (A.LANDING_TAIL_SEC, A.D3_GREEN_TAIL_SEC))
+_asrc = ADMIN.read_text()
+ok_("...by definition, so it cannot drift",
+    "LANDING_TAIL_SEC = D3_GREEN_TAIL_SEC" in _asrc,
+    "a copied literal would drift the next time one is retuned")
+# ONE CALLER, AND A SIGNATURE DEFAULT. If a second ever appears, the
+# comet rule's deference to an end frame stops being safe to reason
+# about from here, and this is the line that will say so.
+ok_("the wizard is still the only caller passing an end frame",
+    _asrc.count("end_green_sec=_end_sec") == 1
+    and _asrc.count("end_green_sec=") == 2,
+    "found %d uses of end_green_sec= (want 2: the wizard and the "
+    "signature default)" % _asrc.count("end_green_sec="))
+
 # ── NO DESCENT PLOTTED: NOTHING CHANGES ───────────────────────────
 #
 # The tail is a rule ABOUT the comet. A swing with no chain plotted
