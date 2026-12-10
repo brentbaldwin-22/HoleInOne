@@ -5642,8 +5642,19 @@ def _arc_continuation(drawn, upto_frame, width, height,
     prev = (x0, y0, 0 <= x0 < width and 0 <= y0 < height)
     if not prev[2]:
         return []
+    # WHERE THIS CURVE TURNS OVER, in the same parameter it is sampled
+    # in. The arc is carried on by the speed and curvature of the
+    # frames just drawn, and a quadratic read off a climbing ball will
+    # eventually crest and come back down. Drawing that descent would
+    # be inventing the part of the flight this camera never saw -- so
+    # the continuation stops where the ball stops climbing, and the
+    # clock is no longer the only thing standing between a carried arc
+    # and a line sweeping back across the frame.
+    _crest_u = _quad_crest_frame(cy[2], cy[1])
     for f in range(f0 + 1, int(upto_frame) + 1):
         u = float(f - f0)
+        if _crest_u is not None and u > _crest_u:
+            break
         x = x0 + cx[1] * u + cx[2] * u * u
         y = y0 + cy[1] * u + cy[2] * u * u
         inside = 0 <= x < width and 0 <= y < height
@@ -5660,7 +5671,37 @@ def _arc_continuation(drawn, upto_frame, width, height,
     return out
 
 
-def _arc_extend_to(last_drawn_frame, write_end, fps):
+def _quad_crest_frame(a, b, origin=0.0):
+    """The frame a quadratic in SCREEN Y stops rising on, or None.
+
+    Image y grows downward, so a ball climbing has y decreasing and a
+    positive second-order term means it turns round and comes back
+    down. That turn is the vertex, and it is the only thing a carried
+    arc must never cross.
+
+    This is the whole safety argument for letting the arc run on. The
+    danger has never been length as such -- it is that "a parabola
+    carried far enough comes back down and sweeps the frame", which is
+    a statement about the VERTEX and was being bounded with a clock.
+    Bounding it with the vertex itself is both safer and lets the line
+    reach the cut, which is what it is for.
+
+    `a` and `b` are the quadratic and linear coefficients in whatever
+    parameter the caller is using; `origin` shifts the answer back onto
+    absolute frames for callers whose parameter starts at zero.
+    """
+    try:
+        _a, _b = float(a), float(b)
+    except (TypeError, ValueError):
+        return None
+    # a <= 0 is a ball still climbing, or a straight line. Nothing to
+    # protect against: it never turns.
+    if _a <= 0:
+        return None
+    return float(origin) + (-_b / (2.0 * _a))
+
+
+def _arc_extend_to(last_drawn_frame, write_end, fps, crest_frame=None):
     """The last frame the arc may be drawn on, or None for no change.
 
     Two bounds, and they are the whole safety argument: never past
@@ -5673,11 +5714,51 @@ def _arc_extend_to(last_drawn_frame, write_end, fps):
     _want = min(int(write_end),
                 int(last_drawn_frame)
                 + int(round(TRACER_ARC_EXTEND_SEC * float(fps))))
+    # ...AND NEVER PAST ITS OWN CREST. See `_quad_crest_frame`: the
+    # thing to be afraid of is the curve turning over, not the clock.
+    if crest_frame is not None:
+        try:
+            _want = min(_want, int(math.floor(float(crest_frame))))
+        except (TypeError, ValueError, OverflowError):
+            pass
     return _want if _want > int(last_drawn_frame) else None
 
 
-def _arc_extend_record(frm, to, write_end, fps):
-    """What was drawn beyond what was measured, for the record."""
+def _arc_capped_by(frm, to, write_end, fps, crest_frame, asked_for):
+    """WHICH BOUND ACTUALLY STOPPED THE LINE, from the numbers.
+
+    "A number to raise, not a mystery to re-produce against" is only
+    true if the number named is the one that bound. Worked out here
+    rather than asserted by the caller, because the caller that knows
+    least about why it stopped is the one that stopped it.
+    """
+    if int(to) >= int(write_end):
+        return "the cut"
+    if crest_frame is not None:
+        try:
+            if int(to) >= int(math.floor(float(crest_frame))) - 1:
+                return "its own crest"
+        except (TypeError, ValueError, OverflowError):
+            pass
+    # SHORT OF WHAT IT WAS ALLOWED: the curve stopped itself. Either it
+    # crested (the continuation breaks at its vertex) or it ran off the
+    # frame. Both are the arc's own doing and neither is the clock.
+    if asked_for is not None and int(to) < int(asked_for):
+        return "its own curve"
+    return "TRACER_ARC_EXTEND_SEC"
+
+
+def _arc_extend_record(frm, to, write_end, fps, crest_frame=None,
+                       asked_for=None):
+    """What was drawn beyond what was measured, for the record.
+
+    `asked_for` is the frame `_arc_extend_to` allowed. When the drawing
+    stopped SHORT of it the curve stopped itself -- it crested, or it
+    left the frame -- and saying "TRACER_ARC_EXTEND_SEC" there names a
+    bound that was never reached. The hand-plotted branch does exactly
+    that: `_arc_continuation` breaks at its own vertex, so the clock
+    was not what stopped it and the record must not say it was.
+    """
     return {
         "measured_to_frame": int(frm),
         "drawn_to_frame": int(to),
@@ -5688,8 +5769,8 @@ def _arc_extend_record(frm, to, write_end, fps):
         # line still finishes early and the bound is why -- a number
         # to raise, not a mystery to re-produce against.
         "reached_the_cut": bool(int(to) >= int(write_end)),
-        "capped_by": ("the cut" if int(to) >= int(write_end)
-                      else "TRACER_ARC_EXTEND_SEC"),
+        "capped_by": _arc_capped_by(frm, to, write_end, fps,
+                                    crest_frame, asked_for),
     }
 
 
@@ -5752,7 +5833,21 @@ TRACER_PACE_FLOOR = 1.0
 #: sees), never more than this many seconds, and never past an apex
 #: that apex-truncation chose -- that safeguard is about a plateau
 #: faking a descent and has nothing to do with this.
-TRACER_ARC_EXTEND_SEC = 0.5
+#:
+#: 0.5 -> 2.5, BECAUSE THE CLOCK WAS NEVER THE RIGHT GUARD. 0.5s was
+#: chosen to keep a carried parabola from reaching its vertex, and it
+#: does that by stopping the line early EVERY time, including on the
+#: shots where the vertex is nowhere near. #2170 swing 1002: the arc
+#: finishes and sits frozen for most of a second while the clip is
+#: still on the tee -- "the ascent tracer stops before the cut over to
+#: the green view. almost a full second in this case."
+#:
+#: The vertex is now bounded directly, in both branches, by the curve
+#: being drawn (see `_quad_crest_frame`), so the thing this number was
+#: standing in for is handled where it actually lives. What is left is
+#: a backstop: the cut normally binds first, and this stops a wildly
+#: wrong `write_end` from asking for a ten-second carry.
+TRACER_ARC_EXTEND_SEC = 2.5
 
 
 def _tip_reveal_schedule(
@@ -6627,7 +6722,8 @@ def render_tracer_video(
                 smoothed_points, _to, width, height)
             if _cont:
                 _arc_extended_to = _arc_extend_record(
-                    f_last, _cont[-1][0], write_end, fps)
+                    f_last, _cont[-1][0], write_end, fps,
+                    asked_for=_to)
                 smoothed_points.extend(_cont)
 
         # ── AND IT IS NOT AIMED AT THE LANDING ────────────────────
@@ -6916,10 +7012,19 @@ def render_tracer_video(
             # the measuring stopped is carried on.
             _apex_stopped = render_end != last_kept_frame
             if not _apex_stopped:
-                _to = _arc_extend_to(render_end, write_end, fps)
+                # ITS OWN CREST, computed from the very parabola about
+                # to be sampled. The apex check above only asks whether
+                # the curve had ALREADY turned by `render_end`; without
+                # this, carrying it further could cross the vertex and
+                # draw the descent that check exists to withhold --
+                # which is exactly why the clock bound had to be short.
+                _crest = _quad_crest_frame(y_coef[0], y_coef[1])
+                _to = _arc_extend_to(render_end, write_end, fps,
+                                     crest_frame=_crest)
                 if _to is not None:
                     _arc_extended_to = _arc_extend_record(
-                        render_end, _to, write_end, fps)
+                        render_end, _to, write_end, fps,
+                        crest_frame=_crest)
                     render_end = _to
             last_kept_frame_global = render_end
             # Render every frame at the parabola's prediction — one

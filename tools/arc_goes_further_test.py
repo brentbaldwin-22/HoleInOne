@@ -103,15 +103,55 @@ for _name, _pts in (("hand-plotted", MAN), ("plotted + MOG2", MIX)):
     ok_("%s: it stops at the cut, not past it" % _name,
         _r["frame_range"][1] <= FEND + 10, _r.get("frame_range"))
 
-# ── THE SECONDS CAP ───────────────────────────────────────────────
+# ── WHAT BOUNDS IT WHEN THE CUT IS MILES AWAY ─────────────────────
+#
+# THIS FIXTURE'S ARC CRESTS 0.50s PAST ITS LAST PLOTTED POINT --
+# y(t) = 900 - 1000t + 400t^2 turns at t=1.25, which is f248.8, 29.8
+# frames after f219 at 60fps. That is worth saying out loud, because
+# TRACER_ARC_EXTEND_SEC used to BE 0.5: the cap was this fixture's
+# crest, generalised into a global constant and applied to shots whose
+# crest is nowhere near. #2170 was one of those -- the line stopped
+# almost a full second before the cut with the ball still climbing.
+#
+# The crest is bounded directly now, so on this fixture the answer is
+# unchanged (it still stops at ~f249) and the REASON is no longer a
+# coincidence. What this asserts is that the record names the bound
+# that actually bound it.
 _cap_fr = int(round(TRACER_ARC_EXTEND_SEC * FPS))
+_CREST_F = F0 + (1000.0 / 800.0) * (NF - 1)      # f248.8
 for _name, _pts in (("hand-plotted", MAN), ("plotted + MOG2", MIX)):
     _r = render(_pts, FEND + 600)
     _ae = _r.get("arc_extended")
-    ok_("%s: a far cut is capped, and says so" % _name,
+    ok_("%s: a far cut does not let the arc run away" % _name,
         _ae is not None and _ae["frames"] <= _cap_fr
-        and _ae["reached_the_cut"] is False
-        and _ae["capped_by"] == "TRACER_ARC_EXTEND_SEC", _ae)
+        and _ae["reached_the_cut"] is False, _ae)
+    ok_("%s: ...and it names the bound that stopped it" % _name,
+        _ae is not None and _ae["capped_by"] in (
+            "TRACER_ARC_EXTEND_SEC", "its own crest", "its own curve"), _ae)
+    # WHICHEVER IT NAMES HAS TO BE TRUE OF THE NUMBERS. A record that
+    # blames the clock for a line the curve stopped is worse than no
+    # record -- it sends somebody to raise a number that was never
+    # reached. The two branches stop themselves differently: the fitted
+    # one is bounded at its parabola's vertex before it draws, the
+    # hand-plotted one breaks at its own vertex while drawing.
+    if _ae and _ae["capped_by"] == "TRACER_ARC_EXTEND_SEC":
+        ok_("%s: ...and the clock really is what it ran into" % _name,
+            _ae["frames"] == _cap_fr,
+            "claims the clock at %d frames, but the cap is %d"
+            % (_ae["frames"], _cap_fr))
+    else:
+        ok_("%s: ...and it stopped short of what it was allowed" % _name,
+            _ae is not None and _ae["frames"] < _cap_fr,
+            "claims the curve stopped it, but it ran the full %d frames"
+            % _cap_fr)
+    # AND THE WHOLE POINT: never past the top of the climb. Both
+    # branches stop at the vertex of the curve THEY are drawing, which
+    # is fitted from sampled points and so is not the analytic vertex
+    # of the fixture -- near it, never past the drawn line turning.
+    ok_("%s: ...and it is somewhere near the top of the climb" % _name,
+        _ae is not None and abs(_ae["drawn_to_frame"] - _CREST_F) <= 8.0,
+        "stopped at f%s; this arc crests at f%.1f"
+        % ((_ae or {}).get("drawn_to_frame"), _CREST_F))
 
 # ── NO CUT, NO CHANGE ─────────────────────────────────────────────
 for _name, _pts in (("hand-plotted", MAN), ("plotted + MOG2", MIX)):
@@ -130,8 +170,21 @@ _cont = _arc_continuation(_drawn, FEND + _cap_fr, W, H)
 _worst = max(((x - truth(f)[0]) ** 2 + (y - truth(f)[1]) ** 2) ** 0.5
              for f, x, y in _cont)
 ok_("the continuation stays on the arc's own curve",
-    len(_cont) == _cap_fr and _worst < 8.0,
+    len(_cont) > 0 and _worst < 8.0,
     "%d frames, worst %.2fpx" % (len(_cont), _worst))
+# ...AND STOPS WHERE THE BALL WOULD STOP CLIMBING. This asked for
+# exactly `_cap_fr` frames, which only held while the clock was the
+# bound. Carried that far this arc goes over its vertex and comes back
+# down the frame -- drawing a descent this camera never saw, which is
+# the one thing a carried arc must never do.
+ok_("...and stops at its own crest, not when the clock runs out",
+    _cont[-1][0] < FEND + _cap_fr
+    and abs(_cont[-1][0] - _CREST_F) <= 2.0,
+    "ran to f%d of an allowed f%d; the arc crests at f%.1f"
+    % (_cont[-1][0], FEND + _cap_fr, _CREST_F))
+ok_("...so it never turns back down the frame",
+    all(_cont[i][2] <= _cont[i - 1][2] for i in range(1, len(_cont))),
+    "y rising again is the sweep: %r" % ([p[2] for p in _cont[-4:]],))
 # A 1px wobble over 4 frames reads as a real acceleration, which is
 # why this is a fit over ~20 frames and not a three-point difference.
 ok_("...which needs a long enough read to beat pixel rounding",
