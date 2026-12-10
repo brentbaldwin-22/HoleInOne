@@ -227,8 +227,11 @@ check("...and the panel says where the cut lands",
 # moved the camera change; it is now anchored on the first frame an
 # operator marked the ball on the green, which is the moment that
 # camera can actually see it.
+# ABOUT THE ANCHOR, NOT THE ARITY. This used to spell the call out to
+# its closing bracket and so failed the day it gained a third
+# argument, which was about the lead and not about the anchor at all.
 check("...anchored on the plotted descent, not on a duration",
-      "greenCutFromDescent(firstDescentFrame, row.green_fps)" in _page)
+      "greenCutFromDescent(firstDescentFrame, row.green_fps" in _page)
 check("...a second before it", "const GREEN_CUT_LEAD_SEC = 1.0;" in _page)
 # AND IT REACHES THE PRODUCE. Setting a number that only paced an arc
 # would be the same silence in a nicer box.

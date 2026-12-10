@@ -126,8 +126,20 @@ def main():
     # ── THE CODE SAYS SO ────────────────────────────────────────────
     ok("the descent chain alone decides it",
        "_cand = _c0\n" in src, True)
+    # WHICH LEAD, which is what this check is for -- the DESCENT one
+    # and never the LANDING one. The subtraction now goes through
+    # `_g_lead` so a drawn arc can zero it (the tracer is already on
+    # screen at the frame the camera opens), and spelling the old line
+    # out to its closing bracket failed on that without the rule this
+    # check guards having changed at all.
+    _blk = src[src.index("        _cand = _c0\n"):
+               src.index("        _cutover_green = _g_start")]
     ok("  with the DESCENT lead applied to it",
-       "_g_start = max(0.0, _cand - D3_DESCENT_LEAD_SEC)" in src, True)
+       "_g_start = max(0.0, _cand - _g_lead)" in _blk
+       and "_g_lead = 0.0 if _starts_drawn else D3_DESCENT_LEAD_SEC" in _blk,
+       True)
+    ok("  and never the LANDING lead, which is for swings with no chain",
+       "D3_LANDING_LEAD_SEC" in _blk, False)
     ok("  and the old rule's comment is gone, not just overruled",
        "THE LANDING WINS WHEN THERE IS ONE" in src, False)
     # The branch that could print "landing" here is unreachable now

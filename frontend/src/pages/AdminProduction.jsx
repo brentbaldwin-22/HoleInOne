@@ -2529,12 +2529,20 @@ function tracerDrawSeconds(parts, fallbackSec, leadSec) {
 // WHERE THE CLIP CHANGES CAMERA, off the descent chain rather than
 // off a flight time. The first plotted green frame is the moment that
 // camera can see the ball; opening a second before it means the
-// viewer watches it arrive instead of finding it arrived. A drawn arc
-// cannot move this. Backend: D3_DESCENT_LEAD_SEC.
-function greenCutFromDescent(firstDescentFrame, greenFps) {
+// viewer watches it arrive instead of finding it arrived.
+//
+// A DRAWN ARC DOES MOVE THIS, and the comment here used to say it
+// could not. The lead exists to let the eye find a ball that is not
+// on screen yet; the first frame of a drawn arc already has a tracer
+// on it, so the camera opens on that frame and the comet is there
+// from the first one. Backend: D3_DESCENT_LEAD_SEC, turned off the
+// same way by `_starts_drawn`.
+function greenCutFromDescent(firstDescentFrame, greenFps,
+                             startsDrawn = false) {
   const gf = Number(greenFps) || 0;
   if (firstDescentFrame == null || gf <= 0) return null;
-  return Math.max(0, (Number(firstDescentFrame) / gf) - GREEN_CUT_LEAD_SEC);
+  const lead = startsDrawn ? 0 : GREEN_CUT_LEAD_SEC;
+  return Math.max(0, (Number(firstDescentFrame) / gf) - lead);
 }
 
 
@@ -3285,6 +3293,23 @@ export function ClickToPlotModal({
   const cometPoints = Object.entries(greenMarks)
     .map(([f, pt]) => ({ frame: parseInt(f, 10), x: pt.x, y: pt.y }))
     .sort((a, b) => a.frame - b.frame);
+  // WHICH FRAMES THE GREEN ARC OWNS, and whether the chain BEGINS
+  // with one of them.
+  //
+  // Declared here rather than beside the arc's own code because the
+  // flight panel reads `gStartsDrawn` and is computed first; a `const`
+  // is not hoisted, so leaving it below threw on every render of a
+  // swing that had one.
+  //
+  // The produce reads the same thing off the saved descent and uses it
+  // to drop the lead-in, because a drawn arc is already on screen at
+  // the frame the camera opens. The tee half has to agree: its cut
+  // moves a second later with the lead gone, and an arc still drawn to
+  // the old cut would finish a second early and sit there.
+  const gArcOwned = new Set(gArcFrames);
+  const gStartsDrawn = gArcFrames.length > 0
+    && cometPoints.length > 0
+    && gArcOwned.has(cometPoints[0].frame);
   // WHICH POINT IS THE ARRIVAL, REMEMBERED RATHER THAN INFERRED.
   //
   // This was "the last point in time", and the ball does not stop at
@@ -4021,7 +4046,8 @@ export function ClickToPlotModal({
         ? "your two impact marks" : "the cameras' clocks",
     };
   })();
-  const greenCutSec = greenCutFromDescent(firstDescentFrame, row.green_fps);
+  const greenCutSec = greenCutFromDescent(firstDescentFrame, row.green_fps,
+                                          gStartsDrawn);
   // ── A NUMBER NO GOLF SHOT CAN PRODUCE ──────────────────────────
   //
   // #2074 showed 11.80s in green type, stated as counted and not to
@@ -4113,8 +4139,16 @@ export function ClickToPlotModal({
     // much of that the TEE half gets to show before the camera
     // changes. Collapsing them is what made the ball land twice.
     const totalSec = flightParts ? flightParts.total : flightUsed;
+    // ── DRAWN TO THE CUT, WHEREVER THE CUT IS ──────────────────
+    //
+    // "we know our cut frames so the mappings need to go to the last
+    // tee frame." The lead is what moves the cut, so the arc has to
+    // read the same one: with a drawn green arc there is no lead and
+    // the cut is a second later, and an arc still stopping at the old
+    // one would finish a second early and freeze there.
     const drawSec = tracerDrawSeconds(
-      flightParts, flightUsed, GREEN_CUT_LEAD_SEC);
+      flightParts, flightUsed,
+      gStartsDrawn ? 0 : GREEN_CUT_LEAD_SEC);
     const want = f0 + Math.max(2, Math.round(drawSec * arcFps));
     const f1 = lastF == null ? want
       : Math.min(want, Math.max(f0 + 2, lastF));
@@ -4190,7 +4224,8 @@ export function ClickToPlotModal({
   // same way a plotted dot is theirs. "Never extend a tracer past its
   // last point" is about the RENDERER inventing flight, which this
   // still never does.
-  const gArcOwned = new Set(gArcFrames);
+  // `gArcOwned` and `gStartsDrawn` are declared up with `cometPoints`,
+  // because the flight panel reads the second of them and runs first.
   // WHERE THE DRAWING MEETS THE MEASUREMENT: the earliest point the
   // arc does NOT own. Filtering its own points out is what lets the
   // arc be re-drawn -- without it the second press would join the

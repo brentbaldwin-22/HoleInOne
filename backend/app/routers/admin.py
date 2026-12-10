@@ -42180,7 +42180,24 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     # lead-in here applied a number meant for swings
                     # with no descent at all.
                     _cand = _c0
-                    _g_start = max(0.0, _cand - D3_DESCENT_LEAD_SEC)
+                    # ── AND NO LEAD IN FRONT OF A DRAWN ARC ───────
+                    #
+                    # THE SECOND PLACE THE LEAD IS APPLIED, and the
+                    # one that wins: this runs after the cutover is
+                    # chosen and overwrites it. Turning the lead off
+                    # upstream changed nothing on screen because of
+                    # this line -- "it cuts to the green view and it
+                    # takes about a second for the green comet to come
+                    # into view", still, after the fix that was
+                    # supposed to end it.
+                    #
+                    # `_c0` is the first frame of the chain. When that
+                    # frame is a DRAWN one the tracer is on screen
+                    # from it, so there is nothing to lead in to:
+                    # "the comet descent trace should start at the
+                    # first green frame".
+                    _g_lead = 0.0 if _starts_drawn else D3_DESCENT_LEAD_SEC
+                    _g_start = max(0.0, _cand - _g_lead)
                     # THE SAME VARIABLE THE TEE END READS. Measured off
                     # this file's own frame rate, so it supersedes the
                     # one worked out above from the caller's seconds.
@@ -42190,7 +42207,11 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                             "d3 produce: swing %s green half starts %.2fs "
                             "-> %.2fs (green clock), a %.1fs lead-in before "
                             "the %s at %.2fs — %.2fs of green %s",
-                            i, _g_was, _g_start, D3_DESCENT_LEAD_SEC,
+                            # `_g_lead`, NOT THE CONSTANT. With a
+                            # drawn arc the lead is zero and this line
+                            # claimed a second that was never taken --
+                            # a log that reads like a result.
+                            i, _g_was, _g_start, _g_lead,
                             # Always the chain now, so the branch that
                             # could say "landing" is gone rather than
                             # left in to print a name it cannot reach.
