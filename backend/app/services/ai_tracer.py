@@ -3005,27 +3005,6 @@ def _overlaps(a, b):
     return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
 
 
-# ── HOW MUCH OF THE FLIGHT THE LINE COVERS ────────────────────────
-#
-# "I want to see the full arc from the tee to the landing spot (not
-# just half or 2/3 that we use in the clip)."
-#
-# NOT THE REVEAL, AND NOT THE STYLE. The tip still follows the ball at
-# the ball's own pace and the ribbon and the comet look exactly as
-# they did -- "the tracer style and comet style stay the same". What
-# changes is how much CURVE there is to uncover: the tail is already
-# fitted all the way to the landing the other camera saw, and the
-# drawing was being stopped at the cut, so the clip showed the two
-# thirds of the shape that fits before the camera changes.
-#
-# This is not the extender either. Nothing is re-aimed and no second
-# model is consulted; the curve that reaches the landing is the one
-# `_curved_tail` and `_ballistic_tail` already fit to get there, and
-# all that changes is that the part of it past the cut is drawn
-# instead of discarded.
-TRACER_FULL_ARC = True
-
-
 def _visible_count(frame_idx, smoothed_points, reveal_sched) -> int:
     """How much of the line is shown on `frame_idx`.
 
@@ -3043,27 +3022,6 @@ def _visible_count(frame_idx, smoothed_points, reveal_sched) -> int:
     """
     if not smoothed_points:
         return 0
-    # ── ALL OF THE CURVE, ONCE THERE IS ANY ───────────────────────
-    #
-    # See TRACER_FULL_ARC. The whole shape is already in
-    # `smoothed_points` -- the tail is fitted to the landing the other
-    # camera saw -- and the reveal was uncovering only as far as the
-    # ball had travelled. At the cut the ball is about two thirds of
-    # the way, so two thirds is what the clip showed.
-    #
-    # The start is still respected: nothing is drawn before the
-    # tracer begins, so no line sits over the address and the
-    # backswing.
-    #
-    # DELIBERATELY HERE AND NOT IN THE TWO CALLERS. This function
-    # exists because "two copies of how far has the tip got is how an
-    # overlay and the clip it rides on come to disagree about where
-    # the ball is", and a mode only one of them honoured would be that
-    # same bug wearing a new hat.
-    if TRACER_FULL_ARC:
-        _start = (reveal_sched[0] if reveal_sched is not None
-                  else smoothed_points[0][0])
-        return len(smoothed_points) if frame_idx >= _start else 0
     if reveal_sched is not None:
         _first, _last, _counts = reveal_sched
         if frame_idx < _first:

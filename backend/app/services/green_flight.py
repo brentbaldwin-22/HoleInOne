@@ -253,45 +253,11 @@ def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r,
                      else TRACER_CORE_BGR, dtype=np.float32)
     _HOT = _CORE if _flat else np.array(TRACER_INNER_BGR, dtype=np.float32)
 
-    # ── THE WHOLE DESCENT, NOT A COMET'S WORTH OF IT ──────────────
-    #
-    # "can we just draw the full arc on both tee and green view (it
-    # helps for visualization)". A comet shows `tail_frames` of path
-    # and lets the rest go, which is the right look for watching a
-    # ball arrive and the wrong one for reading where it came from --
-    # and it was the only place either half still hid part of the
-    # shape.
-    #
-    # The tee's switch is TRACER_FULL_ARC; this follows it, so the
-    # two cameras cannot end up disagreeing about whether a clip shows
-    # the whole flight.
-    from .ai_tracer import TRACER_FULL_ARC as _WHOLE
-    _from = (min(by_frame) if _WHOLE and by_frame
-             else f - tail_frames)
-    trail = [by_frame[g] for g in range(_from, f + 1)
+    trail = [by_frame[g] for g in range(f - tail_frames, f + 1)
              if g in by_frame]
     if trail:
         mask = np.zeros((H, W), np.uint8)
         n = len(trail)
-        # ── AND THE TAPER STAYS THE LENGTH IT WAS ─────────────────
-        #
-        # `t` ran 0 at the oldest point to 1 at the head, so width and
-        # brightness were spread over whatever the trail happened to
-        # be. Over fifteen frames that is a comet. Over a whole
-        # descent it is a line that starts at 12% width and a quarter
-        # brightness -- the early path all but gone, which is the
-        # opposite of drawing the full arc.
-        #
-        # Ramped over the comet's own length from the OLDEST point
-        # instead, then held: the arc eases in where it begins -- it
-        # starts in mid-air, so a hard full-width edge there reads as
-        # a mistake -- and is full width for all of its length after
-        # that, which is what the tee's ribbon does and therefore what
-        # the same ball should look like on the other camera.
-        #
-        # With a short trail `_taper` IS `n - 1` and this is the old
-        # expression exactly, to the last bit: a comet is unchanged.
-        _taper = float(min(n - 1, tail_frames) or 1)
         px, py = trail[0]
         for k in range(1, n):
             x1, y1 = trail[k - 1]
@@ -300,7 +266,7 @@ def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r,
                 u = s / float(_SUB)
                 cx = x1 + (x2 - x1) * u
                 cy = y1 + (y2 - y1) * u
-                t = min(1.0, ((k - 1) + u) / _taper)
+                t = ((k - 1) + u) / float(max(1, n - 1))
                 w = max(1, int(round(_r * (0.12 + 0.88 * t * t))))
                 cv2.line(mask, (int(round(px)), int(round(py))),
                          (int(round(cx)), int(round(cy))),
