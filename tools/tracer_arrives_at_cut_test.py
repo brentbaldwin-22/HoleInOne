@@ -19,11 +19,26 @@ schedule never asked. So it asks: `arrive_by`.
 
 NOT THE EXTENDER. The operator's standing rule is that a plotted
 line ends where the plotting ended, and this keeps it. The curve is
-untouched; only how much of it is uncovered per frame changes. Where
+untouched; only how much of it is uncovered per frame changes.
+
+AND THE SPAN NOW MOVES WITH THE CUT. This file used to say that where
 the cut lands after the last plotted point the schedule still stops
-at that point -- slowing the tip to fill the time would put it
-behind a ball still visible beside it, trading a line that stops
-early for one that is wrong the whole way down.
+at that point, because slowing the tip to fill the time would put it
+behind a ball still visible beside it. That trade was made here and
+overruled from the field: "we know our cut frames so the mappings
+need to go to the last tee frame."
+
+It was also the larger of the two holds. The schedule ran to the
+arc's own last frame and `_visible_count` shows the whole curve from
+there on, so a cut even half a second later left the line sitting
+still -- 0.35s on a cut 21 frames late, 1.02s on one 61 frames late,
+measured. `TRACER_PACE_FLOOR` could not reach it: it bounds how much
+of the curve each frame uncovers, and the frames themselves still ran
+out at the arc's last one. So the finished schedule is resampled over
+the longer span instead -- same samples, same counts, in the same
+order, each landing on a later frame -- bounded by
+TRACER_REVEAL_STRETCH_MAX so the tip is never slower than about two
+thirds of the ball. See tools/reveal_reaches_cut_test.py.
 """
 import ast
 import sys
@@ -98,15 +113,32 @@ ok_("told where the cut is, the tip gets there",
     "full at %s of %s" % (_at, _l - _f))
 
 # ── NOTHING IS DRAWN PAST THE LAST PLOTTED POINT ──────────────────
+#
+# The SPAN follows the cut; the CURVE does not. Both are checked here
+# because the distinction is the whole licence for the stretch: no
+# count may exceed the samples there are, and the last count is still
+# the whole curve and nothing more.
 _late_ok, _why = True, ""
 for _late in (FEND + 1, FEND + 60, FEND + 600):
     _f, _l, _c = _tip_reveal_schedule(SM, ANCH, arrive_by=_late)
-    if _l != FEND or len(_c) != FEND - _f + 1 or max(_c) > len(SM):
-        _late_ok, _why = False, "arrive_by=%d gave last=%d" % (_late, _l)
+    if max(_c) > len(SM) or _c[-1] != len(SM) or _l > _late:
+        _late_ok, _why = False, ("arrive_by=%d gave last=%d, max count "
+                                 "%d of %d samples"
+                                 % (_late, _l, max(_c), len(SM)))
         break
-ok_("a cut after the flight does not stretch the line past it",
+ok_("a cut after the flight draws nothing new, however far out it is",
     _late_ok, _why)
-ok_("...because the tip is never paced slower than the ball",
+# AND IT IS REACHED. A span that stopped at the arc's last frame is
+# the 1.02s hold; this is the check that would have caught it.
+_f, _l, _c = _tip_reveal_schedule(SM, ANCH, arrive_by=FEND + 60)
+ok_("...and a cut just past the flight is still reached",
+    _l == FEND + 60, "got %r, want %r -- `_visible_count` shows "
+    "everything from `last` on" % (_l, FEND + 60))
+_f, _l, _c = _tip_reveal_schedule(SM, ANCH, arrive_by=FEND + 600)
+ok_("...while one absurdly far out is not, so the tip never crawls",
+    FEND < _l < FEND + 600, "got %r" % (_l,))
+ok_("the PACE is still never slower than the ball; the SPAN is what "
+    "moves",
     TRACER_PACE_FLOOR >= 1.0, TRACER_PACE_FLOOR)
 
 # ── A CUT BEFORE THE FLIGHT ENDS ──────────────────────────────────
@@ -234,25 +266,69 @@ def _reveal(write_end):
 _rv_fit = _reveal(FEND)
 _rv_unfit = _reveal(None)
 _rv_late = _reveal(FEND + 61)
+# WHEN THE LINE STOPS GROWING is `reveal_ends_frame` now.
+# `last_point_frame` answers a different question -- where the drawn
+# points end -- and on this fixture the two differ by the four frames
+# the descent cap drops below two thirds of the ascent.
 ok_("the report says when the line stops growing",
-    _rv_fit and _rv_fit["last_point_frame"] == FEND
+    _rv_fit and _rv_fit["reveal_ends_frame"] == FEND
     and _rv_fit["cut_at_frame"] == FEND, _rv_fit)
+ok_("...and separately where the drawn points end",
+    _rv_fit and _rv_fit["last_point_frame"] <= FEND
+    and _rv_fit["last_point_frame"] > FEND - 20, _rv_fit)
 ok_("...and fitting the pace shrinks the hold it measures",
     _rv_fit and _rv_unfit
     and _rv_fit["full_at_frame"] > _rv_unfit["full_at_frame"],
     (_rv_unfit["full_at_frame"], _rv_fit["full_at_frame"]))
-ok_("a cut past the last plotted point still reports its own hold",
-    _rv_late and _rv_late["holds_frames"] >= 60, _rv_late)
+# THE HOLD IS CLOSED, AND THE CONDITION IS STILL REPORTED. These are
+# two different facts and the report keeps them apart: the points DO
+# end before the cut (`points_end_early`), and the line nevertheless
+# keeps moving to it, because the reveal is spread over the frames
+# there are rather than stopping where the points stop. This assertion
+# read `>= 60` -- it pinned the hold as correct.
+ok_("a cut past the last plotted point no longer freezes the line",
+    _rv_late and _rv_late["holds_frames"] <= 10,
+    "%r frames of static line; the schedule's own residual is 2, the "
+    "rest of the arc's last samples being within about 9px of each "
+    "other at the crest"
+    % (_rv_late and _rv_late["holds_frames"],))
 
 ok_("the hold is reported in the units the complaint used",
     _rv_fit and _rv_fit["holds_sec"] is not None
     and abs(_rv_fit["holds_sec"]
             - _rv_fit["holds_frames"] / 60.0) < 0.002, _rv_fit)
-ok_("...and it names the cause it cannot fix",
-    _rv_fit and _rv_fit["points_end_early"] is False
-    and _rv_late and _rv_late["points_end_early"] is True,
-    (_rv_fit and _rv_fit["points_end_early"],
-     _rv_late and _rv_late["points_end_early"]))
+# ── AND THE TWO FACTS STAY APART ──────────────────────────────────
+#
+# THE REGRESSION THIS CAUGHT. `points_end_early` and
+# `last_point_frame` were both read off the schedule's last frame, so
+# stretching that frame to the cut made the field report the SPAN: it
+# said the points reached the cut on every clip, which is the one
+# thing it exists to deny. The operator would have lost the only
+# field that says the plotting ran out.
+#
+# They are now separate numbers: where the drawn points stop, and
+# where the uncovering stops. On a cut past the points, the reveal
+# reaches the cut AND the points are still reported as ending early.
+ok_("...and it still names the points running out",
+    _rv_late and _rv_late["points_end_early"] is True,
+    _rv_late)
+ok_("...while the reveal reaches the cut anyway",
+    _rv_late and _rv_late["reveal_ends_frame"] == _rv_late["cut_at_frame"],
+    _rv_late)
+ok_("...so the two are not the same number dressed twice",
+    _rv_late
+    and _rv_late["reveal_ends_frame"] > _rv_late["last_point_frame"],
+    "reveal ends %r, points end %r -- read off one frame, a stretched "
+    "span makes the points look like they reached the cut"
+    % (_rv_late and _rv_late["reveal_ends_frame"],
+       _rv_late and _rv_late["last_point_frame"]))
+# AND `last_point_frame` IS THE LINE THAT IS DRAWN. It used to come
+# from the schedule, which is built BEFORE the descent cap drops the
+# points below two thirds of the ascent -- so it could name a frame
+# that nothing draws.
+ok_("the last point reported is one the clip actually draws",
+    _rv_fit and _rv_fit["last_point_frame"] <= _rv_fit["cut_at_frame"],
+    _rv_fit)
 
 
 # ── AND IT HAS TO REACH THE SCREEN ────────────────────────────────

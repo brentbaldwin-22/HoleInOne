@@ -5808,6 +5808,38 @@ TRACER_PACE = 1.2
 #: stops early for one that is wrong the whole way down.
 TRACER_PACE_FLOOR = 1.0
 
+#: HOW FAR THE REVEAL MAY BE PLAYED SLOWER so its tip arrives on the
+#: last tee frame instead of early, as a multiple of the arc's own
+#: span.
+#:
+#: THE HOLD THIS ENDS. The schedule runs from the arc's first frame to
+#: its LAST, and `_visible_count` shows the whole curve from that
+#: frame on. Where the cut comes later, the tip finishes at the end of
+#: the line and the line is then static for the rest of the tee half:
+#: 0.35s on a cut 21 frames late, 1.02s on one 61 frames late,
+#: measured. "there is still the slight pause on the ascent tracer
+#: before we cut", and before that, "the ascent tracer stops before
+#: the cut over to the green view. almost a full second in this case."
+#:
+#: THE FLOOR ABOVE CANNOT REACH IT. It bounds the PACE, which is how
+#: much of the curve each frame uncovers; the frames themselves still
+#: run out at the arc's last one. Dropping the floor would uncover
+#: less of the curve by then and make the tip jump the rest in a
+#: single frame. So the span is stretched instead -- same samples,
+#: same curve, same first and last count, each count simply landing
+#: on a later frame.
+#:
+#: WHY IT IS BOUNDED AT ALL. A reveal stretched without limit puts the
+#: tip behind a ball that is still big and obvious just off the tee --
+#: what `TRACER_PACE_FLOOR` was written to prevent, and it is a fair
+#: objection for the first half-second of a flight. At 1.6 the tip is
+#: never slower than about two thirds of the ball, which covers the
+#: worst hold reported (1.51x) with room, and a cut further out than
+#: that arrives early and holds the remainder.
+#:
+#: 1.0 disables it and restores the hold.
+TRACER_REVEAL_STRETCH_MAX = 1.6
+
 #: HOW FAR THE DRAWN ARC MAY BE CARRIED PAST THE LAST MEASURED OR
 #: PLOTTED FRAME, in seconds. 0 disables it.
 #:
@@ -5988,6 +6020,47 @@ def _tip_reveal_schedule(
                     eased[i] = min(eased[i], j)      # hold at the exit
                 else:
                     eased[i] = min(eased[i], _arrived[i])
+    # ── AND IF THE CUT IS LATER THAN THE LINE, PLAY IT SLOWER ─────
+    #
+    # "we know our cut frames so the mappings need to go to the last
+    # tee frame." They did not: the schedule ends on the arc's own
+    # last frame and `_visible_count` shows everything from there on,
+    # so a cut even half a second later left the line sitting still
+    # while the shot played out underneath it.
+    #
+    # The finished schedule is resampled over the longer span. Every
+    # count it had, in the order it had them, just spread over more
+    # frames -- which is why this comes AFTER the easing and after the
+    # gap holds: whatever shape those chose is preserved and merely
+    # played slower, rather than re-decided on a different grid.
+    #
+    # NOTHING NEW IS DRAWN. The samples are not touched and the last
+    # count is still the whole curve; see TRACER_REVEAL_STRETCH_MAX
+    # for why the stretch is bounded.
+    # `pace is None` FOR THE SAME REASON THE FITTING ABOVE HAS IT. A
+    # caller that names its own pace has said how fast to uncover the
+    # line and is not to be second-guessed; a test pins that.
+    if (pace is None and arrive_by is not None
+            and TRACER_REVEAL_STRETCH_MAX > 1.0 and len(eased) >= 2):
+        _cut = int(arrive_by)
+        _span = last_f - first_f
+        if _cut > last_f and _span > 0:
+            _reach = min(_cut, first_f
+                         + int(_span * TRACER_REVEAL_STRETCH_MAX))
+            _n = _reach - first_f + 1
+            if _n > len(eased):
+                _slow = []
+                for k in range(_n):
+                    _t = k * (len(eased) - 1) / float(_n - 1)
+                    _lo = min(int(_t), len(eased) - 1)
+                    _hi = min(_lo + 1, len(eased) - 1)
+                    _slow.append(int(round(
+                        eased[_lo] + (_t - _lo)
+                        * (eased[_hi] - eased[_lo]))))
+                for i in range(1, len(_slow)):
+                    _slow[i] = max(_slow[i], _slow[i - 1])
+                _slow[-1] = len(samples)
+                eased, last_f = _slow, _reach
     return first_f, last_f, eased
 
 
@@ -7106,10 +7179,39 @@ def render_tracer_video(
             # A line that simply stops is honest in a way an invented
             # continuation is not.
             _crest = {}
-            _tail, _bt, _twhy = [], None, (
-                "a tracer is not extended past the last frame the ball "
-                "was measured or plotted on; the clip cuts to the green "
-                "before the line runs out")
+            # ── A REASON, NOT A RECITAL ───────────────────────────
+            #
+            # This was a fixed string ending "the clip cuts to the
+            # green before the line runs out", printed on every clip
+            # whether or not the cut came first. On the clip it was
+            # read off, the line ended 61 frames BEFORE the cut and
+            # the log said the opposite -- which is a day spent
+            # looking for a pacing bug in the half of the code that
+            # was working.
+            #
+            # So the second clause is measured. The first is true
+            # unconditionally and stays as it is.
+            _twhy = ("a tracer is not extended past the last frame the "
+                     "ball was measured or plotted on")
+            try:
+                _lp = (int(smoothed_points[-1][0]) if smoothed_points
+                       else None)
+                if _lp is None or write_end is None:
+                    pass
+                elif _lp >= int(write_end):
+                    _twhy += ("; the clip cuts to the green at frame "
+                              "%d, before the line runs out at %d"
+                              % (int(write_end), _lp))
+                else:
+                    _twhy += ("; the line's last point is frame %d and "
+                              "the clip runs to %d, so the reveal is "
+                              "stretched over the %d frames between "
+                              "rather than the line being carried "
+                              "there" % (_lp, int(write_end),
+                                         int(write_end) - _lp))
+            except (TypeError, ValueError, IndexError):
+                pass
+            _tail, _bt = [], None
             if _tail:
                 smoothed_points = _join_tail(smoothed_points, _tail)
                 # RECORDED, NOT JUST LOGGED. Every round of "the tracer
@@ -7197,8 +7299,19 @@ def render_tracer_video(
             "%d smoothed render points (parabola)%s",
             len(anchors), len(rejected_indices), len(smoothed_points),
             (
+                # NOT THE CONSTANT. `TRACER_PACE` is the ceiling the
+                # fitting starts from, not what any clip got: the
+                # schedule lowers it to reach a cut that comes late
+                # and stretches its span to reach one that comes
+                # later still. Printing the ceiling made every clip
+                # look like it ran 20% ahead.
                 f", tip timing remapped over {len(reveal_sched[2])} "
-                f"frames at pace {TRACER_PACE:.2f}"
+                f"frames, tip reaches "
+                + ("frame %d, no cut given" % reveal_sched[1]
+                   if write_end is None
+                   else "the cut" if reveal_sched[1] >= int(write_end)
+                   else "frame %d of the cut at %d"
+                        % (reveal_sched[1], int(write_end)))
                 if reveal_sched else ""
             ),
         )
@@ -7380,9 +7493,25 @@ def render_tracer_video(
             _rf, _rl, _rc = reveal_sched
             _at = next((_rf + _i for _i, _n in enumerate(_rc)
                         if _n >= len(smoothed_points)), _rl)
+            # ── TWO DIFFERENT FACTS, KEPT APART ──────────────
+            #
+            # Where the POINTS stop and where the REVEAL stops are not
+            # the same frame any more: the reveal is stretched to the
+            # cut where the points end before it. Both were read off
+            # the schedule's `_rl`, so stretching it made
+            # `points_end_early` report the span instead of the points
+            # -- it said the points reached the cut on every clip,
+            # which is the one thing the field exists to deny.
+            _pend = (int(smoothed_points[-1][0]) if smoothed_points
+                     else int(_rl))
             info["reveal"] = {
                 "first_frame": int(_rf),
-                "last_point_frame": int(_rl),
+                "last_point_frame": _pend,
+                # WHERE THE UNCOVERING STOPS, which is `_rl` and is
+                # the frame `_visible_count` shows the whole curve
+                # from. On a cut past the last point these differ by
+                # however far the reveal was stretched.
+                "reveal_ends_frame": int(_rl),
                 "full_at_frame": int(_at),
                 "cut_at_frame": (None if write_end is None
                                  else int(write_end)),
@@ -7396,7 +7525,7 @@ def render_tracer_video(
                 # WHY IT HOLDS, when it does: the points stopped
                 # before the cut did. Re-pacing cannot help that one.
                 "points_end_early": (None if write_end is None
-                                     else bool(int(_rl) < int(write_end))),
+                                     else bool(_pend < int(write_end))),
             }
         info["visible_count"] = (
             lambda f: _visible_count(f, smoothed_points, reveal_sched))

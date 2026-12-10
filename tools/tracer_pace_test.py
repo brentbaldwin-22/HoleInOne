@@ -91,8 +91,15 @@ check("  and _ease_reveal takes it",
       "def _ease_reveal(counts: list, samples: list," in src, True)
 check("  and nothing scales the finished counts any more",
       "int(round(c * _p))" in src, False)
-check("and the render log says what pace it used",
-      "at pace {TRACER_PACE:.2f}" in src, True)
+# THE LOG SAYS WHAT HAPPENED, NOT WHAT THE CEILING IS. It used to
+# print `TRACER_PACE`, which is where the fitting STARTS: the schedule
+# lowers it to reach a cut that comes late and stretches its span to
+# reach one that comes later still, so every clip was logged as
+# running 20% ahead whatever it actually did.
+check("the render log says how far the tip got, not the constant",
+      "f\"frames, tip reaches \"" in src, True)
+check("  and it no longer prints the ceiling as if it were the pace",
+      "at pace {TRACER_PACE:.2f}" in src, False)
 
 print("\n-- speeding up must not make the tip UNEVEN")
 # THE COMPLAINT THIS EXISTS FOR: "it starts faster, then slows to a
