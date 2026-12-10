@@ -354,10 +354,17 @@ ok_("the tee spot loads even on a hole with no flag marked",
     "inside the flag's early return, an uncalibrated hole silently had "
     + "no arc tool and nothing on screen would have explained why");
 ok_("the operator chooses how much of the flight goes on the clip",
-    PAGE.includes("keepSeconds: gArcKeep"),
+    PAGE.includes("function buildGreenArc(apex = gArcApex, keep = gArcKeep)")
+    && PAGE.includes("keepSeconds: keep,"),
     "emitting the whole arc moves the cut to green by its whole length");
-ok_("...and changing that redraws, rather than leaving a stale curve",
-    /\[gArcKeep\]/.test(PAGE));
+// WAS an effect on `[gArcKeep]`. That fired on MOUNT as well, redrawing
+// a saved arc before anybody touched it, and it read the state the
+// click had not yet landed -- so the first press of a keep button drew
+// the PREVIOUS value and looked like the control did nothing. The
+// buttons draw directly, with the value they were clicked for.
+ok_("...and changing it redraws with the value just chosen",
+    PAGE.includes("buildGreenArc(gArcApex, v);")
+    && !PAGE.includes("}, [gArcKeep]);"));
 ok_("...and the note says how far the cut moved",
     PAGE.includes("cuts to the green camera"),
     "the one consequence an operator cannot see from the picture");

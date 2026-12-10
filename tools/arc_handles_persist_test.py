@@ -130,11 +130,39 @@ ok_("the handle shows whenever there is a curve, not only after a draw",
     "gating it on gArcFrames.length is what hid it")
 ok_("...and it is the solved default until somebody drags it",
     "gArcApex || smoothApex(teeSpotGreen, gArcJoin," in PAGE)
-ok_("dragging it moves the apex whether or not an arc is drawn",
-    "setGArcApex(pt);" in PAGE
-    and "if (gArcFrames.length) buildGreenArc(pt);" in PAGE,
-    "before the draw this has to shape the preview, so that what gets "
-    "drawn is the curve that was being looked at")
+# SUPERSEDED. This asked that dragging move the apex and redraw only
+# when there were already points -- which is precisely what made the
+# preview indistinguishable from a committed arc. The drag draws
+# unconditionally now; see the section below.
+ok_("dragging it moves the apex", "setGArcApex(pt);" in PAGE)
+
+# ── THE CONTROLS DRAW, THEY DO NOT MERELY PREVIEW ─────────────────
+#
+# "when i adjust the height of the arc on the green view, or adjust
+# the seconds to keep, it doesn't save anything. it just shows the
+# comet on what was mapped from the scan."
+#
+# Both of those moved the preview and drew nothing, because both were
+# gated on an arc already existing. With the preview appearing by
+# itself that is indistinguishable from a committed arc: the handle
+# moves, the curve follows, the save records nothing.
+ok_("dragging the apex draws, with no gate on an arc already existing",
+    "setGArcApex(pt);\n                    buildGreenArc(pt);" in PAGE,
+    "the tee's handles have always drawn on the drag")
+ok_("the keep buttons draw too",
+    "buildGreenArc(gArcApex, v);" in PAGE)
+ok_("...with the NEW keep, not the one still in state",
+    "function buildGreenArc(apex = gArcApex, keep = gArcKeep)" in PAGE
+    and "keepSeconds: keep," in PAGE,
+    "setGArcKeep has not landed when the click handler runs, so reading "
+    "state would draw the previous value and look like nothing happened")
+ok_("no effect redraws the arc on mount",
+    "}, [gArcKeep]);" not in PAGE,
+    "it fired on mount and redrew a saved arc before anybody touched it")
+ok_("an undrawn preview says it is not on the clip",
+    "Nothing is\n                on the clip yet" in PAGE,
+    "a preview that looks like a decision is how adjusting one and "
+    "saving looks like it worked")
 
 # ── AND AN OFF-FRAME HANDLE CAN STILL BE GRABBED ──────────────────
 ok_("a handle past the top edge rides the edge rather than vanishing",

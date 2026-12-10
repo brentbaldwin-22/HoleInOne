@@ -4199,7 +4199,11 @@ export function ClickToPlotModal({
   // The plotted chain alone, for the heading and for its own span.
   const gPlotted = cometPoints.filter((p) => !gArcOwned.has(p.frame));
 
-  function buildGreenArc(apex = gArcApex) {
+  // `keep` is an argument because the buttons that change it have to
+  // draw with the NEW value: `setGArcKeep` has not landed yet when the
+  // click handler runs, so reading state here would draw the previous
+  // one and look like the control did nothing.
+  function buildGreenArc(apex = gArcApex, keep = gArcKeep) {
     if (!teeSpotGreen) {
       setGArcNote("mark where the golfer hits from first — drag the tee "
         + "spot onto the tee box in this picture");
@@ -4223,7 +4227,7 @@ export function ClickToPlotModal({
       || smoothApex(teeSpotGreen, gArcJoin, descentHeading(gPlotted));
     const out = greenArcFrames({
       from: teeSpotGreen, to: gArcJoin, apex: peak, fps: gf, seconds: secs,
-      keepSeconds: gArcKeep,
+      keepSeconds: keep,
       // THE SPEED THE MEASURED DESCENT IS ACTUALLY ARRIVING AT. Without
       // it the drawn ball is paced at the whole flight's average rate,
       // which on this camera is a crawl -- see greenArc.js.
@@ -4274,12 +4278,9 @@ export function ClickToPlotModal({
         : ""));
   }
 
-  // A DIFFERENT AMOUNT IS A DIFFERENT CLIP. Leaving the old curve up
-  // under a changed setting shows a cut the operator did not pick.
-  useEffect(() => {
-    if (gArcFrames.length) buildGreenArc(gArcApex);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gArcKeep]);
+  // The keep buttons draw directly now. An effect on `gArcKeep` also
+  // fired on MOUNT, which on a swing with a saved arc redrew it before
+  // the operator had touched anything.
 
   // ── THE WHOLE GREEN ARC, FOR THE WIZARD'S EYES ONLY ────────────
   //
@@ -5533,9 +5534,21 @@ export function ClickToPlotModal({
                   // follow only when there are some. Before the arc
                   // is drawn this shapes the preview, so what gets
                   // drawn is the curve that was being looked at.
+                  // ── DRAGGING IT DRAWS IT ────────────────────
+                  //
+                  // This moved the apex and only re-drew when there
+                  // were already points, which left the faint preview
+                  // looking exactly like a committed arc: the handle
+                  // moved, the curve followed, and nothing was
+                  // recorded. "when i adjust the height of the arc on
+                  // the green view... it doesn't save anything."
+                  //
+                  // The tee's handles have always drawn on the drag.
+                  // These do now too, so what is on screen is what is
+                  // on the swing.
                   if (id === "garcapex") {
                     setGArcApex(pt);
-                    if (gArcFrames.length) buildGreenArc(pt);
+                    buildGreenArc(pt);
                     return;
                   }
                   // A descent handle carries its own frame in its id.
@@ -6306,12 +6319,33 @@ export function ClickToPlotModal({
                   <button key={lab} type="button"
                           className={gArcKeep === v ? "small" : "ghost small"}
                           style={{ width: "auto", padding: "2px 7px" }}
-                          onClick={() => setGArcKeep(v)}
+                          onClick={() => {
+                            setGArcKeep(v);
+                            // DRAW WITH THE NEW VALUE, not through an
+                            // effect on the state that has not landed:
+                            // "or adjust the seconds to keep, it
+                            // doesn't save anything".
+                            buildGreenArc(gArcApex, v);
+                          }}
                           title={`Draw ${lab} of flight before the ball comes into view. The ball moves at the speed the measured descent is arriving at, so this is how long the drawn part lasts and how much earlier the clip cuts to the green camera. How far back up the arc it reaches follows from that speed.`}>
                     {lab}
                   </button>
                 ))}
             </div>
+            {/* ── A PREVIEW MUST NOT LOOK LIKE A DECISION ──────
+                The faint curve appears as soon as there is a tee spot
+                and a descent to join, which is what makes it useful
+                -- and it looks exactly like a drawn arc, so adjusting
+                it and saving looked like it had worked when nothing
+                had been recorded at all. Said plainly instead. */}
+            {!gArcFrames.length && gArcPeak && (
+              <div className="tiny" style={{ marginTop: 4,
+                                             color: "var(--warn, #f59e0b)" }}>
+                The faint curve is where the flight would go. Nothing is
+                on the clip yet — press the button above, or just drag the
+                blue handle.
+              </div>
+            )}
             {gArcNote && (
               <div className="tiny muted" style={{ marginTop: 4 }}>
                 {gArcNote}
