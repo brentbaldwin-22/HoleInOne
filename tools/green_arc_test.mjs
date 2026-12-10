@@ -426,6 +426,72 @@ ok_("moving the tee spot redraws the flight under it",
 ok_("the tee spot is saved against the hole, not the swing",
     PAGE.includes("api.saveTeeSpot(adminPassword, row.id"));
 
+// ── AND IT MOVES THE WAY THE BALL MOVES ──────────────────────────
+//
+// THE JOIN IS A SPEED AS WELL AS A PLACE. `want` was sized from the
+// ball's own slowing -- walk back from the join at `v - a*k` -- and
+// then the points were stepped LINEARLY in `t`. Those are two
+// different motions. A quadratic Bezier in a uniform `t` covers most
+// ground near its ends, so the drawn comet came out fast-slow-fast:
+// on this shape 11.2 px/frame at the start, 7.3 across the middle and
+// 13.0 into a join the measured descent arrives at 9.4. It outran the
+// real ball at both ends and stepped down 28% at the join.
+//
+// "the comet is moving just a little too fast."
+const _V = 9.4, _A = 0.12;
+const _arc = greenArcFrames({
+  from: { x: 1050, y: 640 },
+  to: { x: 1180, y: 300, frame: 5009 },
+  apex: { x: 1120, y: 150 }, fps: 60, seconds: 4.3,
+  keepSeconds: 0.75, speed: _V, accel: _A, frameLo: 4800,
+});
+const _step = [];
+for (let i = 1; i < _arc.frames.length; i += 1) {
+  const a = _arc.points[_arc.frames[i - 1]];
+  const b = _arc.points[_arc.frames[i]];
+  _step.push(Math.hypot(b.x - a.x, b.y - a.y));
+}
+const _first = _step[0];
+const _last = _step[_step.length - 1];
+const _mid = _step[Math.floor(_step.length / 2)];
+
+ok_("the drawn comet speeds UP all the way into the join",
+    _last > _mid && _mid > _first,
+    `${_first.toFixed(1)} -> ${_mid.toFixed(1)} -> ${_last.toFixed(1)} `
+    + "px/frame; a ball falling toward the camera does not slow down "
+    + "in the middle and sprint at both ends");
+ok_("...and arrives at the speed the measured descent arrives at",
+    Math.abs(_last - _V) < _V * 0.12,
+    `the drawn part ends at ${_last.toFixed(1)} px/frame and the `
+    + `measured descent is doing ${_V}; a step at the join is the one `
+    + "place the flight has to be continuous");
+ok_("...and never outruns the ball it is drawing",
+    Math.max(..._step) <= _V * 1.05,
+    `fastest drawn step ${Math.max(..._step).toFixed(1)} px/frame `
+    + `against a ball doing ${_V} at its quickest`);
+
+// SAME REACH, SAME FRAMES. This is a pacing fix and nothing else: the
+// operator still gets the arc they asked for, over the seconds they
+// asked for. If either of these moved, the fix changed what is drawn
+// and not merely when.
+ok_("the comet still covers the arc it did, over the frames it did",
+    _arc.frames.length === 45 && Math.abs(_arc.reachedPx - 299) <= 2,
+    `${_arc.frames.length} frames reaching ${_arc.reachedPx}px; `
+    + "want 45 and 299");
+ok_("...and still starts where the walk back said it starts",
+    _arc.frames[0] === 5009 - 45 && _arc.pacedBy === "the measured descent");
+
+// AND THE TABLE IS WHAT PLACES THEM, not a second copy of the walk.
+const ARC_SRC = readFileSync(
+  new URL("../frontend/src/pages/greenArc.js", import.meta.url), "utf8");
+ok_("one walk along the curve answers both questions",
+    ARC_SRC.includes("backT.push(t);")
+    && ARC_SRC.includes("backD.push(acc);")
+    && ARC_SRC.includes("atDist(backs[n - i])"),
+    "sizing the reach and placing the frames off two different walks "
+    + "is how they come to disagree");
+
+
 console.log();
 console.log(FAIL.length ? `FAIL: ${FAIL.length}` : "all ok");
 process.exit(FAIL.length ? 1 : 0);

@@ -5840,6 +5840,34 @@ TRACER_PACE_FLOOR = 1.0
 #: 1.0 disables it and restores the hold.
 TRACER_REVEAL_STRETCH_MAX = 1.6
 
+#: HOW MUCH OF THE STRETCH IS SPENT LATE RATHER THAN EVENLY.
+#:
+#: The stretch above spreads its slack uniformly, so the tip runs at
+#: the same fraction of the ball's speed the whole way -- including
+#: the half-second off the tee where the ball is big, fast and right
+#: there to be compared against. "the tee tracer is moving just a
+#: little too slow."
+#:
+#: `TRACER_PACE_FLOOR` was written against exactly that: a tip behind
+#: a visible ball. The slack has to go somewhere, but it does not
+#: have to go there. Near the crest the ball is a few pixels moving
+#: at about one of them a frame, and nobody can tell a reveal that
+#: lingers from a ball that is lingering anyway.
+#:
+#: So the time map is tilted instead of straight: u -> u + B*u*(1-u).
+#: It still starts at 0 and ends at 1, so the tip arrives on the cut
+#: exactly as before and the arc is unchanged; only its share per
+#: frame moves. The slope runs from 1+B at the start to 1-B at the
+#: end, which is the whole of the effect and the reason it is bounded
+#: by a constant rather than a power -- a power law's slope at zero
+#: is unbounded, and the first frames off the tee are the ones that
+#: can least afford a surprise.
+#:
+#: At 0.3 a reveal stretched 1.25x leaves the tee at 1.04x the ball's
+#: own pace, which is what it did before the stretch existed. 0
+#: disables the tilt and restores the even spread.
+TRACER_REVEAL_FRONT_BIAS = 0.3
+
 #: HOW FAR THE DRAWN ARC MAY BE CARRIED PAST THE LAST MEASURED OR
 #: PLOTTED FRAME, in seconds. 0 disables it.
 #:
@@ -6050,8 +6078,14 @@ def _tip_reveal_schedule(
             _n = _reach - first_f + 1
             if _n > len(eased):
                 _slow = []
+                _bias = max(0.0, min(1.0, TRACER_REVEAL_FRONT_BIAS))
                 for k in range(_n):
-                    _t = k * (len(eased) - 1) / float(_n - 1)
+                    _u = k / float(_n - 1)
+                    # TILTED, NOT SCALED: see TRACER_REVEAL_FRONT_BIAS.
+                    # Ends at _u = 1 whatever the bias, so the tip
+                    # still arrives on the cut.
+                    _u = _u + _bias * _u * (1.0 - _u)
+                    _t = _u * (len(eased) - 1)
                     _lo = min(int(_t), len(eased) - 1)
                     _hi = min(_lo + 1, len(eased) - 1)
                     _slow.append(int(round(

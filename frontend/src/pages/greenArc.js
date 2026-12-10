@@ -283,6 +283,10 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
   out.speed = v > 0 ? v : null;
 
   let tFrom = 0;
+  // The distance->t table and the slowing model, filled in by the
+  // paced branch and read by the emit loop below. Null when there is
+  // no measured speed to pace against.
+  let backT = null, backD = null, speedBack = null;
   if (v > 0) {
     // HOW FAR BACK `n` FRAMES OF BALL REACHES. Walked rather than
     // solved: a quadratic's arc length has no closed form worth
@@ -299,17 +303,35 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
     // negative, and a ball that has stopped in mid-air is a worse
     // answer than a slow one.
     const a = Number(accel) > 0 ? Number(accel) : 0;
+    speedBack = (k) => Math.max(v * 0.35, v - a * k);
     let want = 0;
-    for (let k = 1; k <= n; k += 1) want += Math.max(v * 0.35, v - a * k);
+    for (let k = 1; k <= n; k += 1) want += speedBack(k);
+    // THE WHOLE WALK IS KEPT, not just the frame it ended on.
+    //
+    // `want` sized the reach from the ball's own slowing; the points
+    // were then stepped LINEARLY in `t`, which is a different motion
+    // altogether. A quadratic Bezier covers ground fastest near its
+    // ends in a uniform `t`, so the drawn comet came out fast-slow-
+    // fast: measured on #2175's shape, 11.2 px/frame at the start,
+    // 7.3 across the middle and 13.0 into the join -- against a
+    // measured descent arriving at 9.4. It outran the real ball at
+    // both ends and stepped down 28% at the join.
+    //
+    // So the curve is sampled once into a distance->t table and each
+    // frame is placed at the distance the BALL had reached by then.
     const STEPS = 512;
     let acc = 0;
     let prev = arcAt(from, to, peak, 1);
     tFrom = 0;
+    backT = [1];
+    backD = [0];
     for (let i = 1; i <= STEPS; i += 1) {
       const t = 1 - i / STEPS;
       const q = arcAt(from, to, peak, t);
       acc += Math.hypot(q.x - prev.x, q.y - prev.y);
       prev = q;
+      backT.push(t);
+      backD.push(acc);
       if (acc >= want) { tFrom = t; break; }
     }
     out.pacedBy = "the measured descent";
@@ -341,9 +363,35 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
   const firstKept = to.frame - n;
   out.keptFrom = firstKept;
   out.drewFrom = startFrame;
+  // HOW FAR BACK FROM THE JOIN EACH FRAME SITS, by the same slowing
+  // model that sized the reach. Frame i is `n - i` frames before the
+  // join, so it sits the sum of those frames' travel back along the
+  // curve. i = 0 lands on the arc's start and i = n would land on the
+  // join itself, which is a measured point and is not ours to write.
+  const atDist = (d) => {
+    if (d <= 0) return 1;
+    for (let j = 1; j < backD.length; j += 1) {
+      if (backD[j] >= d) {
+        const d0 = backD[j - 1], d1 = backD[j];
+        const w = d1 > d0 ? (d - d0) / (d1 - d0) : 0;
+        return backT[j - 1] + w * (backT[j] - backT[j - 1]);
+      }
+    }
+    return backT[backT.length - 1];
+  };
+  let back = 0;
+  const backs = [0];
+  for (let k = 1; k <= n; k += 1) {
+    back += speedBack ? speedBack(k) : 0;
+    backs.push(back);
+  }
   for (let i = 0; i < n; i += 1) {
     const fr = firstKept + i;
-    const t = tFrom + (1 - tFrom) * (i / n);
+    // PACED BY THE BALL where there is a ball to pace against, and by
+    // the clock where there is not -- the same split the reach makes.
+    const t = (speedBack && backD && backD.length > 1)
+      ? atDist(backs[n - i])
+      : tFrom + (1 - tFrom) * (i / n);
     const q = arcAt(from, to, peak, t);
     out.points[fr] = { x: Math.round(q.x), y: Math.round(q.y) };
     out.frames.push(fr);

@@ -186,6 +186,65 @@ ok_("the renderer passes the last frame it writes as the cut",
     "arrive_by=write_end" in SRC,
     "without it there is no cut to reach and the hold comes back")
 
+# ── AND THE SLACK IS SPENT WHERE NOBODY CAN SEE IT ────────────────
+#
+# A stretch spread evenly runs the tip at the same fraction of the
+# ball's speed the whole way, the half-second off the tee included --
+# where the ball is big, fast and right there to be compared against.
+# "the tee tracer is moving just a little too slow."
+#
+# The time map is tilted instead: u -> u + B*u*(1-u), slope 1+B at the
+# start and 1-B at the end, same endpoints. The tip leaves the tee at
+# the pace it had before the stretch existed and gives the frames back
+# at the crest, where the ball is a few pixels doing about one of them
+# a frame and nobody can tell a lingering reveal from a lingering ball.
+def px_profile(cut):
+    """Curve length covered per output frame."""
+    _f, _l, _c = sched(cut)
+    return [_cum[max(_c[i] - 1, 0)] - _cum[max(_c[i - 1] - 1, 0)]
+            for i in range(1, len(_c))]
+
+
+_BALL = sum(_cum[i] - _cum[i - 1] for i in range(1, 11)) / 10.0
+_CUT125 = LINE_END + 30      # a 1.25x stretch on this fixture
+
+_bias_was = T.TRACER_REVEAL_FRONT_BIAS
+try:
+    T.TRACER_REVEAL_FRONT_BIAS = 0.0
+    _even = sum(px_profile(_CUT125)[:10]) / 10.0
+    T.TRACER_REVEAL_FRONT_BIAS = _bias_was
+    _tilt = sum(px_profile(_CUT125)[:10]) / 10.0
+finally:
+    T.TRACER_REVEAL_FRONT_BIAS = _bias_was
+
+ok_("spread evenly, the tip leaves the tee behind the ball",
+    _even < _BALL * 0.9,
+    "%.1f px/frame against the ball's %.1f -- if this stops being "
+    "true the tilt below is not being measured against anything"
+    % (_even, _BALL))
+ok_("tilted, it leaves at about the ball's own pace",
+    0.95 <= _tilt / _BALL <= 1.10,
+    "%.1f px/frame against the ball's %.1f (%.2fx)"
+    % (_tilt, _BALL, _tilt / _BALL))
+ok_("...which is faster than the even spread, not slower",
+    _tilt > _even * 1.15, "%.1f vs %.1f" % (_tilt, _even))
+ok_("...and it still arrives exactly on the cut",
+    abs(done_at(_CUT125) - _CUT125) <= 2,
+    "a tilt that moved the arrival would have traded the hold back")
+
+_p = px_profile(_CUT125)
+ok_("the slack comes back at the crest, where the ball is crawling",
+    sum(_p[-10:]) / 10.0 < sum(_p[:10]) / 10.0,
+    "the tilt has to cost somewhere; the crest is the one place a "
+    "slower reveal is indistinguishable from a slower ball")
+ok_("the bound is a constant, not a power",
+    0.0 <= T.TRACER_REVEAL_FRONT_BIAS <= 1.0,
+    "a power law's slope at zero is unbounded and the first frames "
+    "off the tee can least afford a surprise")
+ok_("...and zero restores the even spread",
+    "_bias * _u * (1.0 - _u)" in SRC,
+    "the tilt must be switchable off to the behaviour it replaced")
+
 # ── AND THE TWO LOGS THAT MISREPORTED IT ──────────────────────────
 #
 # Both were read off this clip and both said something the clip did
