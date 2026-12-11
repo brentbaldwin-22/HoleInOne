@@ -49,6 +49,7 @@ from .common import (
 )
 from . import tee_roi
 from .copycap import SegmentRing, slice_gaps, wall_offset
+from .audiocap import gap_align_wav
 from .swingfind import coverage_fraction, find_swings, merge_windows
 
 log = logging.getLogger("golfreelz_agent.copyengine")
@@ -768,6 +769,14 @@ class CopyEngine:
             if _span is not None:
                 _out = clip_path.with_suffix(".ring.wav")
                 try:
+                    # THE VIDEO'S HOLES GO IN TOO. Cutting by wall
+                    # clock lines the two up at the start and nowhere
+                    # after the first hole, because the picture closed
+                    # over its holes and this did not.
+                    wav = _span(float(res["start"]), float(res["end"]),
+                                _out, gaps=res.get("gaps"))
+                except TypeError:
+                    # A recorder from before the gap map reached here.
                     wav = _span(float(res["start"]), float(res["end"]), _out)
                 except Exception as exc:  # noqa: BLE001
                     log.warning("copy: ring audio failed (%s)", exc)
@@ -787,25 +796,51 @@ class CopyEngine:
                 wav = None
             if wav is not None:
                 lead = max(0.0, t_trigger - float(res["start"]))
+                _delay = lead + audio.lead_seconds
+                # ── A DELAY CANNOT SURVIVE A HOLE ──────────────────
+                #
+                # It is applied once, at the start. The picture closed
+                # over every hole and this recording did not, so from
+                # the first one the sound runs behind by the whole of
+                # the loss and keeps falling further behind. Where
+                # there are holes the lead is written as real silence
+                # and they are taken out, which leaves a recording the
+                # mux can take at zero.
+                _gaps = res.get("gaps")
+                _aligned = None
+                if _gaps:
+                    _aligned = clip_path.with_suffix(".aligned.wav")
+                    if gap_align_wav(wav, _aligned, _gaps, _delay):
+                        wav, _delay = _aligned, 0.0
+                    else:
+                        _aligned = None
                 try:
                     if mux_audio_into_video(
                         clip_path, wav,
-                        audio_delay_seconds=lead + audio.lead_seconds,
+                        audio_delay_seconds=_delay,
                     ):
                         # The applied delay is lead + the RTSP connect
                         # time; logging lead alone understated it by
                         # exactly the amount you'd be hunting for when
                         # a clap lands off its frame.
                         log.info(
-                            "copy: audio muxed in (delay=%.2fs = preroll "
-                            "%.2fs + connect %.2fs)",
-                            lead + audio.lead_seconds, lead,
-                            audio.lead_seconds,
+                            "copy: audio muxed in (delay=%.2fs%s)",
+                            _delay,
+                            (" = preroll %.2fs + connect %.2fs"
+                             % (lead, audio.lead_seconds)) if not _aligned
+                            else (" — the %.2fs of preroll and connect is "
+                                  "silence in the file now, and the %d "
+                                  "hole(s) the video closed over have been "
+                                  "taken out of the sound too"
+                                  % (lead + audio.lead_seconds, len(_gaps))),
                         )
                         res["bytes"] = clip_path.stat().st_size
                 except Exception as exc:  # noqa: BLE001
                     log.warning("copy: muxing audio failed (%s) — uploading "
                                 "the silent clip", exc)
+                finally:
+                    if _aligned is not None:
+                        Path(_aligned).unlink(missing_ok=True)
 
         self._extracted += 1
         self._last = {

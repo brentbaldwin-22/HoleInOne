@@ -402,7 +402,8 @@ class RingAudioRecorder:
         # does not at the moment the recording ends.
         return None
 
-    def extract_span(self, start_ts: float, end_ts: float, out_path):
+    def extract_span(self, start_ts: float, end_ts: float, out_path,
+                     gaps=None):
         """A WAV covering exactly [start_ts, end_ts], or None.
 
         Exactly: the ring is cut on segment edges, so the span it
@@ -410,6 +411,13 @@ class RingAudioRecorder:
         is trimmed here. A caller muxing this needs NO delay -- that is
         the whole point, and an `audio_delay_seconds` applied on top
         would shift it back out again.
+
+        `gaps` IS THE VIDEO'S HOLE MAP, and it has to be applied here
+        or the delay being zero means nothing past the first hole.
+        This ring fills its own holes to keep the span wall-true; the
+        video concat closes its holes to keep the file short. Both are
+        right on their own and they disagree with each other by the
+        whole of the loss. See `copycap.drop_gaps`.
         """
         out_path = Path(out_path)
         r = self.ring.read(start_ts, end_ts)
@@ -436,6 +444,13 @@ class RingAudioRecorder:
             pcm = pcm[:want]
         elif len(pcm) < want:
             pcm += b"\0" * (want - len(pcm))
+        # ONTO THE PICTURE'S TIMELINE, last, so the trim above still
+        # reasons in wall clock the way the ring does.
+        _before = len(pcm)
+        if gaps:
+            from .copycap import drop_gaps
+            pcm = drop_gaps(pcm, gaps, bps,
+                            2 * max(1, int(self.ring.channels)))
         try:
             with open(out_path, "wb") as fh:
                 fh.write(_wav_header(len(pcm), self.ring.sample_rate,
@@ -453,4 +468,63 @@ class RingAudioRecorder:
             ", %.1fs missing" % r["missing_seconds"]
             if r.get("missing_seconds") else "",
         )
+        if gaps and _before != len(pcm):
+            log.info(
+                "audio: %.1fs taken out to match the %d hole(s) the video "
+                "closed over — without this the sound runs that far behind "
+                "the picture for the rest of the clip",
+                (_before - len(pcm)) / float(bps), len(gaps),
+            )
         return out_path
+
+
+def gap_align_wav(src_path, out_path, gaps, lead_seconds: float = 0.0):
+    """A WAV on the VIDEO's timeline, from one on the wall clock.
+
+    For the separate-recorder path, which starts at the trigger rather
+    than at the clip's first frame and is normally lined up by handing
+    the mux a delay. A delay cannot survive a hole -- it is applied
+    once -- so the lead becomes real silence at the front and then the
+    video's holes come out of the result, leaving audio the mux can
+    take at a delay of zero.
+
+    Returns the path written, or None, in which case the caller should
+    fall back to the delay and accept the drift rather than lose the
+    sound altogether.
+    """
+    import wave
+    try:
+        with wave.open(str(src_path), "rb") as _w:
+            _sr, _ch, _sw = (_w.getframerate(), _w.getnchannels(),
+                             _w.getsampwidth())
+            pcm = _w.readframes(_w.getnframes())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("audio: could not read %s to align it (%s)",
+                    src_path, exc)
+        return None
+    _bps = float(_sr * _ch * _sw)
+    if _bps <= 0:
+        return None
+    _frame = max(1, _ch * _sw)
+    if lead_seconds > 0:
+        pcm = b"\0" * (int(round(lead_seconds * _bps)) // _frame
+                       * _frame) + pcm
+    from .copycap import drop_gaps
+    _before = len(pcm)
+    pcm = drop_gaps(pcm, gaps, _bps, _frame)
+    try:
+        with wave.open(str(out_path), "wb") as _w:
+            _w.setnchannels(_ch)
+            _w.setsampwidth(_sw)
+            _w.setframerate(_sr)
+            _w.writeframes(pcm)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("audio: could not write the aligned %s (%s)",
+                    out_path, exc)
+        return None
+    log.info(
+        "audio: %.2fs of lead written as silence and %.2fs taken out for "
+        "%d hole(s) — muxing at a delay of zero",
+        lead_seconds, (_before - len(pcm)) / _bps, len(gaps or ()),
+    )
+    return out_path

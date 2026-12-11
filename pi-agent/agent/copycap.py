@@ -259,6 +259,55 @@ def wall_offset(file_sec: float, gaps) -> float:
     return out
 
 
+def drop_gaps(pcm: bytes, gaps, bytes_per_sec: float,
+              sample_bytes: int = 2) -> bytes:
+    """Wall-true audio, re-cut onto the VIDEO's own timeline.
+
+    THE TWO HALVES WERE EACH RIGHT AND DISAGREED WITH EACH OTHER. The
+    audio ring FILLS its holes -- see `AudioRing.read`, which says so
+    at length and proves it on a fixture whose samples encode their
+    own position -- so a span of audio is always as long as the wall
+    clock says. The video concat CLOSES its holes, which is the whole
+    reason `wall_offset` has to exist.
+
+    So after a hole of N seconds the sound runs N seconds behind the
+    picture, and it stays that way for the rest of the clip, growing
+    at every further hole. Measured on a fixture: a gap map of
+    [[3, 4], [9, 1]] puts the audio 4.0s out at the first hole and
+    5.0s out after the second. No single `audio_delay_seconds` can
+    follow that -- it is applied once, at the start.
+
+    A clip's own gap map is already carried this far (`res["gaps"]`),
+    so the fix needs no new measurement: delete from the sound exactly
+    what the picture deleted.
+
+    `gaps` entries are `[file_offset_sec, missing_sec]`, the missing
+    time sitting immediately BEFORE the offset, so the hole's place in
+    the WALL timeline is its file offset plus everything removed ahead
+    of it.
+    """
+    if not gaps or not pcm or bytes_per_sec <= 0:
+        return pcm
+    _sb = max(1, int(sample_bytes))
+    out = bytearray()
+    cursor = 0
+    removed = 0.0
+    for at, miss in sorted(
+            ((float(a), float(m)) for a, m in gaps), key=lambda g: g[0]):
+        if miss <= 0:
+            continue
+        # ON A SAMPLE BOUNDARY, or every sample after the cut is half
+        # of one and half of the next.
+        hole = int(round((at + removed) * bytes_per_sec)) // _sb * _sb
+        hole = max(cursor, min(hole, len(pcm)))
+        out += pcm[cursor:hole]
+        cursor = min(len(pcm),
+                     hole + (int(round(miss * bytes_per_sec)) // _sb * _sb))
+        removed += miss
+    out += pcm[cursor:]
+    return bytes(out)
+
+
 def slice_gaps(gaps, start_sec: float, end_sec: float) -> list:
     """The hole map of a sub-cut taken from [start_sec, end_sec).
 
