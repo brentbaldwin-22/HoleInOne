@@ -9,6 +9,7 @@ it must not do are overwrite production state and flatter itself.
     python3 tools/pipeline_compare_test.py
 """
 import ast
+import re
 import sys
 import tempfile
 import time
@@ -197,8 +198,13 @@ ok_("...the same two arguments the produce passes",
 # so every comparison came back as an empty player and three broken
 # images while the server was perfectly happy.
 _MAIN = (ROOT / "backend/app/main.py").read_text()
+# THE FOLDER IS IN THE LIST, NOT THE LIST IS THAT FOLDER. This
+# asserted the tuple's exact text, so adding a SECOND local-only
+# subfolder beside it -- `_reels`, the joined channels -- failed a
+# check about `_compare`, which was still served perfectly well.
+_LOCAL_ONLY = re.search(r"_local_only = \(([^)]*)\)", _MAIN)
 ok_("the comparison's own subfolder is served",
-    '_local_only = ("_compare",)' in _MAIN)
+    bool(_LOCAL_ONLY) and '"_compare"' in _LOCAL_ONLY.group(1))
 ok_("...without being uploaded to the bucket for a day's life",
     "sub not in _local_only" in _MAIN)
 
