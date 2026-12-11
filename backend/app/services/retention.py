@@ -60,6 +60,36 @@ _VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".ts", ".m4v", ".webm", ".avi"}
 
 SWEEP_INTERVAL_SEC = 6 * 3600
 
+# HOW LONG THE FIRST SWEEP WAITS, which is not the same number.
+#
+# The loop used to sleep a full interval before its first round, on
+# the reasoning that startup is the worst moment to compete for disk
+# IO with migrations and nothing is so urgent it cannot wait six
+# hours. The first half of that is true. The second half assumed the
+# process gets six hours, and on a service that redeploys it does not:
+# every deploy restarts the backend and puts the timer back to zero.
+#
+# Measured on the day this was found: five deploys between 14:49 and
+# 18:44, the longest gap 1h33m, and so not one sweep completed all
+# day. The disk filled with a sweeper running and working exactly as
+# written. A brake that only engages after six uninterrupted hours of
+# uptime is not a brake.
+#
+# Two minutes is enough for migrations to finish and short enough
+# that a deploy cannot outrun it.
+FIRST_SWEEP_DELAY_SEC = 120.0
+
+# WHEN THE LAST ROUND FINISHED AND WHAT IT FOUND. Read by the Storage
+# card. Without it "the sweeper has never run" and "the sweeper ran
+# and there was nothing to do" look identical from outside, which is
+# the whole reason the above went unnoticed.
+_last_sweep: dict = {"at": None, "rounds": 0, "error": None}
+
+
+def last_sweep() -> dict:
+    """What the background sweeper has done, for the Storage card."""
+    return dict(_last_sweep)
+
 # DERIVED IMAGES, WHICH NOTHING SWEPT AT ALL.
 #
 # "Only video is swept. Thumbnails average 0.13 MB" was true when the
@@ -657,13 +687,17 @@ def sweep_audio_cuts(
     return report
 
 
-def start_retention_sweeper(interval_sec: float = SWEEP_INTERVAL_SEC) -> None:
+def start_retention_sweeper(
+    interval_sec: float = SWEEP_INTERVAL_SEC,
+    first_delay_sec: float = FIRST_SWEEP_DELAY_SEC,
+) -> None:
     """Run sweep_clips on a loop. Idempotent to start.
 
     No-op when clip_retention_days is 0 -- that is the off switch, and
-    it should not leave a thread spinning. The first sweep waits one
-    interval: startup is the worst moment to compete for disk IO with
-    migrations, and nothing is so urgent it cannot wait six hours.
+    it should not leave a thread spinning.
+
+    The first sweep waits `first_delay_sec`, not a whole interval: see
+    FIRST_SWEEP_DELAY_SEC for the day that distinction was worth.
     """
     if not settings.clip_retention_days:
         log.info("retention: disabled (clip_retention_days=0)")
@@ -677,12 +711,15 @@ def start_retention_sweeper(interval_sec: float = SWEEP_INTERVAL_SEC) -> None:
 
         log.info(
             "retention: sweeper started (%d day horizon, %.1f GB floor, "
-            "%.0fh interval)",
+            "%.0fh interval, first sweep in %.0fs)",
             settings.clip_retention_days,
             settings.clip_retention_min_free_gb, interval_sec / 3600,
+            max(0.0, float(first_delay_sec)),
         )
+        _wait = max(0.0, float(first_delay_sec))
         while True:
-            time.sleep(interval_sec)
+            time.sleep(_wait)
+            _wait = interval_sec
             db = SessionLocal()
             try:
                 # DERIVED IMAGES FIRST, because they are the only
@@ -705,7 +742,12 @@ def start_retention_sweeper(interval_sec: float = SWEEP_INTERVAL_SEC) -> None:
                 # and does nothing, which is the intended shape: a
                 # brake, not a policy.
                 sweep_to_headroom(db, dry_run=False)
+                _last_sweep["at"] = time.time()
+                _last_sweep["rounds"] = _last_sweep["rounds"] + 1
+                _last_sweep["error"] = None
             except Exception as exc:  # noqa: BLE001
+                _last_sweep["at"] = time.time()
+                _last_sweep["error"] = str(exc)[:200]
                 log.warning("retention: sweep failed: %s", exc)
                 try:
                     db.rollback()
