@@ -82,15 +82,23 @@ async function open(ctxOpts, strip) {
       // the viewer actually asked for would not. The stub records the
       // calls and fires `webkitendfullscreen` on demand, which is how
       // iOS reports both Done and a clip swapping underneath it.
-      window.__fs = { entered: 0, exited: 0 };
+      window.__fs = { entered: 0, exited: 0, displaying: false };
       HTMLVideoElement.prototype.webkitEnterFullscreen = function () {
         window.__fs.entered += 1;
+        window.__fs.displaying = true;
         window.__fsVideo = this;
       };
       HTMLVideoElement.prototype.webkitExitFullscreen = function () {
         window.__fs.exited += 1;
+        window.__fs.displaying = false;
       };
+      // iOS'S OWN ANSWER TO "IS MY PLAYER UP", which is what the page
+      // reads to decide whether to ask for it again.
+      Object.defineProperty(HTMLVideoElement.prototype,
+                            'webkitDisplayingFullscreen',
+                            { get: () => window.__fs.displaying });
       window.__endFullscreen = () => {
+        window.__fs.displaying = false;
         window.__fsVideo?.dispatchEvent(new Event('webkitendfullscreen'));
       };
     });
@@ -222,6 +230,23 @@ console.log("an iPhone: iOS's own player goes on top, and survives the loop");
         await page.locator('.watch-frame.watch-frame-filled').count(), 1);
   check("...and the next clip asked for iOS's player again",
         await page.evaluate(() => window.__fs.entered) > was);
+
+  // ── THE OTHER iOS, WHICH KEEPS ITS PLAYER ACROSS THE SWAP ───────
+  //
+  // Then nothing must be asked for at all. Asking again re-presents
+  // the player -- pause button, volume, scrubber, over a clip already
+  // playing -- once per swing, which is the interruption a channel is
+  // meant not to have. Both behaviours are real, so both are driven.
+  const held = await page.evaluate(() => window.__fs.entered);
+  await page.evaluate(() => {
+    const v = document.querySelector('.watch-frame video');
+    v.dispatchEvent(new Event('ended'));      // the clip finishes...
+  });                                          // ...and iOS keeps the player
+  await page.waitForTimeout(1200);
+  check("iOS's player was NOT re-presented over the next clip",
+        await page.evaluate(() => window.__fs.entered), held);
+  check('...and the viewer is still full screen',
+        await page.evaluate(() => window.__fs.displaying));
 
   // AND DONE STILL MEANS DONE.
   await page.waitForTimeout(300);

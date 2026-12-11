@@ -116,6 +116,21 @@ export default function Watch() {
   function enterNative() {
     const v = videoRef.current;
     if (!canFullscreenVideo(v)) return false;
+    // ── ALREADY IN IT: DO NOT ASK AGAIN ─────────────────────────────
+    //
+    // Whether iOS keeps its player across a `src` change varies by
+    // version, and the loop has to work either way: ask when it has
+    // closed, say nothing when it has not. Asking again while the
+    // player is still up re-presents it -- the pause button, the
+    // volume slider and the scrubber all come back over a clip that
+    // was already playing, once per swing, which is exactly the
+    // interruption a channel is supposed to not have.
+    //
+    // `webkitDisplayingFullscreen` is iOS's own answer to "is my
+    // player up", which is the only reliable way to tell: the page
+    // cannot see the player otherwise, and guessing from whether a
+    // clip changed gets the other iOS version wrong.
+    if (v.webkitDisplayingFullscreen) return true;
     // BEFORE METADATA IT THROWS. The caller has already filled the
     // screen, and `onLoadedMetadata` asks again a moment later.
     if (v.readyState < 1) return false;
