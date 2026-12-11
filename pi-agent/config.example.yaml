@@ -403,11 +403,21 @@ record_delay_seconds: 10
 # buffer_seconds and a swing landing on a boundary is still complete in
 # one of them.
 #
-# GREEN side: leave this ABOVE the tee's value. The green stops when the
-# tee signals it, so its cap is only a backstop for a lost signal — set
-# below the tee's and the GREEN starts truncating every long clip, which
-# is the one thing it must never do.
-# Code defaults if unset: tee 120, green 150.
+# GREEN side: this is no longer a length. It is the point at which the
+# green asks whether it can still hear the tee — if the /event-status
+# poll is answering, the stop signal is coming and the clip carries on;
+# if it has gone quiet, THAT is the tee crash and the network split the
+# cap was written for and the clip ends.
+#
+# It used to end the clip outright, which meant it had to be held above
+# the tee's value by hand, here, in two separate config files, with
+# nothing to enforce it. #2236: tee 3m07s, green 2m35s (150 + the 5s
+# pre-roll), and the last golfer had no green half to be produced from.
+# Nothing said so; the green half was simply shorter.
+#
+# The real bound is green_hard_cap_seconds, default 600, which applies
+# whatever the link is doing.
+# Code defaults if unset: tee 120, green 150 (+ hard cap 600).
 max_clip_seconds: 120
 
 # RUNAWAY GUARD. A length-cap split means "the person is still in the

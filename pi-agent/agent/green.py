@@ -6,9 +6,20 @@ once per second via /event-status), then uploads.
 
 The duration of one session is therefore variable — it matches what
 the tee Pi recorded, which itself ends when the tee box has been
-empty for no_person_timeout_seconds. A hard runaway cap
-(max_clip_seconds, default 10 min) bounds the recording in case the
-stop signal never arrives (tee crash, network split).
+empty for no_person_timeout_seconds.
+
+TWO CAPS, AND ONLY ONE OF THEM IS A LENGTH. `max_clip_seconds` is the
+point at which the green starts ASKING whether it can still hear the
+tee; while the /event-status poll is answering, the stop signal is on
+its way and the recording carries on. `green_hard_cap_seconds`
+(default 10 min) is the real bound, and it applies whatever the link
+is doing.
+
+This used to be one number that ended the clip outright, which made it
+a length cap wearing a runaway guard's name: it had to be held above
+the tee's own cap by hand, in two config files, enforced by nothing.
+#2236 is what that costs — tee 3m07s, green 2m35s, and a golfer who
+hit near the end with no green half to produce him from.
 
 No person detection here — the trigger comes from the tee Pi, so the
 green just has to be recording when the ball lands."""
@@ -101,6 +112,37 @@ class GreenAgent:
         # at 120s there, 45s here would have the GREEN cutting every long
         # clip short, which is the one thing this must never do.
         self.max_clip_seconds = float(cfg.get("max_clip_seconds", 150))
+        # ── AND WHAT IT IS ACTUALLY FOR ────────────────────────────
+        #
+        # #2236: the tee recorded 3m07s and the green 2m35s, which is
+        # 150s + the 5s pre-roll to the frame. The last golfer hit near
+        # the end and there was no green half to produce him from.
+        #
+        # The cap did exactly what it was set to do and nothing it is
+        # FOR. Every line about it says the same thing -- "only kicks
+        # in if the signal never arrives", "a backstop for a lost
+        # signal", "in case the stop signal never arrives (tee crash,
+        # network split)" -- and then it fires on a clip whose stop
+        # signal was coming along fine, merely later than 150s.
+        #
+        # Keeping it right needed the green's number to be held above
+        # the tee's by hand, in two config files, with nothing to
+        # enforce it and one example file carrying a single
+        # `max_clip_seconds` key for both rigs. That is a trap, and it
+        # springs silently: the green half is simply shorter and the
+        # swings at the end of it cannot be produced.
+        #
+        # So the cap now guards the thing it is named for. While the
+        # /event-status poll is ANSWERING, the green can hear the tee
+        # and there is nothing to be safe from, so it keeps recording.
+        # The cap bites when the channel has gone quiet, which is the
+        # tee crash and the network split it was written for.
+        #
+        # This one bounds the damage when that happens. The module
+        # docstring has said "default 10 min" since it was written;
+        # the code has said 150s. 600 is what the words say.
+        self.hard_cap_seconds = float(
+            cfg.get("green_hard_cap_seconds", 600))
         # How often to ask the backend whether the tee has signalled
         # end-of-session. 1 s keeps the green's clip within ~1 s of
         # the tee's clip without spamming the endpoint.
@@ -502,9 +544,15 @@ class GreenAgent:
         # cellular link, so which of the two it was has to be
         # answerable afterwards.
         state = {"next_check": 0.0, "polls": 0, "failures": 0,
-                 "last_error": None, "warned": False}
+                 "last_error": None, "warned": False,
+                 # WHEN THE CLIP STARTED and WHEN THE TEE WAS LAST
+                 # AUDIBLE. The cap is allowed to pass only while the
+                 # second of these is recent: see `hard_cap_seconds`.
+                 "t0": None, "last_ok": None, "extended": 0}
 
         def _stop(now: float):
+            if state["t0"] is None:
+                state["t0"] = now
             if now < state["next_check"]:
                 return None
             state["next_check"] = now + self.stop_poll_interval
@@ -525,9 +573,56 @@ class GreenAgent:
                         state["failures"], session_id, state["last_error"],
                     )
                 return None
+            state["last_ok"] = now
             return "stop_signal" if status.get("stop_signal") else None
 
+        def _extend(now: float):
+            """Seconds the recording may run past its cap, or None.
+
+            Asked by the capture engine at the deadline and nowhere
+            else, so a green whose stop signal is arriving normally is
+            never cut short by a backstop meant for one that is not.
+            """
+            _t0 = state["t0"]
+            if _t0 is not None and now - _t0 >= self.hard_cap_seconds:
+                log.warning(
+                    "green: session=%s has run %.0fs and reached the HARD "
+                    "cap (green_hard_cap_seconds=%.0f) — ending it. %d "
+                    "stop-polls, %d of them failed.",
+                    session_id, now - _t0, self.hard_cap_seconds,
+                    state["polls"], state["failures"],
+                )
+                return None
+            # CAN WE STILL HEAR THE TEE? A poll that answered within
+            # the last few intervals means the channel is up and the
+            # stop signal is on its way, so there is nothing for a
+            # runaway guard to guard.
+            _ok = state["last_ok"]
+            if _ok is None or now - _ok > self.stop_poll_interval * 5:
+                log.warning(
+                    "green: session=%s hit max_clip_seconds=%.0f and the "
+                    "tee has not been heard from (%d polls, %d failed, "
+                    "last error %s) — ending the clip. THIS is what the "
+                    "cap is for.",
+                    session_id, self.max_clip_seconds, state["polls"],
+                    state["failures"], state["last_error"],
+                )
+                return None
+            if not state["extended"]:
+                log.info(
+                    "green: session=%s has reached max_clip_seconds=%.0f "
+                    "but the tee is still answering (%d polls, %d failed) "
+                    "— carrying on rather than truncating the green half. "
+                    "The cap is a backstop for a lost signal, not a clip "
+                    "length; the hard stop is %.0fs.",
+                    session_id, self.max_clip_seconds, state["polls"],
+                    state["failures"], self.hard_cap_seconds,
+                )
+            state["extended"] += 1
+            return max(1.0, self.stop_poll_interval * 5)
+
         _stop.stats = state
+        _stop.extend = _extend
         return _stop
 
     def _record_and_upload(

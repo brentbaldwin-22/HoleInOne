@@ -73,6 +73,34 @@ def engine_name(cfg: dict) -> str:
     return "copy" if name in ("copy", "stream-copy", "streamcopy") else "decode"
 
 
+def deadline_extension(now: float, fixed_seconds, extend) -> "float | None":
+    """At the length cap: how much longer, or None to stop.
+
+    A FUNCTION SO IT CAN BE TESTED. The loop around it cannot be driven
+    without a segment ring, an ffmpeg and an uploader, so the one
+    decision inside it with rules worth having was unreachable from a
+    test and the rules went unchecked.
+
+    `fixed_seconds` means the caller asked for an exact length and is
+    not to be argued with. `extend` is the stop policy's own offer,
+    absent on a policy that has none -- the tee's -- which is therefore
+    capped exactly as it always was.
+    """
+    if fixed_seconds is not None or extend is None:
+        return None
+    try:
+        more = extend(now)
+    except Exception as exc:  # noqa: BLE001
+        log.error("copy: stop policy extend raised (%s) — capping the "
+                  "clip", exc)
+        return None
+    try:
+        more = float(more) if more else 0.0
+    except (TypeError, ValueError):
+        return None
+    return more if more > 0 else None
+
+
 def copy_configured(cfg: dict) -> bool:
     """Will the copy engine actually run on this config?
 
@@ -539,6 +567,25 @@ class CopyEngine:
                 reason = "agent_stopping"
                 break
             if now >= deadline:
+                # ── THE CAP MAY BE A BACKSTOP RATHER THAN A LENGTH ──
+                #
+                # The tee's cap IS the clip length: a tee box that has
+                # been occupied for two minutes gets split, deliberately
+                # and with a cooldown behind it. The green's is not --
+                # it is a guard against a stop signal that never comes,
+                # and firing it on a clip whose signal was merely late
+                # truncated the green half of every long tee clip.
+                # #2236: tee 3m07s, green 2m35s, and the last golfer
+                # had no green view to be produced from.
+                #
+                # So the policy gets asked. A runner with nothing to
+                # say -- the tee -- is capped exactly as before.
+                _more = deadline_extension(
+                    now, fixed_seconds,
+                    getattr(should_stop, "extend", None))
+                if _more:
+                    deadline = now + float(_more)
+                    continue
                 reason = ("fixed_seconds" if fixed_seconds
                           else "length_cap")
                 break
