@@ -34,26 +34,43 @@ export default function Watch() {
   const [contests, setContests] = useState(null);
   const [channelInfo, setChannelInfo] = useState(null);
   const [airplayAvailable, setAirplayAvailable] = useState(false);
-  // ── FILLING THE SCREEN WHERE THERE IS NO FULLSCREEN ───────────────
+  // ── FILLING THE SCREEN ON A PHONE: TWO THINGS, LAYERED ───────────
   //
-  // iPHONE SAFARI HAS NO ELEMENT FULLSCREEN. `requestFullscreen` does
-  // not exist on an element there and `webkitRequestFullscreen` is
-  // iPad-only, so the expand button called a method that wasn't there
-  // and nothing happened at all -- no error, no change, the same press
-  // that works on a laptop. The one native fullscreen an iPhone offers
-  // is `video.webkitEnterFullscreen()`, which is NOT what this page
-  // wants: it hands the clip to iOS's own player, which drops the
-  // course/hole/distance overlay, and swapping `src` for the next clip
-  // in the loop kicks straight back out of it -- so a channel would
-  // leave fullscreen every clip.
+  // iPHONE SAFARI HAS NO ELEMENT FULLSCREEN. `requestFullscreen` is
+  // not on an element there and `webkitRequestFullscreen` is iPad-only,
+  // so the expand button called a method that wasn't there and nothing
+  // happened at all -- the same press that works on a laptop.
   //
-  // So where the real API is missing, the frame fills the viewport
-  // itself: fixed to all four corners, black, over everything. It is
-  // the browser's viewport rather than the whole display, so Safari's
-  // own bars may stay, but the picture is as large as this page can
-  // make it, the overlay survives, and the loop plays on without
-  // interruption.
+  // THE ONE TRUE FULLSCREEN AN iPHONE HAS is
+  // `video.webkitEnterFullscreen()`: iOS's own player, edge to edge,
+  // the status bar and Safari's bars gone, and it follows the phone
+  // when it is turned sideways. It is what every other video site on
+  // iOS uses and it is what this page should do.
+  //
+  // ITS ONE FLAW, and the reason it is not used alone: iOS leaves that
+  // player when the element's `src` changes. A single long video never
+  // notices. A CHANNEL IS A LOOP, so at the end of every clip the next
+  // one would drop the viewer back to the page.
+  //
+  // SO BOTH, ONE UNDER THE OTHER. The frame fills the viewport (fixed
+  // to all four corners, black, over the page chrome) AND the video
+  // asks for iOS's player on top of it. While the player is up the
+  // viewer gets the whole display. When a clip change closes it, what
+  // is underneath is already full-bleed rather than a band on a page,
+  // and the next clip asks for the player again as soon as it has
+  // loaded. Done on iOS's player, or the button, ends both.
   const [filled, setFilled] = useState(false);
+  // WANTED, NOT IN IT. iOS can refuse -- `webkitEnterFullscreen` wants
+  // a loaded video and generally a user gesture -- so this records the
+  // viewer's intent and the re-entry below keeps trying to honour it.
+  const wantNativeRef = useRef(false);
+  // WHOSE EXIT WAS IT. iOS fires one `webkitendfullscreen` whether the
+  // viewer pressed Done or the loop swapped the clip underneath, and
+  // the two mean opposite things: one is "I'm finished", the other is
+  // "keep going". Without telling them apart, either every clip change
+  // drops the viewer out of full screen for good, or Done cannot get
+  // them out at all.
+  const advancingRef = useRef(false);
   const videoRef = useRef(null);
   const frameRef = useRef(null);
   const advanceTimer = useRef(null);
@@ -81,35 +98,92 @@ export default function Watch() {
     }
   }
 
+  // ASKED OF THE ELEMENT, NOT OF THE BROWSER'S NAME. Whether a device
+  // can put a div on the whole screen, or a video on it, are questions
+  // the element answers; guessing from the user agent gets iPads and
+  // desktop Safari wrong in opposite directions.
+  function canFullscreenFrame(el) {
+    return typeof (el?.requestFullscreen || el?.webkitRequestFullscreen)
+           === "function";
+  }
+  function canFullscreenVideo(v) {
+    // `webkitSupportsFullscreen` is false until the video has loaded
+    // enough to know, so the method's presence is the real question
+    // and readiness is handled by the caller.
+    return typeof v?.webkitEnterFullscreen === "function";
+  }
+
+  function enterNative() {
+    const v = videoRef.current;
+    if (!canFullscreenVideo(v)) return false;
+    // BEFORE METADATA IT THROWS. The caller has already filled the
+    // screen, and `onLoadedMetadata` asks again a moment later.
+    if (v.readyState < 1) return false;
+    try { v.webkitEnterFullscreen(); return true; } catch { return false; }
+  }
+
   function toggleFullscreen() {
     const el = frameRef.current;
     if (!el) return;
-    if (filled) { setFilled(false); return; }
+    if (filled) { leaveFullscreen(); return; }
     if (document.fullscreenElement || document.webkitFullscreenElement) {
       (document.exitFullscreen || document.webkitExitFullscreen)?.call(
         document,
       );
       return;
     }
-    // ASKED OF THE ELEMENT, NOT OF THE BROWSER'S NAME. Whether this
-    // device can put a div on the whole screen is a question the div
-    // answers; guessing from the user agent gets iPads and desktop
-    // Safari wrong in opposite directions.
-    const req = el.requestFullscreen || el.webkitRequestFullscreen;
-    if (typeof req === "function") {
+    if (canFullscreenFrame(el)) {
       try {
-        const r = req.call(el);
+        const r = (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
         // A BROWSER MAY STILL SAY NO -- in a cross-origin iframe, or
-        // without a user gesture it recognises. The promise rejecting
-        // is the only notice of that, and without this the button
-        // would once again do nothing visible.
+        // without a gesture it recognises. The promise rejecting is the
+        // only notice of that, and without this the button would once
+        // again do nothing visible.
         if (r && typeof r.catch === "function") r.catch(() => setFilled(true));
         return;
       } catch {
-        /* older implementations throw instead; fill below */
+        /* older implementations throw instead; fall through */
       }
     }
+    // THE PHONE PATH: fill the page, then ask iOS for its player on
+    // top. The fill is not conditional on the player being granted --
+    // it is what the viewer is left with if iOS says no, and what
+    // they drop back to between clips.
     setFilled(true);
+    wantNativeRef.current = true;
+    enterNative();
+  }
+
+  function leaveFullscreen() {
+    wantNativeRef.current = false;
+    setFilled(false);
+    const v = videoRef.current;
+    try { v?.webkitExitFullscreen?.(); } catch { /* not in it */ }
+  }
+
+  // ── iOS CLOSED ITS PLAYER: WHICH OF THE TWO REASONS WAS IT ────────
+  //
+  // `advancingRef` is set by the clip that just ended, so an exit that
+  // arrives with it set is the loop moving on and the viewer stays
+  // full-bleed; anything else is Done, and ends the whole thing.
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const onEnd = () => {
+      if (advancingRef.current) return;      // a clip change; keep going
+      wantNativeRef.current = false;
+      setFilled(false);
+    };
+    v.addEventListener("webkitendfullscreen", onEnd);
+    return () => v.removeEventListener("webkitendfullscreen", onEnd);
+  }, [item?.kind]);
+
+  // THE NEXT CLIP ASKS AGAIN, once it has loaded enough for iOS to
+  // accept. Without this the loop would come back to the page after
+  // the first clip and stay there.
+  function onLoadedMetadata() {
+    advancingRef.current = false;
+    if (wantNativeRef.current) enterNative();
   }
 
   // ── THE WAY BACK OUT ──────────────────────────────────────────────
@@ -123,7 +197,7 @@ export default function Watch() {
     if (!filled) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const onKey = (e) => { if (e.key === "Escape") setFilled(false); };
+    const onKey = (e) => { if (e.key === "Escape") leaveFullscreen(); };
     window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = prev;
@@ -189,7 +263,12 @@ export default function Watch() {
   }, [item]);
 
   // Video advances on ended / errored.
-  function onVideoEnded() { next(); }
+  function onVideoEnded() {
+    // BEFORE THE SRC CHANGES, because iOS closes its player the moment
+    // it does and the listener above has to know why.
+    advancingRef.current = true;
+    next();
+  }
   function onVideoError() {
     // Give it a beat in case it's a transient buffering thing.
     clearTimeout(advanceTimer.current);
@@ -241,6 +320,7 @@ export default function Watch() {
               muted /* required for autoplay on most browsers */
               x-webkit-airplay="allow"
               onEnded={onVideoEnded}
+              onLoadedMetadata={onLoadedMetadata}
               onError={onVideoError}
               className="watch-video"
             />

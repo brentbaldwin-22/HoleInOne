@@ -76,6 +76,23 @@ async function open(ctxOpts, strip) {
     await ctx.addInitScript(() => {
       delete Element.prototype.requestFullscreen;
       delete Element.prototype.webkitRequestFullscreen;
+      // AND GIVE IT THE ONE AN iPHONE HAS. Chromium has no native
+      // video fullscreen, so without a stub the phone path could only
+      // ever be half-tested: the fill would be checked and the thing
+      // the viewer actually asked for would not. The stub records the
+      // calls and fires `webkitendfullscreen` on demand, which is how
+      // iOS reports both Done and a clip swapping underneath it.
+      window.__fs = { entered: 0, exited: 0 };
+      HTMLVideoElement.prototype.webkitEnterFullscreen = function () {
+        window.__fs.entered += 1;
+        window.__fsVideo = this;
+      };
+      HTMLVideoElement.prototype.webkitExitFullscreen = function () {
+        window.__fs.exited += 1;
+      };
+      window.__endFullscreen = () => {
+        window.__fsVideo?.dispatchEvent(new Event('webkitendfullscreen'));
+      };
     });
   }
   const page = await ctx.newPage();
@@ -90,14 +107,17 @@ async function open(ctxOpts, strip) {
   await page.route('**/api/**', r => r.fulfill({ json: {} }));
   await page.route('**/js.stripe.com/**', r => r.abort());
   await page.route('**/api/public/contests*', r => r.fulfill({ json: [] }));
+  const clip = (id, name) => ({
+    kind: 'swing', clip_id: id, video_url: `/clip.mp4?v=${id}`, tracer: true,
+    thumbnail_url: null, course_name: 'Rivertowne', hole_number: 4,
+    yardage: 165, camera_type: 'tee', golfer_name: name,
+    captured_at: '2026-12-11T09:00:00', ball_in_cup: false,
+    distance_from_pin_feet: 12.5, is_highlight: true, highlight_tag: null,
+  });
   await page.route('**/api/broadcast/channels/**/playlist*', r =>
-    r.fulfill({ json: { key: 'course-2', label: 'Rivertowne', clips: [{
-      kind: 'swing', clip_id: 1, video_url: '/clip.mp4', tracer: true,
-      thumbnail_url: null, course_name: 'Rivertowne', hole_number: 4,
-      yardage: 165, camera_type: 'tee', golfer_name: 'B. Baldwin',
-      captured_at: '2026-12-11T09:00:00', ball_in_cup: false,
-      distance_from_pin_feet: 12.5, is_highlight: true, highlight_tag: null,
-    }] } }));
+    r.fulfill({ json: { key: 'course-2', label: 'Rivertowne',
+                        clips: [clip(1, 'B. Baldwin'),
+                                clip(2, 'A. Partner')] } }));
   await page.goto('http://localhost:8099/watch?channel=course-2');
   await page.waitForSelector('.watch-frame video', { timeout: 20000 });
   return { ctx, page };
@@ -175,6 +195,43 @@ console.log('an iPhone: no element fullscreen, so the page fills itself');
   await ctx.close();
 }
 
+console.log("an iPhone: iOS's own player goes on top, and survives the loop");
+{
+  const { ctx, page } = await open({ ...devices['iPhone 13'], hasTouch: true },
+                                   true);
+  await page.locator('button[title="Fill the screen"]').click();
+  await page.waitForTimeout(400);
+
+  // THE THING THE VIEWER ASKED FOR. Edge to edge with the status bar
+  // gone is iOS's player and nothing else; a filled div cannot do it.
+  check("iOS's player was asked for",
+        await page.evaluate(() => window.__fs.entered) >= 1);
+  check('...and the page under it is filled too, not a band',
+        await page.locator('.watch-frame.watch-frame-filled').count(), 1);
+
+  // A CLIP CHANGE CLOSES THE PLAYER ON iOS. The loop must come back,
+  // and must not be mistaken for the viewer leaving.
+  const was = await page.evaluate(() => window.__fs.entered);
+  await page.evaluate(() => {
+    const v = document.querySelector('.watch-frame video');
+    v.dispatchEvent(new Event('ended'));           // the clip finishes
+    window.__endFullscreen();                      // iOS closes its player
+  });
+  await page.waitForTimeout(1200);
+  check('after a clip change the page is STILL filled',
+        await page.locator('.watch-frame.watch-frame-filled').count(), 1);
+  check("...and the next clip asked for iOS's player again",
+        await page.evaluate(() => window.__fs.entered) > was);
+
+  // AND DONE STILL MEANS DONE.
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.__endFullscreen());
+  await page.waitForTimeout(400);
+  check('pressing Done on iOS\'s player gives the page back',
+        await page.locator('.watch-frame.watch-frame-filled').count(), 0);
+  await ctx.close();
+}
+
 console.log('a laptop: the real fullscreen, not the fallback');
 {
   const { ctx, page } = await open({ viewport: { width: 1280, height: 800 } },
@@ -187,6 +244,8 @@ console.log('a laptop: the real fullscreen, not the fallback');
   await page.waitForTimeout(400);
   check('THE FALLBACK STAYS OUT OF THE WAY',
         await page.locator('.watch-frame.watch-frame-filled').count(), 0);
+  check("...and iOS's player is not dragged in either",
+        await page.evaluate(() => window.__fs ? window.__fs.entered : 0), 0);
   await ctx.close();
 }
 
