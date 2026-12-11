@@ -48,11 +48,25 @@ log = logging.getLogger("golfreelz.reel")
 # bucket storage for it would be paying twice for the same seconds.
 REELS_SUBDIR = "_reels"
 
-# HOW MANY SWINGS GO IN ONE. Every clip in here is a second copy on
-# disk, so this is a disk budget before it is anything else. Two dozen
-# short clips is four or five minutes -- long enough that a clubhouse
-# screen is not visibly repeating, short enough to throw away.
-REEL_MAX_CLIPS = 24
+# HOW MANY SWINGS GO IN ONE. High enough that a channel of a hundred
+# clips plays as a channel of a hundred clips; the real brake is the
+# disk budget below, which is the honest one.
+REEL_MAX_CLIPS = 200
+
+# ── THE DISK BUDGET, WHICH IS THE REAL LIMIT ────────────────────────
+#
+# Every clip in a reel is a second copy of itself. Without a bound
+# that is a loop which cannot settle: a big reel pushes the disk under
+# the retention floor, the headroom sweep deletes reels first and so
+# deletes this one, the next viewer builds it again, and the box
+# spends its day writing and deleting the same gigabyte.
+#
+# So a reel may use the smaller of a fixed ceiling and a share of what
+# is free RIGHT NOW, and clips are taken in play order until that runs
+# out. A shorter loop is a visible, explainable outcome; thrashing the
+# disk is not.
+REEL_MAX_BYTES = 2_000_000_000
+REEL_FREE_SHARE = 0.25
 
 _FFPROBE_TIMEOUT = 20
 _FFMPEG_TIMEOUT = 600
@@ -82,12 +96,29 @@ def _probe(path: Path) -> dict | None:
             "height": st.get("height"),
             "fps": st.get("r_frame_rate"),
         }
+
     except (subprocess.SubprocessError, ValueError, KeyError, OSError):
         return None
 
 
 def _shape(p: dict) -> tuple:
-    return (p.get("codec"), p.get("width"), p.get("height"), p.get("fps"))
+    """What two clips must share for `-c copy` to join them safely.
+
+    FRAME RATE IS NOT IN HERE, and used to be. The concat demuxer
+    rebuilds timestamps across a join, so parts at 29.97 and 30 play
+    through it perfectly well -- but ffprobe reports those as the
+    strings "30000/1001" and "30/1", so including the rate meant two
+    clips of IDENTICAL video were counted as different shapes. A
+    library recorded across any settings change then split into a
+    dozen tiny shape-groups, the biggest of which might be four or
+    five clips, and the reel silently became that group. The loop was
+    short, nothing errored, and the log said it had left the rest out
+    for a reason that was not real.
+
+    Codec, width and height genuinely cannot be copied across: a
+    resolution change mid-file plays as garbage from the join on.
+    """
+    return (p.get("codec"), p.get("width"), p.get("height"))
 
 
 def reel_key(parts: list[tuple[str, int, int]]) -> str:
@@ -105,22 +136,50 @@ def reel_key(parts: list[tuple[str, int, int]]) -> str:
 
 
 def plan(clips_dir: Path, names: list[str],
-         max_clips: int = REEL_MAX_CLIPS) -> dict | None:
+         max_clips: int = REEL_MAX_CLIPS,
+         max_bytes: int | None = None) -> dict | None:
     """Decide what goes in and where each part lands, without building.
 
-    Returns None when there is nothing worth joining -- fewer than two
-    usable parts, which is not a loop and not worth a second copy.
+    ALWAYS SAYS WHY IT STOPPED. A reel that quietly holds five of a
+    hundred swings looks like a working feature -- it plays, it loops,
+    nothing errors -- so `why` is filled in whether or not anything
+    was left out, and the endpoint hands it straight to the caller.
+    That is the difference between "the loop is short" and "the loop
+    is short BECAUSE ninety of these are not on this disk".
+
+    Returns None when there is nothing worth joining: fewer than two
+    usable parts is not a loop and not worth a second copy.
     """
+    import shutil
+
+    asked = len(names)
+    names = names[:max(0, int(max_clips))]
+    missing, unreadable = [], []
     cands = []
-    for name in names[:max(0, int(max_clips))]:
+    for name in names:
         path = clips_dir / name
         if not path.exists():
+            missing.append(name)
             continue
         p = _probe(path)
         if p is None:
+            unreadable.append(name)
             continue
         cands.append((name, path, p))
+
+    why: dict = {
+        "asked": asked,
+        "considered": len(names),
+        "capped_by_count": asked > len(names),
+        "not_on_disk": len(missing),
+        "unreadable": len(unreadable),
+    }
     if len(cands) < 2:
+        why["stopped"] = (
+            "only %d of %d clip(s) could be read on this disk, which is not "
+            "a loop" % (len(cands), asked))
+        log.warning("reel: %s (%d not on disk, %d unreadable)",
+                    why["stopped"], len(missing), len(unreadable))
         return None
 
     # ── THE SHAPE THE MOST OF THEM AGREE ON ─────────────────────────
@@ -129,46 +188,80 @@ def plan(clips_dir: Path, names: list[str],
     # meant one clip produced after a settings change could throw out
     # every older clip in the channel and leave a reel of one. The
     # majority shape keeps the most seconds; the odd ones out are
-    # named in the log so a real encoding drift is visible rather than
-    # silently shortening the loop.
+    # counted in `why` and named in the log, so a real encoding drift
+    # is visible rather than silently shortening the loop.
     want = Counter(_shape(p) for _, _, p in cands).most_common(1)[0][0]
     keep, dropped = [], []
     for name, path, p in cands:
         (keep if _shape(p) == want else dropped).append((name, path, p))
+    # SLICED, so what `_shape` compares can change without this
+    # raising a TypeError from inside a request handler.
+    why["shape"] = "%s %sx%s" % want[:3]
+    why["wrong_shape"] = len(dropped)
     if dropped:
-        log.info("reel: leaving out %d clip(s) whose video does not match "
-                 "the rest (%s): %s", len(dropped), want,
+        log.info("reel: leaving out %d clip(s) whose video is not %s: %s",
+                 len(dropped), why["shape"],
                  ", ".join(n for n, _, _ in dropped))
     if len(keep) < 2:
+        log.warning("reel: only %d clip(s) share the commonest shape %s; "
+                    "not joining", len(keep), why["shape"])
         return None
 
-    entries, t = [], 0.0
+    # ── AND ONLY AS MUCH AS THE DISK CAN HOLD ───────────────────────
+    if max_bytes is None:
+        try:
+            free = shutil.disk_usage(clips_dir).free
+        except OSError:
+            free = 0
+        max_bytes = min(REEL_MAX_BYTES, int(free * REEL_FREE_SHARE))
+    why["budget_bytes"] = int(max_bytes)
+
+    entries, paths, stat, t, used = [], [], [], 0.0, 0
     for name, path, p in keep:
+        n = path.stat().st_size
+        if entries and used + n > max_bytes:
+            why["capped_by_disk"] = True
+            break
         entries.append({"name": name, "start_sec": round(t, 3),
                         "duration_sec": round(p["duration"], 3)})
+        paths.append(path)
+        stat.append((name, n, int(path.stat().st_mtime)))
         t += p["duration"]
-    stat = [(n, pth.stat().st_size, int(pth.stat().st_mtime))
-            for n, pth, _ in keep]
+        used += n
+    why.setdefault("capped_by_disk", False)
+    why["joined"] = len(entries)
+    why["bytes"] = used
+    if len(entries) < 2:
+        log.warning("reel: the disk budget (%.2f GB) does not fit two clips",
+                    max_bytes / 1e9)
+        return None
+    if why["joined"] < asked:
+        log.info("reel: joining %d of %d clip(s) -- %d not on disk, %d "
+                 "unreadable, %d a different shape, capped by disk: %s",
+                 why["joined"], asked, why["not_on_disk"], why["unreadable"],
+                 why["wrong_shape"], why["capped_by_disk"])
+
     return {"entries": entries, "total_sec": round(t, 3),
-            "key": reel_key(stat),
-            "paths": [pth for _, pth, _ in keep]}
+            "key": reel_key(stat), "paths": paths, "why": why}
 
 
 def build(clips_dir: Path, names: list[str],
-          max_clips: int = REEL_MAX_CLIPS) -> dict | None:
+          max_clips: int = REEL_MAX_CLIPS,
+          max_bytes: int | None = None) -> dict | None:
     """The reel for these clips, built only if it is not already there.
 
     Returns {"name": "_reels/reel-<key>.mp4", "entries": [...],
     "total_sec": N} or None when one cannot be made.
     """
-    pl = plan(clips_dir, names, max_clips)
+    pl = plan(clips_dir, names, max_clips, max_bytes)
     if pl is None:
         return None
     out_dir = clips_dir / REELS_SUBDIR
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / ("reel-%s.mp4" % pl["key"])
     result = {"name": "%s/%s" % (REELS_SUBDIR, out.name),
-              "entries": pl["entries"], "total_sec": pl["total_sec"]}
+              "entries": pl["entries"], "total_sec": pl["total_sec"],
+              "why": pl["why"]}
     if out.exists() and out.stat().st_size > 0:
         return result
 

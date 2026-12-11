@@ -286,30 +286,43 @@ export default function Watch() {
     setReel(null);
     setReelAt(0);
     let dead = false;
-    // ── THE JOINED ONE FIRST, THE LIST AS THE FALLBACK ──────────────
+    // ── PLAY NOW, JOIN WHEN IT IS READY ────────────────────────────
     //
-    // Only a channel can be joined; the near-live picker hands out one
-    // unseen swing at a time and has no list to join. A reel is built
-    // on the server the first time it is asked for, so this can take a
-    // few seconds on a cold channel -- `next()` is not started in the
-    // meantime, because starting both would play the first swing
-    // twice, once from each.
+    // A COLD CHANNEL HAS TO BE BUILT FIRST: probing a hundred clips
+    // and joining them takes seconds, longer if the files have to
+    // come back from the bucket -- which they do after every deploy,
+    // because the disk is wiped. Waiting on that left a clubhouse
+    // screen black through all of it, which is a worse fault than the
+    // one the reel fixes.
+    //
+    // So the list starts at once and the reel is fetched beside it,
+    // taking over when it arrives. Warm, that is under a second and
+    // barely a blink; cold, the screen is playing the whole time.
+    //
+    // Only a channel can be joined -- the near-live picker hands out
+    // one unseen swing at a time and has no list to join.
+    next();
     if (channel) {
       (shareToken ? api.sharedChannelReel(shareToken)
                   : api.broadcastChannelReel(channel))
         .then((data) => {
           if (dead) return;
-          if (data?.reel && (data.clips || []).length) {
-            setChannelInfo({ label: data.label,
-                             count: (data.clips || []).length });
-            setReel(data);
-            return;
-          }
-          next();
+          if (!data?.reel || !(data.clips || []).length) return;
+          // NOT OVER iOS'S PLAYER. Changing the `src` while the
+          // viewer is in full screen is the very load this exists to
+          // avoid, and it would shut the player under them. If they
+          // got there first, this channel plays clip by clip for the
+          // rest of the session -- which is only what it did before.
+          if (wantNativeRef.current) return;
+          setChannelInfo({ label: data.label,
+                           count: (data.clips || []).length });
+          // THE LIST'S OWN TIMER STOPS HERE, or a slate still queued
+          // from before the swap would call `next()` underneath the
+          // reel and start a clip playing behind it.
+          clearTimeout(advanceTimer.current);
+          setReel(data);
         })
-        .catch(() => { if (!dead) next(); });
-    } else {
-      next();
+        .catch(() => { /* the list is already playing */ });
     }
     api.contests().then(setContests).catch(() => {});
     return () => { dead = true; clearTimeout(advanceTimer.current); };

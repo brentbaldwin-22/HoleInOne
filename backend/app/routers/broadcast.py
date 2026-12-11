@@ -249,8 +249,21 @@ def _clip_filename(url: str | None) -> str | None:
     """
     if not url:
         return None
-    name = url.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
-    return name or None
+    path = url.split("?", 1)[0].rstrip("/")
+    parts = [p for p in path.split("/") if p]
+    if not parts:
+        return None
+    # ── KEEP THE MIRRORED SUBFOLDER, IF THERE IS ONE ────────────────
+    #
+    # Not every clip sits at the top of the clips directory: the
+    # mirrored subfolders all begin with an underscore, and a URL like
+    # `/uploads/clips/_flowcuts/x.mp4` reduced to `x.mp4` names a file
+    # that is not there. Which does not fail loudly -- it counts as one
+    # more clip "not on disk", and the reel quietly becomes however
+    # many of the channel happened to live at the top level.
+    if len(parts) >= 2 and parts[-2].startswith("_"):
+        return "%s/%s" % (parts[-2], parts[-1])
+    return parts[-1] or None
 
 
 def _channel_clips(key: str, limit: int, db: Session):
@@ -364,7 +377,8 @@ def channel_reel(key: str, db: Session = Depends(get_db)):
 
     built = reel_svc.build(CLIPS_DIR, names)
     if not built:
-        return {"key": key, "label": label, "reel": None, "clips": []}
+        return {"key": key, "label": label, "reel": None, "clips": [],
+                "asked": len(names)}
 
     course_ids = {c.course_id for c in clips}
     courses = (
@@ -387,6 +401,15 @@ def channel_reel(key: str, db: Session = Depends(get_db)):
         "reel": "/uploads/clips/%s" % built["name"],
         "total_sec": built["total_sec"],
         "clips": out,
+        # ── WHY THE LOOP IS AS LONG AS IT IS ────────────────────────
+        #
+        # A reel holding five of a hundred swings plays, loops and
+        # errors at nothing, so the only way anyone finds out is by
+        # watching it go round. This says it outright -- how many were
+        # asked for, how many are not on this disk, how many are a
+        # different shape, whether the disk budget cut it short -- so
+        # the answer is one URL away instead of a guess.
+        "why": built.get("why"),
     }
 
 

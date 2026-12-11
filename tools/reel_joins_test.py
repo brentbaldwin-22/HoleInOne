@@ -107,6 +107,41 @@ with TemporaryDirectory() as td:
     near("...and it runs as long as THOSE", duration(clips / mixed["name"]),
          5.0, 0.5)
 
+    print("THE SAME VIDEO AT A DIFFERENT FRAME RATE IS THE SAME SHAPE")
+    # WHAT THIS CAUGHT IN THE FIELD. ffprobe reports 29.97 as
+    # "30000/1001" and 30 as "30/1", so a rate in the shape key split a
+    # library recorded across any settings change into a dozen tiny
+    # groups -- and the reel silently became the biggest of them, four
+    # or five clips out of a hundred. It played, it looped, nothing
+    # errored. The concat demuxer rebuilds timestamps across a join, so
+    # these were always safe to put together.
+    make(clips / "r15.mp4", 2.0, rate=15)
+    make(clips / "r30.mp4", 2.0, rate=30)
+    rates = reel.build(clips, ["r15.mp4", "r30.mp4"])
+    check("both went in", rates is not None
+          and [e["name"] for e in rates["entries"]] == ["r15.mp4", "r30.mp4"])
+    near("...and it runs as long as both", duration(clips / rates["name"]),
+         4.0, 0.5)
+    check("nothing was called the wrong shape", rates["why"]["wrong_shape"], 0)
+
+    print("the disk budget shortens the loop, and says so")
+    big = [p.name for p in sorted(clips.glob("*.mp4"))]
+    one = (clips / "a.mp4").stat().st_size
+    tight = reel.build(clips, big, max_bytes=int(one * 2.5))
+    check("it still made a reel", tight is not None)
+    check("...of only what fits", len(tight["entries"]), 2)
+    check("...and says the disk is why", tight["why"]["capped_by_disk"])
+    check("...while an ample budget takes the lot",
+          reel.build(clips, big, max_bytes=10**12)["why"]["capped_by_disk"],
+          False)
+
+    print("it reports what it left out, so a short loop is not a mystery")
+    rep = reel.build(clips, ["a.mp4", "b.mp4", "ghost.mp4", "gone.mp4"],
+                     max_bytes=10**12)
+    check("it counted what it was asked for", rep["why"]["asked"], 4)
+    check("...how many are not on this disk", rep["why"]["not_on_disk"], 2)
+    check("...and how many it actually joined", rep["why"]["joined"], 2)
+
     print("nothing to join is said plainly, not crashed on")
     check("one clip is not a loop", reel.build(clips, ["a.mp4"]), None)
     check("no clips at all", reel.build(clips, []), None)
@@ -120,9 +155,30 @@ with TemporaryDirectory() as td:
     check("...and freed something", rep["freed_bytes"] > 0)
     check("the clips themselves are untouched",
           sorted(p.name for p in clips.glob("*.mp4")),
-          ["a.mp4", "b.mp4", "c.mp4", "d.mp4", "odd.mp4"])
+          ["a.mp4", "b.mp4", "c.mp4", "d.mp4", "odd.mp4",
+           "r15.mp4", "r30.mp4"])
     rebuilt = reel.build(clips, ["a.mp4", "b.mp4", "c.mp4"])
     check("and a swept reel just builds again", rebuilt["name"], built["name"])
+
+# ── THE NAME A STORED URL REDUCES TO ────────────────────────────────
+#
+# A clip in a mirrored subfolder reduced to its bare filename names a
+# file that is not there, and that does not fail loudly: it counts as
+# one more "not on disk" and the loop quietly becomes however many of
+# the channel happen to live at the top level.
+print("a clip's file is found whether or not it is in a subfolder")
+from app.routers.broadcast import _clip_filename  # noqa: E402
+
+check("a plain clip", _clip_filename("https://x.co/uploads/clips/a.mp4"),
+      "a.mp4")
+check("one in a mirrored subfolder",
+      _clip_filename("https://x.co/uploads/clips/_flowcuts/b.mp4"),
+      "_flowcuts/b.mp4")
+check("a query string is not part of the name",
+      _clip_filename("https://x.co/uploads/clips/c.mp4?v=2"), "c.mp4")
+check("...and only an underscore folder is kept, not the whole path",
+      _clip_filename("https://x.co/uploads/clips/d.mp4"), "d.mp4")
+check("nothing at all", _clip_filename(None), None)
 
 # ── AND THE URL THE PAGE IS HANDED MUST ACTUALLY SERVE ──────────────
 #
