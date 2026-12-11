@@ -2486,7 +2486,39 @@ class TeeAgent:
                  # Seen on the deck but not on a tee: the sightings
                  # this policy now keeps a clip alive for and does not
                  # attribute to a zone.
-                 "on_deck": 0}
+                 "on_deck": 0,
+                 # ── WHY THE CLIP IS ABOUT TO END ──────────────────
+                 #
+                 # Everything above is counted over the WHOLE clip, so
+                 # a clip that ran a minute with the group in shot and
+                 # then lost them reads as healthy right up to the
+                 # moment it stops. These count the run since the last
+                 # sighting, which is the only stretch that explains
+                 # the ending.
+                 #
+                 # And they separate the two reasons a clip ends with
+                 # a golfer plainly in frame, which no log has ever
+                 # distinguished:
+                 #
+                 #   `empty`   -- the detector returned NOBODY. On the
+                 #                motion-density fallback that is what
+                 #                standing still looks like: it diffs
+                 #                against a background it keeps
+                 #                learning, so a player who stops
+                 #                moving is absorbed into it within a
+                 #                few seconds and simply stops
+                 #                existing.
+                 #   `outside` -- it returned people and none of them
+                 #                were on a tee or on the deck. That
+                 #                is a zone that does not cover where
+                 #                they are standing, which is a
+                 #                drawing problem and not a detector
+                 #                one.
+                 #
+                 # Guessing between those two cost a round of "is it
+                 # movement related?" with nothing to answer it.
+                 "since_seen": 0, "empty": 0, "outside": 0,
+                 "last_people": 0}
 
         def _stop(now: float):
             if now < state["next_detect"]:
@@ -2583,6 +2615,9 @@ class TeeAgent:
                 stance = (_on_tee[0], _on_tee[1])
                 state["in_roi"] += 1
                 state["last_seen"] = now
+                state["since_seen"] = 0
+                state["empty"] = 0
+                state["outside"] = 0
                 # AND REMEMBER THAT WE SAW THEM, which this did not do
                 # for as long as the copy engine has existed.
                 #
@@ -2650,8 +2685,53 @@ class TeeAgent:
                         (_p[0], _p[1]), _deck, _p[2], self.body_frac):
                     state["on_deck"] += 1
                     state["last_seen"] = now
+                    state["since_seen"] = 0
+                    state["empty"] = 0
+                    state["outside"] = 0
                     return None
+            # NOBODY COUNTED, AND WHICH KIND OF NOBODY.
+            state["since_seen"] += 1
+            state["last_people"] = len(people)
+            if people:
+                state["outside"] += 1
+            else:
+                state["empty"] += 1
             if now - state["last_seen"] >= no_person_timeout:
+                # SAID OUT LOUD. These numbers existed before this and
+                # were hung on `_stop.stats`, which nothing read -- so
+                # every early ending looked the same from the outside
+                # and the reason had to be guessed from the picture.
+                # THE DIAGNOSIS, NOT TWO NUMBERS TO COMPARE. Carrying
+                # both counts in one sentence reads the same whichever
+                # happened, and a reader looking for "why did this
+                # clip stop" has to do the arithmetic to find out. It
+                # is done here instead, where the counts are.
+                if state["empty"] >= state["outside"]:
+                    _why = (
+                        "THE DETECTOR SAW NOBODY AT ALL on %d of them. "
+                        "On the motion-density fallback that is what "
+                        "standing still looks like — it diffs against a "
+                        "background it keeps learning, so a player who "
+                        "stops moving is absorbed into it. On YOLO it "
+                        "means they really are out of shot."
+                        % state["empty"])
+                else:
+                    _why = (
+                        "THE DETECTOR FOUND PEOPLE AND NO ZONE DID on %d "
+                        "of them (%d on the last poll). They are standing "
+                        "where the trigger zones and the deck pad do not "
+                        "reach, which is a drawing problem and not a "
+                        "detector one."
+                        % (state["outside"], state["last_people"]))
+                log.info(
+                    "tee clip ending: nobody on a tee or deck for %.1fs, "
+                    "%d polls since the last sighting. %s "
+                    "Over the clip: %d polls, %d on a tee, %d on the "
+                    "deck, %d with no frames. detector=%s",
+                    no_person_timeout, state["since_seen"], _why,
+                    state["polls"], state["in_roi"], state["on_deck"],
+                    state["no_frames"], type(detector).__name__,
+                )
                 return "no_person"
             return None
 
