@@ -17,9 +17,17 @@ from agent import tee
 
 
 class _Buf:
+    # A DELIVERING CAPTURE. `clock` is moved by the driver so the
+    # newest frame keeps up with the clock the policy is polled on. It
+    # used to be stamped 0.0 -- a frame from 1970 -- which models a
+    # camera that stopped sending, and the staleness guard rightly
+    # refuses to read an empty tee off one of those.
+    def __init__(self):
+        self.clock = 0.0
+
     def snapshot(self):
         # One frame, newest last: the policy only reads snap[-1].
-        return [(0.0, object())]
+        return [(self.clock, object())]
 
 
 class _Det:
@@ -85,6 +93,7 @@ def run(windows, timeout, *, until=200.0, det_period=0.3):
         base = _t.time()
         while t < until:
             det.now = t
+            runner.buffer.clock = base + t
             why = stop(base + t)
             if why:
                 return t, why
@@ -153,6 +162,7 @@ def main():
         base = _t.time()
         for i in range(30):
             det.now = i * 0.3
+            runner.buffer.clock = base + i * 0.3
             stop(base + i * 0.3)
     finally:
         tee._in_roi = orig

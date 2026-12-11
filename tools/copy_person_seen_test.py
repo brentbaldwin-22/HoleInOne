@@ -56,10 +56,14 @@ OUTSIDE = (100, 100)
 
 class Buffer:
     def __init__(self, frames=1):
-        self._f = [(0.0, object()) for _ in range(frames)]
+        self._n = frames
+        # See the note in stop_policy_test: a frame stamped 0.0 is one
+        # from 1970, and a capture that has not delivered since then is
+        # not evidence about the tee now.
+        self.clock = 0.0
 
     def snapshot(self):
-        return list(self._f)
+        return [(self.clock, object()) for _ in range(self._n)]
 
 
 class Detector:
@@ -116,6 +120,7 @@ def test_a_person_in_the_zone_is_remembered():
     f = Fake(INSIDE)
     stop = f.stop_policy()
     for t in (100.0, 100.5, 101.0):
+        f.buffer.clock = t
         check(f"  t={t}: keeps recording", stop(t), None)
     check("the sightings are kept", len(f._person_seen_at), 3)
     check("and they are the times they happened",
@@ -187,6 +192,7 @@ def test_a_person_outside_the_zone_is_not():
     f = Fake(OUTSIDE)
     stop = f.stop_policy()
     for t in (100.0, 100.5, 101.0):
+        f.buffer.clock = t
         stop(t)
     check("nobody in the zone, nothing remembered",
           list(f._person_seen_at), [])
@@ -196,6 +202,7 @@ def test_no_frames_records_nothing():
     """A camera problem is not a sighting, and not an absence either."""
     f = Fake(INSIDE, frames=0)
     stop = f.stop_policy()
+    f.buffer.clock = 100.0
     check("it does not stop the clip", stop(100.0), None)
     check("and it claims no sighting", list(f._person_seen_at), [])
 

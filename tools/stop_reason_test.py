@@ -41,8 +41,10 @@ FAIL = []
 
 
 def ok_(name, cond, detail=""):
+    # `% (detail,)`, NOT `% detail`: a tuple splats and raises, and a
+    # failing check that crashes reports nothing at all.
     print("%-4s %s%s" % ("ok" if cond else "FAIL", name,
-                         "" if cond else "  (%s)" % detail))
+                         "" if cond else "  (%s)" % (detail,)))
     if not cond:
         FAIL.append(name)
 
@@ -86,11 +88,15 @@ class Rig:
         self._last_height = 0.0
         self._person_seen_at = []
         self.buffer = self
-        self._frames = [(time.time(), _Frame())]
+        # THE CLOCK THE CAPTURE IS KEEPING UP WITH. The driver moves
+        # it with `now`, so the newest frame is always fresh -- which
+        # is what a delivering capture looks like and what this
+        # fixture has to model, or every poll reads as a dropout.
+        self.clock = time.time()
         self._zone_of = T.TeeAgent._zone_of.__get__(self)
 
     def snapshot(self):
-        return self._frames
+        return [(self.clock, _Frame())]
 
 
 class _Catch(logging.Handler):
@@ -118,6 +124,7 @@ def run(detector, seconds=30.0, timeout=12.0, schedule=()):
         for i in range(int(seconds / 0.5) + 1):
             while _plan and i * 0.5 >= _plan[0][0]:
                 detector.detect_all = _plan.pop(0)[1].detect_all
+            rig.clock = t0 + i * 0.5
             reason = stop(t0 + i * 0.5)
             if reason:
                 break
@@ -281,6 +288,89 @@ ok_("the motion fallback loses a man who stops moving",
 ok_("...which is why the log has to name the detector",
     _d.alpha > 0, "the background it diffs against keeps learning, so "
     "a motionless player is absorbed into it")
+
+# ── A STALE FRAME IS NOT AN EMPTY TEE ─────────────────────────────
+#
+# #2283: a single golfer on the tee, 43 consecutive polls of "THE
+# DETECTOR SAW NOBODY AT ALL", `no_frames` 0 throughout, YOLO running
+# -- and the clip's own last frame showing him mid-swing. Those are
+# only all true together if the detector and the recording were
+# looking at different frames.
+#
+# The buffer hands out (timestamp, frame) and offers `latest_ts()`.
+# The policy read the frame and never the timestamp, so a capture
+# that stopped delivering left the last picture sitting there and
+# this read it as the current state of the tee -- for as long as the
+# feed was down, which on a rig that drops video is long enough to
+# run `no_person_timeout` out.
+class _StaleRig(Rig):
+    """A buffer whose newest frame stopped arriving."""
+
+    def __init__(self, age, people):
+        super().__init__()
+        self._age = age
+        self._people = people
+
+    def snapshot(self):
+        return [(self.clock - self._age, _Frame())]
+
+
+def run_stale(age, seconds=30.0, timeout=12.0):
+    rig = _StaleRig(age, [ON_TEE])
+    cap = _Catch()
+    T.log.addHandler(cap)
+    _was = T.log.level
+    T.log.setLevel(logging.INFO)
+    try:
+        stop = T.TeeAgent._copy_stop_policy(rig, Blind([ON_TEE]),
+                                            timeout, 0.5)
+        t0 = time.time()
+        reason = None
+        for i in range(int(seconds / 0.5) + 1):
+            rig.clock = t0 + i * 0.5
+            reason = stop(t0 + i * 0.5)
+            if reason:
+                break
+    finally:
+        T.log.removeHandler(cap)
+        T.log.setLevel(_was)
+    return reason, stop.stats, cap.lines
+
+
+_r, _st, _log = run_stale(40.0)
+ok_("a clip is NOT ended off a stale frame",
+    _r is None,
+    "40s-old frame and the detector seeing nobody in it — that is a "
+    "camera that stopped delivering, not a tee that emptied")
+ok_("...and the stale polls are counted, not silently swallowed",
+    _st["stale"] > 0 and _st["oldest_frame_age"] >= 39.0, _st)
+ok_("...and none of them are filed as the detector seeing nobody",
+    _st["empty"] == 0 and _st["since_seen"] == 0,
+    "empty=%r since=%r — a frame nobody could have been in is not "
+    "evidence that nobody was there"
+    % (_st["empty"], _st["since_seen"]))
+_warns = sum(1 for m in _log if "not delivering" in m)
+ok_("...and it says so out loud when it starts",
+    _warns >= 1, "a camera that stopped delivering must not be silent")
+ok_("...without one line per poll",
+    _warns <= max(2, _st["stale"] // 20),
+    "%d warnings from %d stale polls — a down camera is worth "
+    "repeating occasionally, not every %.1fs"
+    % (_warns, _st["stale"], 0.5))
+
+# A FRESH frame with nobody in it still ends the clip. The guard must
+# not become a way for a dead tee to hold a recording open for ever.
+_r2, _st2, _ = run_stale(0.0)
+ok_("a FRESH frame with nobody in it still ends the clip",
+    _r2 == "no_person" and _st2["stale"] == 0,
+    "the guard is for a camera that stopped, not a licence to record "
+    "an empty tee indefinitely")
+
+# And the threshold is loose enough that normal jitter never trips it.
+ok_("a frame one detection period old is not stale",
+    run_stale(0.5)[0] == "no_person",
+    "a delivering capture is always within a poll or two and must "
+    "not be read as a dropout")
 
 print()
 print("FAIL: %d" % len(FAIL) if FAIL else "all ok")

@@ -119,7 +119,7 @@ class _Frame:
 
 class _Buf:
     def snapshot(self):
-        return [(0.0, _Frame())]
+        return [(self.clock, _Frame())]
 
 
 class _Det:
@@ -157,6 +157,7 @@ def drive(where, *, seconds=20.0, timeout=12.0, period=0.5, pad=None):
     base = time.time()
     t = 0.0
     while t < seconds:
+        r.buffer.clock = base + t
         why = stop(base + t)
         if why:
             return t, why, r, stop.stats

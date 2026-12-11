@@ -103,11 +103,11 @@ class Rig:
         self._last_height = 0.0
         self._person_seen_at = []
         self.buffer = self
-        self._frames = [(time.time(), _Frame())]
+        self.clock = time.time()
         self._zone_of = T.TeeAgent._zone_of.__get__(self)
 
     def snapshot(self):
-        return self._frames
+        return [(self.clock, _Frame())]
 
 
 def run(people, seconds=30.0, timeout=12.0, detector=Crowd, zones=ZONE):
@@ -117,6 +117,7 @@ def run(people, seconds=30.0, timeout=12.0, detector=Crowd, zones=ZONE):
     stop = T.TeeAgent._copy_stop_policy(rig, detector(people), timeout, 0.5)
     t0 = time.time()
     for i in range(int(seconds / 0.5) + 1):
+        rig.clock = t0 + i * 0.5
         r = stop(t0 + i * 0.5)
         if r:
             return r, stop.stats, rig

@@ -2481,6 +2481,10 @@ class TeeAgent:
         it is in the decode loop — the engine ticks faster than that so
         it can notice the agent shutting down promptly.
         """
+        # HOW OLD A FRAME MAY BE and still be evidence about now.
+        # Ten detection periods: a delivering capture is always within
+        # one or two, so this only fires on a feed that has stopped.
+        _stale_after = max(2.0, float(det_period) * 10.0)
         state = {"last_seen": time.time(), "next_detect": 0.0,
                  "polls": 0, "in_roi": 0, "no_frames": 0,
                  # Seen on the deck but not on a tee: the sightings
@@ -2518,7 +2522,10 @@ class TeeAgent:
                  # Guessing between those two cost a round of "is it
                  # movement related?" with nothing to answer it.
                  "since_seen": 0, "empty": 0, "outside": 0,
-                 "last_people": 0}
+                 "last_people": 0,
+                 # Polls that looked at a frame too old to be evidence
+                 # about now. See the staleness guard below.
+                 "stale": 0, "oldest_frame_age": 0.0}
 
         def _stop(now: float):
             if now < state["next_detect"]:
@@ -2530,6 +2537,47 @@ class TeeAgent:
                 state["no_frames"] += 1
                 # No frames is not "nobody is there" — it is a camera
                 # problem, and ending the clip early would hide it.
+                return None
+            # ── NOR IS A FRAME FROM HALF A MINUTE AGO ──────────────
+            #
+            # The line above has the right instinct and stops one step
+            # short. An empty buffer is a camera problem; a buffer
+            # whose NEWEST frame is old is the same camera problem
+            # with the last picture still sitting in it, and this read
+            # that picture as the current state of the tee.
+            #
+            # #2283 is what that costs: a single golfer on the tee,
+            # 43 consecutive polls of "THE DETECTOR SAW NOBODY AT
+            # ALL", no_frames 0 throughout, and the clip's own last
+            # frame showing him mid-swing. Those are only all true if
+            # the detector and the recording were looking at
+            # different frames. This rig drops video -- that clip's
+            # card says the camera was not recording through parts of
+            # it -- and the capture thread that fills this buffer
+            # reads the same camera as the segment ring.
+            #
+            # The frame carries its own timestamp and the buffer
+            # offers `latest_ts()`; neither was ever read here.
+            try:
+                _age = now - float(snap[-1][0])
+            except (TypeError, ValueError, IndexError):
+                _age = 0.0
+            if _age > _stale_after:
+                state["stale"] += 1
+                state["oldest_frame_age"] = max(
+                    state["oldest_frame_age"], _age)
+                # Said once when it starts, then occasionally while it
+                # lasts -- a camera that is still down is worth
+                # repeating, five seconds apart is not.
+                if state["stale"] == 1 or state["stale"] % 100 == 0:
+                    log.warning(
+                        "tee keep-alive: the newest buffered frame is "
+                        "%.1fs old (over %.1fs) — the capture is not "
+                        "delivering, so this is a camera problem and "
+                        "not an empty tee. Holding the clip open; %d "
+                        "poll(s) like this so far.",
+                        _age, _stale_after, state["stale"],
+                    )
                 return None
             # LENIENT, AS THE DECODE LOOP'S KEEP-ALIVE ALREADY IS.
             # Starting the clip was gated by the STRICT trigger
@@ -2727,10 +2775,12 @@ class TeeAgent:
                     "tee clip ending: nobody on a tee or deck for %.1fs, "
                     "%d polls since the last sighting. %s "
                     "Over the clip: %d polls, %d on a tee, %d on the "
-                    "deck, %d with no frames. detector=%s",
+                    "deck, %d with no frames, %d on a stale one "
+                    "(oldest %.1fs). detector=%s",
                     no_person_timeout, state["since_seen"], _why,
                     state["polls"], state["in_roi"], state["on_deck"],
-                    state["no_frames"], type(detector).__name__,
+                    state["no_frames"], state["stale"],
+                    state["oldest_frame_age"], type(detector).__name__,
                 )
                 return "no_person"
             return None
