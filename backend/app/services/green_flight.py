@@ -236,10 +236,31 @@ _REST_LIFE_FRAMES = 10
 # IN FRAMES, NOT IN PIXELS. "Near the edge" cannot tell a ball going
 # out through it from a ball rolling to a stop beside it -- measured
 # on a chain decelerating to rest 25px off the bottom, a margin in
-# pixels called it an exit and walked it out of shot. How long until
-# it is gone answers both at once: 25px at 4.7px/frame is five frames
-# and it is slowing; 35px at 59px/frame is less than one.
-COMET_EXIT_FRAMES_TO_EDGE = 3.0
+# pixels called it an exit and walked it out of shot.
+#
+# AND THE NUMBER WAS FITTED TO THE WRONG SHOT. It was 3.0, calibrated
+# on a fixture whose ball was crossing 59 px/frame. A real measured
+# descent runs about 9.4, and at that speed a last point 30px short of
+# the edge is 5.7 frames from leaving -- so #2274 rested, and so did
+# everything slower than about 21 px/frame. The bound only ever fired
+# for the one synthetic shape it was written against.
+#
+# Ten frames covers a sixth of a second of any plausible descent. What
+# stops that letting a LANDING through is no longer this number; see
+# COMET_EXIT_KEEP_SPEED.
+COMET_EXIT_FRAMES_TO_EDGE = 10.0
+
+# HOW MUCH OF ITS OWN SPEED THE BALL MUST STILL HAVE.
+#
+# The real difference between the two cases was never distance and was
+# only ever partly time: a ball that is landing SHEDS SPEED and a ball
+# that is leaving does not. Measured across the fixtures: rolling to a
+# stop keeps 0.21 of its earlier speed, settling onto the green 0.40,
+# while the shots that genuinely leave keep 0.68, 0.76 and 1.00.
+#
+# With this doing the separating, the frame bound above is free to be
+# generous enough for a slow descent, which is what #2274 needed.
+COMET_EXIT_KEEP_SPEED = 0.55
 
 # A stop so a near-stationary last point cannot be walked out one
 # pixel at a time if the rule above is ever loosened.
@@ -262,6 +283,33 @@ def _frames_to_edge(x, y, vx, vy, W, H):
         ts.append((0.0 - y) / vy)
     ts = [t for t in ts if t >= 0.0]
     return min(ts) if ts else None
+
+
+def _still_flying(by_frame) -> bool:
+    """Is the ball holding its speed, or shedding it to a stop?
+
+    A chain that is landing decelerates hard over its last few points;
+    one that is on its way out of the picture does not. Compared
+    against the SAME chain rather than a px/frame threshold, because
+    how fast a ball crosses this camera depends entirely on where it
+    is and the lens, and the two cases are told apart by the shape of
+    the number rather than its size.
+
+    True where there is nothing to compare against: two or three
+    points is a position and a direction, and no evidence of
+    stopping is not evidence of stopping.
+    """
+    fs = sorted(by_frame)
+    if len(fs) < 5:
+        return True
+    _end = _end_heading({f: by_frame[f] for f in fs[-3:]})
+    _earlier = _end_heading({f: by_frame[f] for f in fs[:3]})
+    if _end is None or _earlier is None:
+        return True
+    _was = math.hypot(*_earlier)
+    if _was <= 0:
+        return True
+    return (math.hypot(*_end) / _was) >= COMET_EXIT_KEEP_SPEED
 
 
 def _end_heading(by_frame, n: int = 3):
@@ -308,7 +356,28 @@ def _rest_or_exit(by_frame, W, H, r):
     x, y = rest_xy
     _t = _frames_to_edge(x, y, vx, vy, W, H)
     if _t is None or _t > COMET_EXIT_FRAMES_TO_EDGE:
+        log.info(
+            "comet: the ball rests at (%.0f,%.0f) — %s from leaving the "
+            "%dx%d frame at %.1f px/frame",
+            x, y,
+            "it is not heading out" if _t is None
+            else "%.1f frames" % _t, W, H, math.hypot(vx, vy),
+        )
         return by_frame, last_f, rest_xy
+    if not _still_flying(by_frame):
+        log.info(
+            "comet: the ball rests at (%.0f,%.0f) — %.1f frames from the "
+            "edge but it is SHEDDING SPEED, which is a ball settling "
+            "beside the edge rather than one going out through it",
+            x, y, _t,
+        )
+        return by_frame, last_f, rest_xy
+    log.info(
+        "comet: the ball LEAVES the frame — (%.0f,%.0f) is %.1f frames "
+        "from the edge at %.1f px/frame and it is still carrying its "
+        "speed, so it is carried out rather than parked there",
+        x, y, _t, math.hypot(vx, vy),
+    )
     carried = dict(by_frame)
     f = last_f
     for _ in range(int(COMET_EXIT_MAX_FRAMES)):

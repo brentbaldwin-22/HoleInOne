@@ -118,9 +118,56 @@ ok_("...and over five it really would look faster",
     "%.1f vs %.1f px/frame" % (math.hypot(*_fast), math.hypot(*_slow)))
 
 # ── BOUNDS ────────────────────────────────────────────────────────
-ok_("frames-to-edge is the rule, and it is small",
-    0 < GF.COMET_EXIT_FRAMES_TO_EDGE <= 5,
-    GF.COMET_EXIT_FRAMES_TO_EDGE)
+# ── #2274: THE BOUND WAS FITTED TO THE WRONG SHOT ─────────────────
+#
+# It was 3 frames, calibrated on a fixture whose ball crossed 59
+# px/frame. A real measured descent runs about 9.4, and at that speed
+# a last point 30px short of the edge is 5.7 frames from leaving — so
+# it rested, and so did everything slower than about 21 px/frame. The
+# rule was right and the number only ever fired for the one synthetic
+# shape it was written against.
+#
+# The bound is generous now and COMET_EXIT_KEEP_SPEED does the
+# separating, which is what should have been doing it all along.
+def _steady(end, spd, n=5, fx=0.56, fy=0.83):
+    return [(end[0] - spd * fx * k, end[1] - spd * fy * k)
+            for k in range(n - 1, -1, -1)]
+
+
+for _spd in (6.0, 9.4, 15.0, 21.4):
+    _o, _lf, _rest, _ = run(_steady((1890, 502), _spd))
+    ok_("#2274 at %.1f px/frame leaves the frame" % _spd,
+        _rest is None,
+        "a descent this speed 30px from the edge takes %.1f frames to "
+        "get out; a 3-frame bound only ever fired above about 21"
+        % (30.0 / _spd))
+
+ok_("the frame bound is generous enough for a slow descent",
+    GF.COMET_EXIT_FRAMES_TO_EDGE >= 6,
+    "%r — 30px at 6 px/frame is 5 frames and that is a real shot"
+    % (GF.COMET_EXIT_FRAMES_TO_EDGE,))
+ok_("...and the speed it must keep is what separates the two cases",
+    0 < GF.COMET_EXIT_KEEP_SPEED < 1,
+    GF.COMET_EXIT_KEEP_SPEED)
+
+# AND THE ROLLING BALL IS NOW HELD BACK BY SPEED, NOT BY DISTANCE.
+# Its frames-to-edge is INSIDE the bound; what stops it is that it is
+# shedding speed. If this ever starts passing on the frame bound
+# alone, the two rules have stopped being independent.
+_v = GF._end_heading({100 + i: p for i, p in enumerate(ROLLS_TO_A_STOP)})
+_t = GF._frames_to_edge(1140.0, 1055.0, _v[0], _v[1], W, H)
+ok_("the rolling ball is inside the frame bound and still rests",
+    _t <= GF.COMET_EXIT_FRAMES_TO_EDGE and _rest3 == (1140.0, 1055.0),
+    "%.1f frames from the edge, bound %r" % (_t, GF.COMET_EXIT_FRAMES_TO_EDGE))
+ok_("...because it has shed its speed",
+    not GF._still_flying({100 + i: p for i, p in enumerate(ROLLS_TO_A_STOP)}))
+ok_("...while the ones that leave have kept theirs",
+    GF._still_flying({100 + i: p for i, p in enumerate(OUT_THE_SIDE)})
+    and GF._still_flying({100 + i: p for i, p in enumerate(STILL_FALLING)}))
+ok_("a chain too short to show deceleration is given the benefit",
+    GF._still_flying({1: (0.0, 0.0), 2: (10.0, 10.0)}),
+    "two points are a position and a direction, and no evidence of "
+    "stopping is not evidence of stopping")
 ok_("the carry is stopped whatever the heading does",
     GF.COMET_EXIT_MAX_FRAMES <= 20, GF.COMET_EXIT_MAX_FRAMES)
 
