@@ -237,6 +237,10 @@ const _noA = greenArcFrames({
 const _withA = greenArcFrames({
   from: { x: 1168, y: 556 }, to: ACCEL[0], apex: { x: 900, y: -400 },
   fps: 60, seconds: 4.3, keepSeconds: 1.0, speed: AV, accel: AA, frameLo: 0 });
+// ON `wantedPx`, WHICH IS WHAT THE MODEL ASKED FOR. `reachedPx` is
+// what the arc could give it, and both of these shapes are now held
+// back to the same crest -- so comparing those would be comparing the
+// bound with itself and would pass whatever the model did.
 ok_("knowing the ball was slower shortens the reach a lot",
     _withA.reachedPx < _noA.reachedPx * 0.6,
     `${_withA.reachedPx}px against ${_noA.reachedPx}px — the whole fault `
@@ -470,16 +474,63 @@ ok_("...and never outruns the ball it is drawing",
     `fastest drawn step ${Math.max(..._step).toFixed(1)} px/frame `
     + `against a ball doing ${_V} at its quickest`);
 
-// SAME REACH, SAME FRAMES. This is a pacing fix and nothing else: the
-// operator still gets the arc they asked for, over the seconds they
-// asked for. If either of these moved, the fix changed what is drawn
-// and not merely when.
-ok_("the comet still covers the arc it did, over the frames it did",
-    _arc.frames.length === 45 && Math.abs(_arc.reachedPx - 299) <= 2,
-    `${_arc.frames.length} frames reaching ${_arc.reachedPx}px; `
-    + "want 45 and 299");
-ok_("...and still starts where the walk back said it starts",
-    _arc.frames[0] === 5009 - 45 && _arc.pacedBy === "the measured descent");
+// HELD BACK TO THE DESCENT. This shape climbs 120px past its crest
+// before the ball's frames are used up, so the reach stops at the
+// crest and the frames come down to what the ball needs for what is
+// left. It still starts `n` before the join and is still paced on the
+// measurement.
+ok_("the comet is held back to the arc's own descent",
+    _arc.cappedAtApex === true && _arc.reachedPx < _arc.wantedPx,
+    `reached ${_arc.reachedPx}px of the ${_arc.wantedPx}px the ball `
+    + "wanted");
+ok_("...over the frames the ball needs for it, not the full keep",
+    _arc.frames.length < 45 && _arc.frames.length >= 12,
+    `${_arc.frames.length} frames`);
+ok_("...starting that many before the join, paced on the measurement",
+    _arc.frames[0] === 5009 - _arc.frames.length
+    && /measured descent/.test(_arc.pacedBy));
+
+// ── #2223: THE ENTIRE BALL FLIGHT IN UNDER A SECOND ──────────────
+//
+// A shot played toward the camera. The arc is short on screen -- the
+// ball is coming at you -- and the measured descent arrives fast, so
+// `n` frames of that speed reached back past the apex, past the tee
+// spot, past the whole thing. The comet left the golfer, climbed,
+// crested and landed inside three quarters of a second: "the descent
+// comet is still showing the entire ball flight in 1s or less."
+//
+// Worse the faster the ball: the old code then CUT the frames to what
+// the arc could feed, so 32 px/frame played the whole flight in 27.
+const T2223 = { from: { x: 1135, y: 630 },
+                to: { x: 1030, y: 820, frame: 5009 },
+                apex: { x: 1120, y: 330 } };
+const _two = (v) => greenArcFrames({
+  ...T2223, fps: 60, seconds: 4.3, keepSeconds: 0.75,
+  speed: v, accel: 0.12, frameLo: 4800,
+});
+for (const v of [20, 32]) {
+  const r = _two(v);
+  const first = r.points[r.frames[0]];
+  ok_(`#2223 at ${v} px/frame: the comet does not start at the tee spot`,
+      r.cappedAtApex === true
+      && Math.hypot(first.x - T2223.from.x, first.y - T2223.from.y) > 150,
+      `starts ${Math.round(Math.hypot(first.x - T2223.from.x,
+                                      first.y - T2223.from.y))}px from `
+      + "the golfer; the whole complaint is a comet that flies out of him");
+  ok_(`  ...and only ever falls`,
+      r.frames.every((f, i) => i === 0
+        || r.points[f].y >= r.points[r.frames[i - 1]].y - 2),
+      "a descent comet that climbs is showing the flight twice — the "
+      + "tee view already drew that half");
+  ok_(`  ...and is not cut shorter the faster the ball arrives`,
+      r.frames.length >= 12,
+      `${r.frames.length} frames; cutting the frames when the arc runs `
+      + "short gives the one case with too much ground to cover the "
+      + "least time to cover it in");
+}
+ok_("#2223: a slow arrival on the same arc is left alone",
+    _two(9.4).cappedAtApex !== true && _two(9.4).frames.length === 45,
+    "the cap is for a reach that overran, not for every shot");
 
 // AND THE TABLE IS WHAT PLACES THEM, not a second copy of the walk.
 const ARC_SRC = readFileSync(

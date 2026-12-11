@@ -125,6 +125,24 @@ export function descentAccel(points, minPoints = 6) {
 // the chain is too short to read a speed from, this is all there is.
 export const MAX_DRAWN_DESCENT_SEC = 1.0;
 
+// HOW MUCH OF A DRAWN ARC HAS TO BE DESCENT before the comet is held
+// back to it.
+//
+// Measured against the ARC and not against the ball, which is the
+// whole point: a faster measured descent reaches further back, so a
+// threshold in ball-frames would raise itself exactly when the
+// overrun is worst and switch the cap off on the shots that need it.
+// The question "does this arc have a descent of its own" is a
+// question about the arc.
+//
+// #2175's is a 287px near-straight run up to a join the ball was
+// first seen close to the top of its flight at: 29px of it is below
+// the crest, 10%, and there is no descent there to hold anything
+// back to. #2223's is a 816px arc with 507px below the crest, 62% --
+// it climbs, crests and falls, and drawing all of it is the entire
+// ball flight in under a second.
+export const APEX_CAP_MIN_SHARE = 0.15;
+
 // THE CURVE: a quadratic through the apex handle.
 //
 // Lifted from the tee side unchanged, deliberately. A quadratic
@@ -286,7 +304,31 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
   // The distance->t table and the slowing model, filled in by the
   // paced branch and read by the emit loop below. Null when there is
   // no measured speed to pace against.
-  let backT = null, backD = null, speedBack = null;
+  let backT = null, backD = null, speedBack = null, wantPx = 0;
+  // ── A DESCENT COMET DOES NOT CLIMB ─────────────────────────────
+  //
+  // The walk back had ONE bound, the ball's speed, and nothing in it
+  // said how much DESCENT there is to walk back through. On a shot
+  // played toward the camera the arc is short on screen -- the ball
+  // is coming at you, so it covers little picture -- while the
+  // measured descent arrives fast, and `n` frames of that speed reach
+  // back past the apex, past the tee spot, past the whole thing.
+  // #2223: the comet left the tee, climbed, crested and landed inside
+  // three quarters of a second. "the descent comet is still showing
+  // the entire ball flight in 1s or less."
+  //
+  // So the reach stops at the arc's own highest point. Above it the
+  // ball is CLIMBING, which is not a descent and is not this camera's
+  // to show -- the tee view already drew that half, and a green comet
+  // that flies up out of the golfer and over is showing the same
+  // flight twice.
+  //
+  // Found rather than assumed: the apex HANDLE sits on the curve at
+  // t = 0.5, but the curve's topmost point only lands there when the
+  // two ends are level, and a tee spot well above or below the join
+  // moves it. So the walk below watches `y` and stops where it turns.
+  const tClock = (keep > 0 && secs > 0)
+    ? Math.max(0, Math.min(1, 1 - keep / secs)) : 0;
   if (v > 0) {
     // HOW FAR BACK `n` FRAMES OF BALL REACHES. Walked rather than
     // solved: a quadratic's arc length has no closed form worth
@@ -304,11 +346,10 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
     // answer than a slow one.
     const a = Number(accel) > 0 ? Number(accel) : 0;
     speedBack = (k) => Math.max(v * 0.35, v - a * k);
-    let want = 0;
-    for (let k = 1; k <= n; k += 1) want += speedBack(k);
+    for (let k = 1; k <= n; k += 1) wantPx += speedBack(k);
     // THE WHOLE WALK IS KEPT, not just the frame it ended on.
     //
-    // `want` sized the reach from the ball's own slowing; the points
+    // `wantPx` sized the reach from the ball's own slowing; the points
     // were then stepped LINEARLY in `t`, which is a different motion
     // altogether. A quadratic Bezier covers ground fastest near its
     // ends in a uniform `t`, so the drawn comet came out fast-slow-
@@ -325,6 +366,10 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
     tFrom = 0;
     backT = [1];
     backD = [0];
+    // The highest the curve has got so far, walking back from the
+    // join. A couple of pixels of slack so the turn is the curve's
+    // and not a rounding step in the sampling.
+    let minY = prev.y, tApex = null, dApex = 0;
     for (let i = 1; i <= STEPS; i += 1) {
       const t = 1 - i / STEPS;
       const q = arcAt(from, to, peak, t);
@@ -332,34 +377,101 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
       prev = q;
       backT.push(t);
       backD.push(acc);
-      if (acc >= want) { tFrom = t; break; }
+      // NOTED, NOT STOPPED ON. The table has to keep going past the
+      // turn: the cap only applies when the descent below it is worth
+      // showing, and where it is not the walk still needs the rest of
+      // the curve to measure against.
+      // NOTED, NOT STOPPED ON -- and the walk runs the WHOLE curve
+      // rather than stopping at the reach, because the cap below is
+      // judged against the arc's total length and a table that ended
+      // early could not measure it.
+      if (q.y < minY) minY = q.y;
+      else if (q.y > minY + 2 && tApex === null) { tApex = t; dApex = acc; }
+      if (acc >= wantPx && tFrom === 0) tFrom = t;
     }
+    if (acc < wantPx) tFrom = 0;
+    const totalPx = acc;
     out.pacedBy = "the measured descent";
-    out.reachedPx = Math.round(Math.min(acc, want));
-    // RAN OUT OF CURVE. The whole arc is shorter than `n` frames of
-    // ball, so the drawing starts at the tee spot and takes fewer
-    // frames than asked -- said, not silently stretched back to `n`,
-    // because stretching is the fault this whole block removes.
-    if (acc < want) {
+    // ONLY WHERE THE CAP LEAVES A DESCENT WORTH SHOWING.
+    //
+    // Some drawn arcs barely turn over at all. #2175's is a 287px
+    // near-straight run from the tee spot up to a join the ball was
+    // first seen at, close to the top of its flight: the curve does
+    // crest, 29px before the join, and capping there would trade a
+    // picture with too much flight in it for a two-frame flicker --
+    // worse, and for the sake of a hook nobody can see.
+    //
+    // The cap is for the arc that visibly climbs, crests and falls,
+    // which is the one the complaint was about. Below a tenth of a
+    // second of descent there is no such shape and the arc is drawn
+    // as it was.
+    if (tApex !== null && totalPx > 0
+        && dApex >= totalPx * APEX_CAP_MIN_SHARE
+        // ONLY EVER SHORTENS IT. A larger `t` is nearer the join, so
+        // the cap applies exactly when the ball reached back PAST the
+        // crest; on a ball that stopped short of it this would have
+        // pulled the start further back and drawn MORE flight, which
+        // is the fault, not the fix.
+        && tApex > tFrom) {
+      // THE BALL WANTED MORE DESCENT THAN THERE IS. Everything past
+      // here is the climb, and it is not this camera's to draw.
+      tFrom = tApex;
+      out.cappedAtApex = true;
+      out.pacedBy = "the measured descent, back to the arc's apex — "
+        + "past that the ball is climbing, which the tee view drew";
+    } else if (tFrom === 0) {
+      // RAN OUT OF CURVE: the whole arc is shorter than `n` frames of
+      // ball, and it never turned over -- a drawn flight that only
+      // ever falls. This used to CUT `n` to the frames the arc could
+      // feed at that speed, which is the wrong direction: it took the
+      // one case where the drawing already covers too much ground and
+      // gave it LESS time to do it in. #2223 at 32 px/frame came out
+      // as the entire flight in 27 frames, 0.45s. The frames the
+      // operator asked for are kept and the arc is paced to fill them.
       tFrom = 0;
-      // Re-derived against the same slowing model, not against `v`.
-      let _k = 0, _run = 0;
-      while (_k < n && _run < acc) {
-        _k += 1;
-        _run += Math.max(v * 0.35, v - a * _k);
-      }
-      n = Math.max(2, Math.min(n, _k || 2));
       out.ranOutOfCurve = true;
     }
+
   } else {
     // NOTHING TO PACE AGAINST. One plotted point is a position, not a
     // speed, so this keeps the old reading -- a share of the flight --
     // now bounded, which it never was.
-    tFrom = keep > 0 ? Math.max(0, Math.min(1, 1 - keep / secs)) : 0;
+    tFrom = tClock;
     out.pacedBy = "the clock (no measured descent to read a speed from)";
   }
   out.tFrom = tFrom;
 
+  const distAt = (t) => {
+    if (!backT || backT.length < 2) return 0;
+    for (let j = 1; j < backT.length; j += 1) {
+      if (backT[j] <= t) {
+        const t0 = backT[j - 1], t1 = backT[j];
+        const w = t0 > t1 ? (t0 - t) / (t0 - t1) : 0;
+        return backD[j - 1] + w * (backD[j] - backD[j - 1]);
+      }
+    }
+    return backD[backD.length - 1];
+  };
+  const availPx = speedBack ? distAt(tFrom) : 0;
+  // ── WHERE THE ARC LIMITS THE REACH, THE BALL SETS THE FRAMES ───
+  //
+  // Two ways the arc can stop the walk back short of `n` frames of
+  // ball: the cap at the apex, and simply running out of curve. Both
+  // mean the same thing -- there is less to draw than the operator
+  // asked to see -- and `keep` is an upper bound on how much descent
+  // to show, not an instruction to stretch whatever there is across
+  // it. Spreading a short arc over the full three quarters of a
+  // second draws it slower than the measurement it joins, which is
+  // the crawl-then-jump that pacing by the ball removed.
+  //
+  // So the frames come back down to what the ball needs for the reach
+  // that exists. Never UP: the operator's keep is still the ceiling.
+  if ((out.cappedAtApex || out.ranOutOfCurve)
+      && speedBack && availPx > 0) {
+    let _k = 0, _run = 0;
+    while (_k < n && _run < availPx) { _k += 1; _run += speedBack(_k); }
+    n = Math.max(2, Math.min(n, _k || 2));
+  }
   const firstKept = to.frame - n;
   out.keptFrom = firstKept;
   out.drewFrom = startFrame;
@@ -379,10 +491,32 @@ export function greenArcFrames({ from, to, apex, fps, seconds,
     }
     return backT[backT.length - 1];
   };
+  // DOES THE BALL STILL FIT THE ARC, over the frames there now are?
+  //
+  // Re-asked against the CURRENT `n`, which the apex cap above may
+  // have brought down -- sizing this against the `n` that was asked
+  // for would shrink the frames and then shrink the distance again,
+  // and the comet comes out short at both ends.
+  //
+  // It only ever bites on an arc that never turned over: there the
+  // reach is the whole curve and the ball would have run off the end
+  // of it. Scaled rather than re-shaped, so the ball still
+  // accelerates into the join, across the ground there is.
+  let needPx = 0;
+  for (let k = 1; k <= n; k += 1) needPx += speedBack ? speedBack(k) : 0;
+  const fit = (speedBack && needPx > 0)
+    ? Math.min(1, availPx / needPx) : 1;
+  // WHAT THE BALL ASKED FOR, beside what the arc could give it. They
+  // were one number while nothing could cap the reach; now the arc
+  // can, and a single field would have hidden the model that sized
+  // the walk back behind the bound that trimmed it.
+  out.wantedPx = Math.round(wantPx);
+  out.reachedPx = Math.round(availPx);
+  out.fitToCurve = Math.round(fit * 1000) / 1000;
   let back = 0;
   const backs = [0];
   for (let k = 1; k <= n; k += 1) {
-    back += speedBack ? speedBack(k) : 0;
+    back += speedBack ? speedBack(k) * fit : 0;
     backs.push(back);
   }
   for (let i = 0; i < n; i += 1) {
