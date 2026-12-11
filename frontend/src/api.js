@@ -205,6 +205,18 @@ export const api = {
       `/api/broadcast/shared/${encodeURIComponent(token)}/playlist?limit=${limit}`,
       { auth: false },
     ),
+  // ── A CHANNEL AS ONE VIDEO ────────────────────────────────────
+  // Playing a channel clip by clip means a new `src` per swing, and
+  // iOS throws up its player controls on every media load -- over
+  // the picture, once per swing, for anyone watching full screen on
+  // a phone. One file is one load. `reel: null` comes back when the
+  // channel cannot be joined, and the caller plays the playlist.
+  sharedChannelReel: (token) =>
+    request(`/api/broadcast/shared/${encodeURIComponent(token)}/reel`,
+            { auth: false }),
+  broadcastChannelReel: (key) =>
+    request(`/api/broadcast/channels/${encodeURIComponent(key)}/reel`,
+            { auth: false }),
   broadcastChannelPlaylist: (key, limit = 200) =>
     request(`/api/broadcast/channels/${encodeURIComponent(key)}/playlist?limit=${limit}`, {
       auth: false,

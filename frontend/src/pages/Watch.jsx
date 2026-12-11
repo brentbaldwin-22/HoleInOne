@@ -59,6 +59,28 @@ export default function Watch() {
   // is underneath is already full-bleed rather than a band on a page,
   // and the next clip asks for the player again as soon as it has
   // loaded. Done on iOS's player, or the button, ends both.
+  // ── THE CHANNEL AS ONE VIDEO ──────────────────────────────────────
+  //
+  // THE INTERRUPTION THIS REMOVES. Playing a channel clip by clip
+  // meant a new `src` per swing, and iOS raises its own player
+  // controls -- pause, volume, scrubber -- on EVERY media load. In
+  // full screen on a phone that is the controls thrown over the
+  // picture once per swing, and the page cannot talk it out of them:
+  // they answer the load. One joined file is one load, so they come
+  // up once, auto-hide and stay gone, and the loop is a silent seek
+  // back to zero rather than another load.
+  //
+  // `reel.clips` carries the same per-swing payload the playlist does
+  // with `start_sec` added, so the caption still changes with the
+  // swing -- read off the clock instead of off which file is playing,
+  // which is the only thing joining them costs.
+  //
+  // NULL MEANS PLAY THE LIST. Too few clips to join, or an ffmpeg
+  // that would not join them, and everything below falls back to what
+  // it did before rather than showing an error for something the
+  // viewer never asked for by name.
+  const [reel, setReel] = useState(null);
+  const [reelAt, setReelAt] = useState(0);
   const [filled, setFilled] = useState(false);
   // WANTED, NOT IN IT. iOS can refuse -- `webkitEnterFullscreen` wants
   // a loaded video and generally a user gesture -- so this records the
@@ -261,11 +283,75 @@ export default function Watch() {
   // Initial pull + grab leaderboard data for slate frames.
   useEffect(() => {
     playlistRef.current = { clips: [], idx: -1 };
-    next();
+    setReel(null);
+    setReelAt(0);
+    let dead = false;
+    // ── THE JOINED ONE FIRST, THE LIST AS THE FALLBACK ──────────────
+    //
+    // Only a channel can be joined; the near-live picker hands out one
+    // unseen swing at a time and has no list to join. A reel is built
+    // on the server the first time it is asked for, so this can take a
+    // few seconds on a cold channel -- `next()` is not started in the
+    // meantime, because starting both would play the first swing
+    // twice, once from each.
+    if (channel) {
+      (shareToken ? api.sharedChannelReel(shareToken)
+                  : api.broadcastChannelReel(channel))
+        .then((data) => {
+          if (dead) return;
+          if (data?.reel && (data.clips || []).length) {
+            setChannelInfo({ label: data.label,
+                             count: (data.clips || []).length });
+            setReel(data);
+            return;
+          }
+          next();
+        })
+        .catch(() => { if (!dead) next(); });
+    } else {
+      next();
+    }
     api.contests().then(setContests).catch(() => {});
-    return () => clearTimeout(advanceTimer.current);
+    return () => { dead = true; clearTimeout(advanceTimer.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [courseId, channel]);
+  }, [courseId, channel, shareToken]);
+
+  // WHICH SWING IS ON SCREEN, read off the clock. The last one whose
+  // start has passed; `start_sec` is ascending, so a walk from the end
+  // is the whole search.
+  function reelClipAt(t) {
+    const cs = reel?.clips || [];
+    for (let i = cs.length - 1; i >= 0; i -= 1) {
+      if (t + 0.001 >= cs[i].start_sec) return cs[i];
+    }
+    return cs[0] || null;
+  }
+
+  // ── THE REEL CAN GO AWAY UNDER A PLAYING SCREEN ───────────────────
+  //
+  // It is derived, and the headroom sweep throws reels out FIRST
+  // precisely because they are cheap to rebuild -- so a clubhouse
+  // screen that has been looping for a day can have its file deleted
+  // mid-playback and get a 404 on the next range request. Sending
+  // that to the shared error handler was not enough: it would start
+  // the clip-by-clip path while this component kept rendering the
+  // dead reel, and the screen would sit black for good. Dropping the
+  // reel is what lets the fallback actually show.
+  function onReelError() {
+    setReel(null);
+    setReelAt(0);
+    next();
+  }
+
+  function onReelTime(e) {
+    const t = e.target.currentTime || 0;
+    // STATE ONLY WHEN THE SWING CHANGES. `timeupdate` fires several
+    // times a second and re-rendering the page that often would be
+    // paid for in dropped frames on a clubhouse screen.
+    const now = reelClipAt(t);
+    const was = reelClipAt(reelAt);
+    if (now !== was || Math.abs(t - reelAt) > 30) setReelAt(t);
+  }
 
   // Slate frames advance themselves on a timer.
   useEffect(() => {
@@ -324,7 +410,37 @@ export default function Watch() {
           </div>
         )}
 
-        {item?.kind === "swing" && (
+        {/* ── THE JOINED CHANNEL ──────────────────────────────────
+            ONE `src`, SET ONCE, AND `loop`. Never reassigned while
+            the page is up, which is the entire point: iOS raises its
+            player controls on a media load, so a channel that loads
+            once shows them once. `loop` is a seek back to zero, not
+            a load, so the wrap is silent too.
+
+            NO `onEnded`. With `loop` it never fires, and the loop
+            needs no help -- the clip-by-clip path below is what
+            advances by hand, and only one of the two renders. */}
+        {reel && (
+          <>
+            <video
+              ref={videoRef}
+              src={reel.reel}
+              poster={reel.clips[0]?.thumbnail_url || undefined}
+              autoPlay
+              loop
+              playsInline
+              muted /* required for autoplay on most browsers */
+              x-webkit-airplay="allow"
+              onTimeUpdate={onReelTime}
+              onLoadedMetadata={onLoadedMetadata}
+              onError={onReelError}
+              className="watch-video"
+            />
+            {reelClipAt(reelAt) && <ClipOverlay item={reelClipAt(reelAt)} />}
+          </>
+        )}
+
+        {!reel && item?.kind === "swing" && (
           <>
             <video
               ref={videoRef}

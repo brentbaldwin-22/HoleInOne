@@ -37,12 +37,23 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'watchfs-'));
 const CLIP = path.join(TMP, 'clip.mp4');
 execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
   'testsrc=size=640x360:rate=15:duration=6', '-pix_fmt', 'yuv420p', CLIP]);
+// A joined channel: two swings in one file, the second starting at 3s.
+const REEL = path.join(TMP, 'reel.mp4');
+execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+  'testsrc=size=640x360:rate=15:duration=6', '-pix_fmt', 'yuv420p', REEL]);
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript',
                 '.css': 'text/css', '.mp4': 'video/mp4',
                 '.svg': 'image/svg+xml', '.png': 'image/png' };
 const srv = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/reel.mp4') {
+    const b = fs.readFileSync(REEL);
+    res.writeHead(200, { 'content-type': 'video/mp4',
+                         'content-length': b.length,
+                         'accept-ranges': 'bytes' });
+    return res.end(b);
+  }
   if (u.pathname === '/clip.mp4') {
     const b = fs.readFileSync(CLIP);
     res.writeHead(200, { 'content-type': 'video/mp4',
@@ -69,7 +80,7 @@ function check(label, got, want = true) {
 
 const browser = await chromium.launch();
 
-async function open(ctxOpts, strip) {
+async function open(ctxOpts, strip, withReel) {
   const ctx = await browser.newContext(ctxOpts);
   if (strip) {
     // EXACTLY WHAT AN iPHONE IS MISSING, and nothing else.
@@ -108,6 +119,14 @@ async function open(ctxOpts, strip) {
     console.log('  PAGE ERROR:', e.message);
     FAILED.push('page error: ' + e.message);
   });
+  const clipRow = (id, name) => ({
+    kind: 'swing', clip_id: id, video_url: `/clip.mp4?v=${id}`, tracer: true,
+    thumbnail_url: null, course_name: 'Rivertowne', hole_number: 4,
+    yardage: 165, camera_type: 'tee', golfer_name: name,
+    captured_at: '2026-12-11T09:00:00', ball_in_cup: false,
+    distance_from_pin_feet: 12.5, is_highlight: true, highlight_tag: null,
+  });
+
   // ORDER MATTERS, AND IT IS BACKWARDS. Playwright tries the most
   // recently registered route first, so the catch-all goes in FIRST or
   // it answers everything and the playlist never arrives -- which
@@ -115,17 +134,19 @@ async function open(ctxOpts, strip) {
   await page.route('**/api/**', r => r.fulfill({ json: {} }));
   await page.route('**/js.stripe.com/**', r => r.abort());
   await page.route('**/api/public/contests*', r => r.fulfill({ json: [] }));
-  const clip = (id, name) => ({
-    kind: 'swing', clip_id: id, video_url: `/clip.mp4?v=${id}`, tracer: true,
-    thumbnail_url: null, course_name: 'Rivertowne', hole_number: 4,
-    yardage: 165, camera_type: 'tee', golfer_name: name,
-    captured_at: '2026-12-11T09:00:00', ball_in_cup: false,
-    distance_from_pin_feet: 12.5, is_highlight: true, highlight_tag: null,
-  });
+  await page.route('**/api/broadcast/channels/**/reel', r =>
+    r.fulfill({ json: withReel
+      ? { key: 'course-2', label: 'Rivertowne', reel: '/reel.mp4',
+          total_sec: 6,
+          clips: [{ ...clipRow(1, 'B. Baldwin'), start_sec: 0,
+                    duration_sec: 3 },
+                  { ...clipRow(2, 'A. Partner'), start_sec: 3,
+                    duration_sec: 3 }] }
+      : { key: 'course-2', label: 'Rivertowne', reel: null, clips: [] } }));
   await page.route('**/api/broadcast/channels/**/playlist*', r =>
     r.fulfill({ json: { key: 'course-2', label: 'Rivertowne',
-                        clips: [clip(1, 'B. Baldwin'),
-                                clip(2, 'A. Partner')] } }));
+                        clips: [clipRow(1, 'B. Baldwin'),
+                                clipRow(2, 'A. Partner')] } }));
   await page.goto('http://localhost:8099/watch?channel=course-2');
   await page.waitForSelector('.watch-frame video', { timeout: 20000 });
   return { ctx, page };
@@ -134,7 +155,7 @@ async function open(ctxOpts, strip) {
 console.log('an iPhone: no element fullscreen, so the page fills itself');
 {
   const { ctx, page } = await open({ ...devices['iPhone 13'], hasTouch: true },
-                                   true);
+                                   true, false);
   const vp = page.viewportSize();
   const before = await page.locator('.watch-frame').boundingBox();
   check('before the press, the frame is a band on the page',
@@ -206,7 +227,7 @@ console.log('an iPhone: no element fullscreen, so the page fills itself');
 console.log("an iPhone: iOS's own player goes on top, and survives the loop");
 {
   const { ctx, page } = await open({ ...devices['iPhone 13'], hasTouch: true },
-                                   true);
+                                   true, false);
   await page.locator('button[title="Fill the screen"]').click();
   await page.waitForTimeout(400);
 
@@ -257,10 +278,92 @@ console.log("an iPhone: iOS's own player goes on top, and survives the loop");
   await ctx.close();
 }
 
+console.log('a joined channel: one load, so iOS shows its controls once');
+{
+  const { ctx, page } = await open({ ...devices['iPhone 13'], hasTouch: true },
+                                   true, true);
+  const srcOf = () => page.evaluate(() =>
+    document.querySelector('.watch-frame video').getAttribute('src'));
+  check('the page is playing the joined file, not a clip',
+        await srcOf(), '/reel.mp4');
+  check('...and it loops, so the wrap is a seek and not a load',
+        await page.evaluate(() =>
+          document.querySelector('.watch-frame video').loop));
+  check('the first swing is captioned',
+        (await page.locator('.watch-overlay-title').textContent()).trim(),
+        'B. Baldwin');
+
+  await page.locator('button[title="Fill the screen"]').click();
+  await page.waitForTimeout(400);
+  const entered = await page.evaluate(() => window.__fs.entered);
+  check("iOS's player was asked for once", entered, 1);
+
+  // ── ACROSS A SWING BOUNDARY ─────────────────────────────────────
+  //
+  // THE WHOLE POINT, in one check: the `src` must not change. A new
+  // `src` is a media load, and a media load is what makes iOS throw
+  // its controls over the picture -- which is what was reported, once
+  // per swing, and what no amount of guarding could stop.
+  await page.evaluate(() => {
+    const v = document.querySelector('.watch-frame video');
+    Object.defineProperty(v, 'currentTime', { value: 4, configurable: true });
+    v.dispatchEvent(new Event('timeupdate'));
+  });
+  await page.waitForTimeout(600);
+  check('the caption moved to the next swing',
+        (await page.locator('.watch-overlay-title').textContent()).trim(),
+        'A. Partner');
+  check('THE FILE DID NOT CHANGE', await srcOf(), '/reel.mp4');
+  check("...so iOS was never asked for its player again",
+        await page.evaluate(() => window.__fs.entered), entered);
+  check('...and the viewer is still in it',
+        await page.evaluate(() => window.__fs.displaying));
+  await ctx.close();
+}
+
+console.log('a reel deleted under a playing screen falls back, not black');
+{
+  const { ctx, page } = await open({ ...devices['iPhone 13'], hasTouch: true },
+                                   true, true);
+  check('it starts on the joined file',
+        await page.evaluate(() =>
+          document.querySelector('.watch-frame video').getAttribute('src')),
+        '/reel.mp4');
+  // WHAT THE SWEEP DOES TO IT. Reels are thrown out first under disk
+  // pressure because they rebuild in seconds -- so a screen looping
+  // overnight can have its file deleted mid-playback.
+  await page.evaluate(() => {
+    document.querySelector('.watch-frame video')
+      .dispatchEvent(new Event('error'));
+  });
+  await page.waitForTimeout(1500);
+  const src = await page.evaluate(() => {
+    const v = document.querySelector('.watch-frame video');
+    return v ? v.getAttribute('src') : 'NO VIDEO';
+  });
+  check('it went back to playing clip by clip', src.startsWith('/clip.mp4'));
+  check('...and a swing is on screen, not a black box',
+        await page.locator('.watch-overlay-title').count(), 1);
+  await ctx.close();
+}
+
+console.log('a channel that cannot be joined still plays, clip by clip');
+{
+  const { ctx, page } = await open({ ...devices['iPhone 13'], hasTouch: true },
+                                   true, false);
+  check('it fell back to the playlist',
+        (await page.evaluate(() =>
+          document.querySelector('.watch-frame video').getAttribute('src')))
+          .startsWith('/clip.mp4'));
+  check('...and still has a swing on screen',
+        await page.locator('.watch-overlay-title').count(), 1);
+  await ctx.close();
+}
+
 console.log('a laptop: the real fullscreen, not the fallback');
 {
   const { ctx, page } = await open({ viewport: { width: 1280, height: 800 } },
-                                   false);
+                                   false, false);
   check('the element can do it here',
         await page.evaluate(() =>
           typeof document.querySelector('.watch-frame').requestFullscreen

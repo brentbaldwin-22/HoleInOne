@@ -239,16 +239,29 @@ def list_channels(db: Session = Depends(get_db)):
     return {"channels": channels}
 
 
-@router.get("/channels/{key}/playlist")
-def channel_playlist(
-    key: str,
-    limit: int = Query(default=200, ge=1, le=500),
-    db: Session = Depends(get_db),
-):
-    """Ordered playlist for one channel. Course channels play newest
-    first; the Best channel plays closest-to-the-pin first (holed-out
-    shots lead, then ascending distance). The player loops the list and
-    refetches when it wraps."""
+def _clip_filename(url: str | None) -> str | None:
+    """The file a stored clip URL names, or None.
+
+    A clip's URL is absolute and stamped with whatever origin produced
+    it, so the file is its last segment and nothing else is safe to
+    read off it -- least of all the host, which the media-URL heal in
+    main.py exists because it has been wrong.
+    """
+    if not url:
+        return None
+    name = url.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    return name or None
+
+
+def _channel_clips(key: str, limit: int, db: Session):
+    """The clips of one channel, in play order, with its label.
+
+    PULLED OUT SO THE REEL AND THE PLAYLIST CANNOT DISAGREE. They are
+    two renderings of one channel -- a list of files and the same files
+    joined end to end -- and a reel built from a different set, or a
+    different order, than the playlist it claims to be would put the
+    wrong name under every swing.
+    """
     base = db.query(VideoClip).filter(VideoClip.is_highlight.is_(True))
     if key == "best":
         label = BEST_CHANNEL_LABEL
@@ -280,6 +293,20 @@ def channel_playlist(
     else:
         raise HTTPException(404, "unknown channel")
 
+    return label, clips
+
+
+@router.get("/channels/{key}/playlist")
+def channel_playlist(
+    key: str,
+    limit: int = Query(default=200, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    """Ordered playlist for one channel. Course channels play newest
+    first; the Best channel plays closest-to-the-pin first (holed-out
+    shots lead, then ascending distance). The player loops the list and
+    refetches when it wraps."""
+    label, clips = _channel_clips(key, limit, db)
     course_ids = {c.course_id for c in clips}
     courses = (
         {c.id: c for c in db.query(Course).filter(Course.id.in_(course_ids)).all()}
@@ -292,6 +319,74 @@ def channel_playlist(
         "clips": [
             _clip_payload(c, db, courses.get(c.course_id)) for c in clips
         ],
+    }
+
+
+@router.get("/channels/{key}/reel")
+def channel_reel(key: str, db: Session = Depends(get_db)):
+    """The same channel as ONE video, plus where each swing lands in it.
+
+    WHY A CHANNEL NEEDS THIS AT ALL. Playing a channel clip by clip
+    means a new `src` per swing, and iOS throws up its player controls
+    on every media load -- pause button, volume, scrubber, over the
+    picture, once per swing, for anyone watching full screen on a
+    phone. Nothing the page does stops that; the controls answer the
+    load. One file means one load, so they appear once and auto-hide,
+    and looping is a silent seek back to zero.
+
+    `clips` carries the same per-swing payload the playlist does, with
+    `start_sec` added, so the page can caption the reel exactly as it
+    captions the list -- which is the only thing lost by joining them.
+
+    ALWAYS ANSWERS. `reel: null` means there is nothing to join or
+    ffmpeg would not join it, and the page plays clip by clip as
+    before rather than showing an error for a thing the viewer never
+    asked for by name.
+    """
+    from ..services import reel as reel_svc
+    from ..services import storage
+    from ..services.retention import CLIPS_DIR
+
+    label, clips = _channel_clips(key, reel_svc.REEL_MAX_CLIPS, db)
+    by_name: dict[str, VideoClip] = {}
+    names: list[str] = []
+    for c in clips:
+        n = _clip_filename(c.tracer_url or c.source_url)
+        if not n or n in by_name:
+            continue
+        # THE DISK THIS BOX HAS IS NOT THE WHOLE LIBRARY. A redeploy
+        # wipes it, so the parts have to be pulled back before they
+        # can be joined -- the same rehydration the clip routes do.
+        if not (CLIPS_DIR / n).exists():
+            storage.ensure_local(CLIPS_DIR, n)
+        by_name[n] = c
+        names.append(n)
+
+    built = reel_svc.build(CLIPS_DIR, names)
+    if not built:
+        return {"key": key, "label": label, "reel": None, "clips": []}
+
+    course_ids = {c.course_id for c in clips}
+    courses = (
+        {c.id: c for c in db.query(Course).filter(Course.id.in_(course_ids)).all()}
+        if course_ids
+        else {}
+    )
+    out = []
+    for e in built["entries"]:
+        c = by_name.get(e["name"])
+        if c is None:
+            continue
+        row = _clip_payload(c, db, courses.get(c.course_id))
+        row["start_sec"] = e["start_sec"]
+        row["duration_sec"] = e["duration_sec"]
+        out.append(row)
+    return {
+        "key": key,
+        "label": label,
+        "reel": "/uploads/clips/%s" % built["name"],
+        "total_sec": built["total_sec"],
+        "clips": out,
     }
 
 
@@ -356,6 +451,17 @@ def shared_channel_playlist(
     this link can reach."""
     key = _resolve_share_token(token)
     return channel_playlist(key, limit, db)
+
+
+@router.get("/shared/{token}/reel")
+def shared_channel_reel(token: str, db: Session = Depends(get_db)):
+    """Public: the token's channel as one video.
+
+    THE CLUBHOUSE SCREENS LIVE ON THESE LINKS, and they are the ones
+    that gain most: joined, a channel never reloads, so it never
+    pauses to buffer between swings either.
+    """
+    return channel_reel(_resolve_share_token(token), db)
 
 
 def _record_view(db: Session, viewer_id: str, clip: VideoClip) -> None:

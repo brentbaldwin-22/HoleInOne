@@ -487,6 +487,37 @@ def sweep_to_headroom(
         )
         return report
 
+    # ── THE REELS GO FIRST, AND THEY ARE FREE TO LOSE ───────────────
+    #
+    # A channel reel is a second copy of clips that are already on this
+    # disk, joined into one file so a phone's player does not reload
+    # between swings. Everything else this sweep looks at is either
+    # somebody's footage or the only copy of something; a reel is
+    # neither, and the next viewer rebuilds it in a few seconds. So it
+    # is the one thing that can be thrown away without weighing it
+    # against anything, and doing it before the real candidates are
+    # considered sometimes means none of them have to go at all.
+    if not dry_run:
+        try:
+            from . import reel as _reel
+            _r = _reel.sweep_reels(directory)
+            report["reels_removed"] = len(_r["removed"])
+            report["reels_bytes"] = _r["freed_bytes"]
+            if _r["freed_bytes"]:
+                free_gb += _r["freed_bytes"] / 1e9
+                report["free_gb_after_reels"] = round(free_gb, 2)
+                if free_gb >= floor_gb:
+                    report["skipped"] = (
+                        f"dropping {len(_r['removed'])} rebuildable channel "
+                        f"reel(s) freed {_r['freed_bytes'] / 1e9:.2f} GB and "
+                        f"put the disk back over the {floor_gb:.2f} GB floor; "
+                        f"no footage was touched"
+                    )
+                    log.info("retention: %s", report["skipped"])
+                    return report
+        except Exception as exc:  # noqa: BLE001
+            log.warning("retention: could not sweep reels: %s", exc)
+
     keep = protected_names(db)
     report["protected_by_db"] = len(keep)
     if not keep:

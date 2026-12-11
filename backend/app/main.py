@@ -929,7 +929,14 @@ def serve_clip_in_subdir(sub: str, name: str, request: Request):
     # back as an empty player and three broken images, with the
     # server perfectly happy because it had written and probed the
     # files it was never asked for again.
-    _local_only = ("_compare",)
+    # `_reels` IS THE SAME KIND OF THING: a channel joined into one
+    # file so a phone's player does not reload between swings. It is
+    # rebuilt from clips that are already mirrored, so paying bucket
+    # storage for it would be paying twice for the same seconds -- and
+    # the headroom sweep deletes reels first for exactly that reason.
+    # It still has to be SERVED, and a subdirectory missing from here
+    # is a 404 on a URL the page was just handed.
+    _local_only = ("_compare", "_reels")
     if sub not in storage.MIRRORED_SUBDIRS and sub not in _local_only:
         raise StarletteHTTPException(status_code=404)
     safe = Path(name).name
