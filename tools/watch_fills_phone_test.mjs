@@ -1,0 +1,201 @@
+/**
+ * The expand button on a broadcast channel fills an iPhone's screen.
+ *
+ * THE DEVICE THIS REPRODUCES, AND WHY EMULATING ITS SIZE IS NOT ENOUGH.
+ * iPhone Safari has no element fullscreen: `requestFullscreen` is not on
+ * Element there, and `webkitRequestFullscreen` is iPad-only. So the
+ * button called a method that did not exist and the press did nothing
+ * whatsoever -- no error, no change, the same press that fills the
+ * screen on a laptop. Chromium HAS both methods at every window size,
+ * so a phone viewport alone would have passed on the bug. The capability
+ * is removed as well, which is the part that makes this a phone.
+ *
+ * AND THE OTHER DIRECTION, because a fallback that fires everywhere is
+ * its own bug: on a browser that CAN do it, the real fullscreen must
+ * still be what happens.
+ *
+ * Needs a built frontend (`cd frontend && npm run build`) and ffmpeg.
+ *
+ *     node tools/watch_fills_phone_test.mjs
+ */
+import pw from '/opt/node-tools/node_modules/playwright/index.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const { chromium, devices } = pw;
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const DIST = path.join(ROOT, 'frontend', 'dist');
+if (!fs.existsSync(path.join(DIST, 'index.html'))) {
+  console.log('SKIP: no frontend/dist — run `cd frontend && npm run build`');
+  process.exit(0);
+}
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'watchfs-'));
+const CLIP = path.join(TMP, 'clip.mp4');
+execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+  'testsrc=size=640x360:rate=15:duration=6', '-pix_fmt', 'yuv420p', CLIP]);
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript',
+                '.css': 'text/css', '.mp4': 'video/mp4',
+                '.svg': 'image/svg+xml', '.png': 'image/png' };
+const srv = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/clip.mp4') {
+    const b = fs.readFileSync(CLIP);
+    res.writeHead(200, { 'content-type': 'video/mp4',
+                         'content-length': b.length,
+                         'accept-ranges': 'bytes' });
+    return res.end(b);
+  }
+  let f = path.join(DIST, u.pathname);
+  if (!f.startsWith(DIST) || !fs.existsSync(f) || fs.statSync(f).isDirectory())
+    f = path.join(DIST, 'index.html');          // SPA routes
+  const b = fs.readFileSync(f);
+  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'text/plain' });
+  res.end(b);
+});
+await new Promise(r => srv.listen(8099, r));
+
+const FAILED = [];
+function check(label, got, want = true) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log('  %s %s', label.padEnd(58),
+              ok ? 'ok' : `FAIL got ${JSON.stringify(got)}`);
+  if (!ok) FAILED.push(label);
+}
+
+const browser = await chromium.launch();
+
+async function open(ctxOpts, strip) {
+  const ctx = await browser.newContext(ctxOpts);
+  if (strip) {
+    // EXACTLY WHAT AN iPHONE IS MISSING, and nothing else.
+    await ctx.addInitScript(() => {
+      delete Element.prototype.requestFullscreen;
+      delete Element.prototype.webkitRequestFullscreen;
+    });
+  }
+  const page = await ctx.newPage();
+  page.on('pageerror', e => {
+    console.log('  PAGE ERROR:', e.message);
+    FAILED.push('page error: ' + e.message);
+  });
+  // ORDER MATTERS, AND IT IS BACKWARDS. Playwright tries the most
+  // recently registered route first, so the catch-all goes in FIRST or
+  // it answers everything and the playlist never arrives -- which
+  // presents as an empty player, not as a routing mistake.
+  await page.route('**/api/**', r => r.fulfill({ json: {} }));
+  await page.route('**/js.stripe.com/**', r => r.abort());
+  await page.route('**/api/public/contests*', r => r.fulfill({ json: [] }));
+  await page.route('**/api/broadcast/channels/**/playlist*', r =>
+    r.fulfill({ json: { key: 'course-2', label: 'Rivertowne', clips: [{
+      kind: 'swing', clip_id: 1, video_url: '/clip.mp4', tracer: true,
+      thumbnail_url: null, course_name: 'Rivertowne', hole_number: 4,
+      yardage: 165, camera_type: 'tee', golfer_name: 'B. Baldwin',
+      captured_at: '2026-12-11T09:00:00', ball_in_cup: false,
+      distance_from_pin_feet: 12.5, is_highlight: true, highlight_tag: null,
+    }] } }));
+  await page.goto('http://localhost:8099/watch?channel=course-2');
+  await page.waitForSelector('.watch-frame video', { timeout: 20000 });
+  return { ctx, page };
+}
+
+console.log('an iPhone: no element fullscreen, so the page fills itself');
+{
+  const { ctx, page } = await open({ ...devices['iPhone 13'], hasTouch: true },
+                                   true);
+  const vp = page.viewportSize();
+  const before = await page.locator('.watch-frame').boundingBox();
+  check('before the press, the frame is a band on the page',
+        before.height < vp.height * 0.6);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-before.png' });
+
+  await page.locator('button[title="Fill the screen"]').click();
+  await page.waitForTimeout(400);
+
+  const after = await page.locator('.watch-frame').boundingBox();
+  check('after the press, the frame is as WIDE as the screen',
+        Math.round(after.width), vp.width);
+  check('...and as TALL as the screen', Math.round(after.height), vp.height);
+  check('...and starts at the very top', Math.round(after.y), 0);
+
+  // THE PICTURE, not just its box. A frame that filled while the video
+  // stayed a 16/9 band inside it is the same failure one level down,
+  // and it is the one the operator would actually see.
+  const v = await page.locator('.watch-frame video').boundingBox();
+  check('the video fills the frame it is in',
+        [Math.round(v.width), Math.round(v.height)], [vp.width, vp.height]);
+
+  // THE WAY BACK OUT. There is no Esc on a phone, so if this button
+  // goes under the home indicator the viewer is stuck.
+  const btn = await page.locator('.watch-controls button').first().boundingBox();
+  check('the way out is on screen',
+        btn.y + btn.height <= vp.height && btn.x >= 0 && btn.y >= 0);
+  // ── THE PICTURE IS THE WHOLE PICTURE ────────────────────────────
+  //
+  // SIZE CHECKS ALONE PASSED ON TWO REAL FAULTS, both of which a
+  // screenshot showed at a glance. The page's global menu button sits
+  // in a stacking context at z-index 1200 and was painted on top of
+  // the filled video. And the overlay carried `.br` -- "a line break
+  // inside an overlay", `display: block; height: 0` -- on the overlay
+  // itself, so it collapsed to nothing and its text spilled from the
+  // TOP of the frame over the picture instead of sitting in the
+  // gradient at the bottom. The frame was the right size through both.
+  check('the overlay survived', await page.locator('.watch-overlay').count(), 1);
+  const ov = await page.locator('.watch-overlay').boundingBox();
+  check('the overlay covers the frame, not a sliver of it',
+        Math.round(ov.height), Math.round(after.height));
+  const title = await page.locator('.watch-overlay-title').boundingBox();
+  check('the golfer\'s name sits in the BOTTOM half, in the gradient',
+        title.y > vp.height / 2);
+  // WHAT IS ACTUALLY PAINTED over the middle of the video.
+  const onTop = await page.evaluate(() => {
+    const e = document.elementFromPoint(window.innerWidth / 2,
+                                        window.innerHeight / 2);
+    return e ? e.tagName : 'none';
+  });
+  check('nothing of the page is painted over the video', onTop, 'VIDEO');
+  const corner = await page.evaluate(() => {
+    const e = document.elementFromPoint(35, 45);
+    return e ? `${e.tagName}.${(e.className || '').toString().split(' ')[0]}`
+             : 'none';
+  });
+  check('...not the global menu button either',
+        corner.includes('gmenu'), false);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-after.png' });
+
+  await page.locator('.watch-controls button').first().click();
+  await page.waitForTimeout(400);
+  const back = await page.locator('.watch-frame').boundingBox();
+  check('pressing it again gives the page back',
+        Math.round(back.height), Math.round(before.height));
+  await ctx.close();
+}
+
+console.log('a laptop: the real fullscreen, not the fallback');
+{
+  const { ctx, page } = await open({ viewport: { width: 1280, height: 800 } },
+                                   false);
+  check('the element can do it here',
+        await page.evaluate(() =>
+          typeof document.querySelector('.watch-frame').requestFullscreen
+          === 'function'));
+  await page.locator('button[title="Fill the screen"]').click();
+  await page.waitForTimeout(400);
+  check('THE FALLBACK STAYS OUT OF THE WAY',
+        await page.locator('.watch-frame.watch-frame-filled').count(), 0);
+  await ctx.close();
+}
+
+await browser.close();
+srv.close();
+fs.rmSync(TMP, { recursive: true, force: true });
+console.log();
+if (FAILED.length) {
+  console.log('FAIL: %d check(s)', FAILED.length);
+  FAILED.forEach(f => console.log('  - ' + f));
+} else console.log('all ok');
+process.exit(FAILED.length ? 1 : 0);

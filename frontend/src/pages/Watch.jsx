@@ -34,6 +34,26 @@ export default function Watch() {
   const [contests, setContests] = useState(null);
   const [channelInfo, setChannelInfo] = useState(null);
   const [airplayAvailable, setAirplayAvailable] = useState(false);
+  // ── FILLING THE SCREEN WHERE THERE IS NO FULLSCREEN ───────────────
+  //
+  // iPHONE SAFARI HAS NO ELEMENT FULLSCREEN. `requestFullscreen` does
+  // not exist on an element there and `webkitRequestFullscreen` is
+  // iPad-only, so the expand button called a method that wasn't there
+  // and nothing happened at all -- no error, no change, the same press
+  // that works on a laptop. The one native fullscreen an iPhone offers
+  // is `video.webkitEnterFullscreen()`, which is NOT what this page
+  // wants: it hands the clip to iOS's own player, which drops the
+  // course/hole/distance overlay, and swapping `src` for the next clip
+  // in the loop kicks straight back out of it -- so a channel would
+  // leave fullscreen every clip.
+  //
+  // So where the real API is missing, the frame fills the viewport
+  // itself: fixed to all four corners, black, over everything. It is
+  // the browser's viewport rather than the whole display, so Safari's
+  // own bars may stay, but the picture is as large as this page can
+  // make it, the overlay survives, and the loop plays on without
+  // interruption.
+  const [filled, setFilled] = useState(false);
   const videoRef = useRef(null);
   const frameRef = useRef(null);
   const advanceTimer = useRef(null);
@@ -64,14 +84,52 @@ export default function Watch() {
   function toggleFullscreen() {
     const el = frameRef.current;
     if (!el) return;
+    if (filled) { setFilled(false); return; }
     if (document.fullscreenElement || document.webkitFullscreenElement) {
       (document.exitFullscreen || document.webkitExitFullscreen)?.call(
         document,
       );
       return;
     }
-    (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
+    // ASKED OF THE ELEMENT, NOT OF THE BROWSER'S NAME. Whether this
+    // device can put a div on the whole screen is a question the div
+    // answers; guessing from the user agent gets iPads and desktop
+    // Safari wrong in opposite directions.
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (typeof req === "function") {
+      try {
+        const r = req.call(el);
+        // A BROWSER MAY STILL SAY NO -- in a cross-origin iframe, or
+        // without a user gesture it recognises. The promise rejecting
+        // is the only notice of that, and without this the button
+        // would once again do nothing visible.
+        if (r && typeof r.catch === "function") r.catch(() => setFilled(true));
+        return;
+      } catch {
+        /* older implementations throw instead; fill below */
+      }
+    }
+    setFilled(true);
   }
+
+  // ── THE WAY BACK OUT ──────────────────────────────────────────────
+  //
+  // There is no Esc on a phone, so the button that filled the screen
+  // is the only way back and has to stay reachable -- it is inside the
+  // frame, so it comes along. The back gesture leaves the page
+  // entirely and React unmounts us, which is why the scroll lock is
+  // undone on cleanup rather than on the press.
+  useEffect(() => {
+    if (!filled) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e) => { if (e.key === "Escape") setFilled(false); };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [filled]);
 
   async function next() {
     if (channel) {
@@ -163,7 +221,9 @@ export default function Watch() {
         </div>
       )}
 
-      <div className="watch-frame" ref={frameRef}>
+      <div className={filled ? "watch-frame watch-frame-filled"
+                             : "watch-frame"}
+           ref={frameRef}>
         {error && (
           <div className="watch-error">
             <p>Couldn't load the channel: <code>{error}</code></p>
@@ -192,6 +252,7 @@ export default function Watch() {
             info. AirPlay only appears when a target is reachable
             (Safari-family browsers). */}
         <div
+          className="watch-controls"
           style={{
             position: "absolute", left: 10, bottom: 10, zIndex: 5,
             display: "flex", gap: 8,
@@ -200,7 +261,7 @@ export default function Watch() {
           <button
             type="button"
             onClick={toggleFullscreen}
-            title="Fill the screen"
+            title={filled ? "Back to the page" : "Fill the screen"}
             style={{
               background: "rgba(0,0,0,0.45)", color: "#fff",
               border: "1px solid rgba(255,255,255,0.35)",
@@ -208,7 +269,7 @@ export default function Watch() {
               cursor: "pointer", fontSize: 15, lineHeight: 1, padding: 0,
             }}
           >
-            ⛶
+            {filled ? "\u2715" : "\u26f6"}
           </button>
           {airplayAvailable && (
             <button
@@ -251,7 +312,18 @@ function ClipOverlay({ item }) {
     : null;
   if (!when && !item.golfer_name) return null;
   return (
-    <div className="watch-overlay br">
+    // ── NOT `br` ────────────────────────────────────────────────────
+    // `.br` is `display: block; height: 0` -- a utility the sheet
+    // describes as "a line break inside an overlay", and it was on the
+    // overlay ITSELF. So the overlay was a zero-height block: its
+    // `display: flex` and `justify-content: flex-end` were overridden,
+    // its `inset: 0` collapsed, and the golfer's name and the distance
+    // spilled DOWNWARD from the top of the frame instead of sitting at
+    // the bottom -- white text straight over the picture with none of
+    // the gradient that is there to make it readable. Filling the
+    // screen made it unmissable; it was wrong on the page too. This is
+    // the only use of `br` in the app, so the class simply goes.
+    <div className="watch-overlay">
       {item.golfer_name && (
         <div className="watch-overlay-title">{item.golfer_name}</div>
       )}

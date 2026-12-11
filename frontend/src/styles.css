@@ -1055,6 +1055,73 @@ tr:last-child td { border-bottom: 0; }
 .clip-overlay-top-right    { top: 12px; right: 12px; }
 .clip-overlay-bottom-right { bottom: 12px; right: 12px; }
 .clip-overlay-ace          { top: 12px; left: 12px; background: var(--accent); color: var(--on-accent); }
+/* ── THE EXPAND BUTTON ON A PHONE ───────────────────────────────────
+   iPhone Safari has no element fullscreen: `requestFullscreen` is not
+   on an element there and `webkitRequestFullscreen` is iPad-only, so
+   the button called a method that did not exist and the press did
+   nothing whatsoever -- while the same press on a laptop filled the
+   screen. Where the API is missing, Watch.jsx puts this class on the
+   frame and the page fills the viewport itself.
+
+   NOT THE NATIVE VIDEO FULLSCREEN, which is the only true fullscreen
+   an iPhone offers. It hands the clip to iOS's player, which has no
+   room for the course/hole/distance overlay, and a channel swapping
+   `src` for its next clip drops out of it -- so the loop would leave
+   fullscreen every clip. This keeps both.
+
+   `inset` ALONE SETS THE SIZE, and deliberately no `height`. A fixed
+   box pinned on all four sides is measured against the viewport as it
+   is WITH Safari's bars showing. `100dvh` is the viewport as it is
+   right now, which is taller once the bars hide -- and a height beats
+   a bottom, so setting both would hang the foot of the frame below
+   the visible area whenever the bars were up, taking the overlay and
+   the button that gets back out of this down with it.
+
+   `aspect-ratio: auto` UNDOES THE 16/9 the frame carries on the page;
+   without it the ratio fights the four sides and the box stays a
+   band. */
+.watch-frame-filled {
+  position: fixed;
+  inset: 0;
+  /* OVER THE PAGE'S OWN CHROME. The global menu button sits in a
+     stacking context at z-index 1200, so at 60 this frame filled the
+     screen with the hamburger still painted on top of the picture. */
+  z-index: 1300;
+  max-width: none;
+  margin: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #000;
+}
+/* CONTAIN, NOT COVER. The frame is now whatever shape the phone is,
+   and a 16/9 clip in a portrait window would lose both ends of itself
+   to a crop -- including the ball. */
+.watch-frame-filled .watch-video,
+.watch-frame-filled .watch-slate {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  object-fit: contain;
+  border-radius: 0;
+}
+/* CLEAR OF THE HOME INDICATOR. The controls sit 10px off the bottom of
+   their frame, which in here is the bottom of the phone, where iOS
+   draws its own bar over them. */
+.watch-frame-filled .watch-controls {
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  left: calc(10px + env(safe-area-inset-left, 0px));
+}
+/* PADDING, NOT `bottom`. The overlay is `inset: 0` and its gradient is
+   the full height of the frame; moving its bottom edge up would cut
+   the gradient short of the picture. Only the text needs to clear the
+   indicator, and the controls sit to its left at the same height, so
+   it clears those too. */
+.watch-frame-filled .watch-overlay {
+  padding-bottom: calc(16px + 34px + env(safe-area-inset-bottom, 0px));
+}
+
 .watch-overlay-title { font-family: var(--display); font-weight: 400; font-size: 1.4rem; }
 .watch-slate { background: var(--ink); color: var(--paper); padding: 26px; }
 .watch-slate-title { font-family: var(--display); font-weight: 400; font-size: 1.5rem; margin-bottom: 12px; }
