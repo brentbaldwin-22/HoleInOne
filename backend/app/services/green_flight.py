@@ -203,6 +203,124 @@ _REST_HOLD_FRAMES = 4
 _REST_LIFE_FRAMES = 10
 
 
+# ── A BALL DOES NOT COME TO REST ON THE EDGE OF THE PICTURE ───────
+#
+# After the last plotted frame the comet fades a RESTING DOT in where
+# that point was and holds it. On a ball that lands on the green that
+# is exactly right: it marks where the thing ended up, which is what
+# the viewer is looking for.
+#
+# On #2253 the ball came down at an angle from the top of the frame
+# and went out the right-hand side. The last point an operator could
+# plot is the last one the ball was visible on -- a few tens of pixels
+# short of the edge -- and the dot then sat there claiming the ball had
+# stopped in mid-air beside the picture's border. "we need the comet to
+# exit the side of the frame as well. as it is now, the comet just is
+# there."
+#
+# So the two cases are told apart by the one thing that distinguishes
+# them: a ball at rest is somewhere in the field of play, and a ball
+# leaving is at the edge with its heading pointing out. Where it is
+# leaving, the dot is suppressed -- it did not rest -- and the head is
+# carried along its own measured heading until it is off the picture,
+# so it exits rather than stopping short.
+#
+# THIS IS A DELIBERATE, BOUNDED EXCEPTION to "never extend a tracer
+# past its last point", and it is narrow on purpose: the ball has to
+# be within `COMET_EXIT_FRAMES_TO_EDGE` frames of being out of the
+# picture already, so the carry can never be longer than that -- a
+# couple of frames, a few tens of pixels, all of it between the last
+# place the ball was seen and the edge it demonstrably left by.
+# Setting it to 0 turns the whole thing off and restores the dot.
+#
+# IN FRAMES, NOT IN PIXELS. "Near the edge" cannot tell a ball going
+# out through it from a ball rolling to a stop beside it -- measured
+# on a chain decelerating to rest 25px off the bottom, a margin in
+# pixels called it an exit and walked it out of shot. How long until
+# it is gone answers both at once: 25px at 4.7px/frame is five frames
+# and it is slowing; 35px at 59px/frame is less than one.
+COMET_EXIT_FRAMES_TO_EDGE = 3.0
+
+# A stop so a near-stationary last point cannot be walked out one
+# pixel at a time if the rule above is ever loosened.
+COMET_EXIT_MAX_FRAMES = 12
+
+# Below this many pixels a frame there is no heading worth reading.
+COMET_EXIT_MIN_SPEED_PX = 0.5
+
+
+def _frames_to_edge(x, y, vx, vy, W, H):
+    """How many frames until this heading leaves the picture, or None."""
+    ts = []
+    if vx > 0:
+        ts.append((float(W) - x) / vx)
+    elif vx < 0:
+        ts.append((0.0 - x) / vx)
+    if vy > 0:
+        ts.append((float(H) - y) / vy)
+    elif vy < 0:
+        ts.append((0.0 - y) / vy)
+    ts = [t for t in ts if t >= 0.0]
+    return min(ts) if ts else None
+
+
+def _end_heading(by_frame, n: int = 3):
+    """(vx, vy) per frame at the end of the chain, or None.
+
+    THE LAST THREE POINTS, which is a compromise both ways. The final
+    pair alone is as much the operator's aim as the ball's; five
+    averages the DECELERATION away, and a ball slowing to a stop is
+    exactly the case that must not be read as one leaving.
+    """
+    fs = sorted(by_frame)
+    if len(fs) < 2:
+        return None
+    fs = fs[-int(max(2, n)):]
+    f0, f1 = fs[0], fs[-1]
+    if f1 <= f0:
+        return None
+    (x0, y0), (x1, y1) = by_frame[f0], by_frame[f1]
+    span = float(f1 - f0)
+    return ((x1 - x0) / span, (y1 - y0) / span)
+
+
+def _rest_or_exit(by_frame, W, H, r):
+    """Did the ball land, or did it leave the picture?
+
+    Returns `(by_frame, last_f, rest_xy)`. `rest_xy` is None when the
+    ball left, which is what suppresses the resting dot; `by_frame`
+    then carries the few frames that take the head off the edge.
+
+    One place, read by all three callers, for the same reason
+    `_comet_patch` is one place: the picture must not differ between
+    the layer path and the draw-on-video path.
+    """
+    last_f = max(by_frame)
+    rest_xy = by_frame[last_f]
+    if COMET_EXIT_FRAMES_TO_EDGE <= 0:
+        return by_frame, last_f, rest_xy
+    v = _end_heading(by_frame)
+    if v is None:
+        return by_frame, last_f, rest_xy
+    vx, vy = v
+    if math.hypot(vx, vy) < COMET_EXIT_MIN_SPEED_PX:
+        return by_frame, last_f, rest_xy
+    x, y = rest_xy
+    _t = _frames_to_edge(x, y, vx, vy, W, H)
+    if _t is None or _t > COMET_EXIT_FRAMES_TO_EDGE:
+        return by_frame, last_f, rest_xy
+    carried = dict(by_frame)
+    f = last_f
+    for _ in range(int(COMET_EXIT_MAX_FRAMES)):
+        f += 1
+        x += vx
+        y += vy
+        carried[f] = (x, y)
+        if x < -r or x > W + r or y < -r or y > H + r:
+            break
+    return carried, f, None
+
+
 def _comet_patch(f, by_frame, last_f, rest_xy, tail_frames, W, H, _r,
                  style=None):
     """The comet's OWN pixels for frame `f`, and nothing of the frame.
@@ -364,8 +482,7 @@ def render_comet_layer(out_dir: Path, points, first_frame: int,
             out["why"] = "no frame size"
             return out
         _r = max(3, int(round(W / 220)))
-        _last_f = max(by_frame)
-        _rest_xy = by_frame[_last_f]
+        by_frame, _last_f, _rest_xy = _rest_or_exit(by_frame, W, H, _r)
 
         # Which frames have anything on them. Walked first so the
         # sequence can start at the first one and run without a gap.
@@ -495,9 +612,9 @@ def render_comet(src: Path, out: Path, points, first_frame: int,
     _CORE = np.array(TRACER_CORE_BGR, dtype=np.float32)
     _HOT = np.array(TRACER_INNER_BGR, dtype=np.float32)
     # Where the ball came to rest, and when it got there: the last
-    # plotted point. Everything after that frame gets the resting glow.
-    _last_f = max(by_frame)
-    _rest_xy = by_frame[_last_f]
+    # plotted point. Everything after that frame gets the resting glow
+    # -- unless it never rested, in which case see `_rest_or_exit`.
+    by_frame, _last_f, _rest_xy = _rest_or_exit(by_frame, W, H, _r)
     # ── START WHERE THE CLIP DOES ──────────────────────────────────
     _skip = int(seek_to) if seek_to else 0
     if _skip > 0:
@@ -797,8 +914,7 @@ def comet_layer_frames(points, first_frame: int, size, n_frames: int,
             out["why"] = "no frame size"
             return out
         _r = max(3, int(round(W / 220)))
-        _last_f = max(by_frame)
-        _rest_xy = by_frame[_last_f]
+        by_frame, _last_f, _rest_xy = _rest_or_exit(by_frame, W, H, _r)
         # WALKED FIRST, for the box and for the window. The same loop
         # `render_comet_layer` runs to find its first frame, asked for
         # the bounding box as well so the layer can be cropped to it.
