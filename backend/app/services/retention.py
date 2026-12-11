@@ -513,6 +513,43 @@ def sweep_to_headroom(
             continue
         candidates.append((stat.st_mtime, stat.st_size, path))
 
+    report["examined"] = (report["protected_hits"] + report["too_young"]
+                          + len(candidates))
+    if not candidates:
+        # ── SAY WHICH GUARD REFUSED ───────────────────────────────
+        #
+        # The counters were all here and none of them were reported,
+        # so a sweep that found nothing came back with an empty plan
+        # and the page filled the silence with a guess: "Nothing old
+        # enough to remove." This sweep has no age horizon to be old
+        # enough for -- that is the other one -- so the guess was not
+        # merely unhelpful, it named a rule that is not in this
+        # function and sent its reader looking in the wrong place.
+        #
+        # Measured when it mattered: a disk at 98.7%, writes failing,
+        # 2318 raw files on it, and this answering "nothing old enough
+        # to remove".
+        _why = []
+        if report["protected_hits"]:
+            _why.append(
+                "%d are protected (the database still points at them, "
+                "or they produced a clip and clip_retention_keep_produced "
+                "is on)" % report["protected_hits"])
+        if report["too_young"]:
+            _why.append("%d are younger than the %.0fh floor"
+                        % (report["too_young"], min_age))
+        if not report["examined"]:
+            _why.append("there is no raw footage in %s at all"
+                        % directory)
+        report["skipped"] = (
+            "nothing can be swept: " + ", ".join(_why)
+            if _why else
+            "nothing can be swept, and none of the guards explain it -- "
+            "%d file(s) examined in %s" % (report["examined"], directory)
+        )
+        log.warning("retention: %s", report["skipped"])
+        return report
+
     candidates.sort(key=lambda c: c[0])      # oldest first
     need_bytes = (floor_gb - free_gb) * 1e9
     freed = 0

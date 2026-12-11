@@ -541,9 +541,17 @@ function StorageCard({ adminPassword, onToast }) {
               {/* `skipped` carries the real reason -- already above the
                   floor, or an empty protected set, which is a refusal
                   rather than an absence of candidates. */}
+              {/* THE FALLBACK NAMED A RULE THIS SWEEP DOES NOT HAVE.
+                  "Nothing old enough" is the AGE sweep's refusal; the
+                  headroom sweep takes the oldest files whatever their
+                  age and refuses on the floor, on protection, or on
+                  min_age_hours. Read on a disk at 98.7% with 2318 raw
+                  files on it, that sentence sent its reader to the
+                  wrong function. The sweeps now always carry
+                  `skipped`, so this is only reached if one forgets. */}
               {plan.result && plan.result.skipped
                 ? plan.result.skipped
-                : "Nothing old enough to remove."}
+                : "Nothing to remove, and the sweep did not say why."}
               {" "}
               <button className="ghost small" onClick={() => setPlan(null)}>
                 Close
