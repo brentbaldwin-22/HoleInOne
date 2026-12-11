@@ -440,8 +440,15 @@ check("the server supersedes older drafts of a swing",
       /def _one_clip_per_cut/.test(flow));
 check("...through the delete that knows the four keys",
       /delete_clip\(c\.id, keep_swing=True, db=db\)/.test(flow));
+// BOTH COLUMNS SAY "BROADCAST", and the supersede guard has to ask
+// both: `is_highlight` is the channel a viewer sees, `broadcast_at`
+// is this page's note of when it went out, and a clip promoted from
+// the Production page has only the first. Asking the timestamp alone
+// superseded clips that were playing in a clubhouse.
 check("...but never a broadcast one",
-      /if c\.broadcast_at is not None:/.test(flow));
+      /if _is_broadcast\(c\):/.test(flow));
+check("...asked of both columns that say so",
+      /c\.broadcast_at is not None or bool\(c\.is_highlight\)/.test(flow));
 check("...and reports what it removed",
       /"superseded": _superseded/.test(flow));
 check("the page says what the run did, by swing",

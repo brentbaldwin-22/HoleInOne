@@ -1953,20 +1953,26 @@ export default function AdminProductionFlow() {
         <div className="tiny muted" style={{ marginTop: 4 }}>
           {c.cut_idx != null ? `swing ${c.cut_idx + 1} · ` : ""}
           {fmtWhen(c.captured_at)}
-          {c.broadcast_at && (
+          {/* THE FACT, NOT THE TIME. A clip promoted from the
+              Production page is on the channel with no broadcast
+              time recorded, and reading the timestamp offered to
+              broadcast something already playing in a clubhouse.
+              `broadcast` is the server's answer to "is it out",
+              asked of both columns that say so. */}
+          {c.broadcast && (
             <span className="pill small" style={{ marginLeft: 6 }}>
               broadcast
             </span>
           )}
         </div>
         <button type="button"
-                className={c.broadcast_at ? "btn ghost small" : "btn small"}
+                className={c.broadcast ? "btn ghost small" : "btn small"}
                 style={{ marginTop: 6, width: "100%" }}
                 disabled={acting === `b-${c.id}`}
                 onClick={() => act(`b-${c.id}`, api.flowBroadcast, c.id,
-                                   !c.broadcast_at)}>
+                                   !c.broadcast)}>
           {acting === `b-${c.id}` ? "…"
-            : c.broadcast_at ? "un-broadcast" : "Broadcast"}
+            : c.broadcast ? "un-broadcast" : "Broadcast"}
         </button>
         {/* ── DELETE THE CLIP ────────────────────────────────────
             This used to un-sign the approval and nothing else: the
@@ -1993,8 +1999,8 @@ export default function AdminProductionFlow() {
             the button above does it. */}
         <button type="button" className="btn ghost small"
                 style={{ marginTop: 5, width: "100%" }}
-                disabled={!!c.broadcast_at || acting === `cdel-${c.id}`}
-                title={c.broadcast_at
+                disabled={!!c.broadcast || acting === `cdel-${c.id}`}
+                title={c.broadcast
                   ? "this clip is broadcast — un-broadcast it first"
                   : armedDel === c.id
                     ? "press again and the clip and its file are gone"

@@ -54,6 +54,31 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+# ── WHAT "BROADCAST" MEANS, ASKED IN ONE PLACE ──────────────────────
+#
+# TWO COLUMNS SAY IT. `is_highlight` is the Broadcast channel itself --
+# the Broadcast page, `/broadcast/channels`, the playlists and
+# `/broadcast/next` filter on it and nothing else -- and `broadcast_at`
+# is a timestamp this page keeps so it can say WHEN. `broadcast_clip`
+# below writes both, but the Production page's button writes only
+# `is_highlight`, so a clip promoted over there arrives here with the
+# flag set and no time. Reading only the time called those clips
+# un-broadcast: the card offered "Broadcast" for something already on
+# a clubhouse TV, and the delete guards -- the ones whose whole job is
+# "nothing broadcast is deleted by a stray click" -- waved them
+# through. So every read asks both, and only the display of the time
+# itself needs the time.
+def _is_broadcast(c: VideoClip) -> bool:
+    return c.broadcast_at is not None or bool(c.is_highlight)
+
+
+def _broadcast_sql():
+    """The same question as `_is_broadcast`, for a query."""
+    from sqlalchemy import or_
+    return or_(VideoClip.broadcast_at.isnot(None),
+               VideoClip.is_highlight.is_(True))
+
+
 def _clip_row(c: VideoClip, course_name=None, cut_idx=None) -> dict:
     return {
         "id": c.id,
@@ -77,6 +102,10 @@ def _clip_row(c: VideoClip, course_name=None, cut_idx=None) -> dict:
         "stage": c.stage or "draft",
         "accepted_at": c.accepted_at.isoformat() if c.accepted_at else None,
         "accepted_by": c.accepted_by,
+        # THE FACT, THEN THE TIME. A clip promoted from the Production
+        # page is broadcast with no `broadcast_at` to show, so the card
+        # cannot read the timestamp to decide which button to offer.
+        "broadcast": _is_broadcast(c),
         "broadcast_at": (c.broadcast_at.isoformat()
                          if c.broadcast_at else None),
         "participant_id": c.participant_id,
@@ -427,7 +456,7 @@ def flow_counts(day: str = "", zone: int = -1, course_id: int = 0,
                        | (VideoClip.stage.is_(None))
                        | (VideoClip.stage == "final")).count()
     n_final = q.filter(VideoClip.stage == "final").count()
-    n_bcast = q.filter(VideoClip.broadcast_at.isnot(None)).count()
+    n_bcast = q.filter(_broadcast_sql()).count()
     return {
         "tabs": [
             {"key": "raw", "label": "Raw recordings", "unit": "recordings",
@@ -485,7 +514,7 @@ def flow_clips(stage: str = "draft", broadcast: str = "",
         # is exactly the clip an operator most wants to look at.
         q = q.filter(VideoClip.flow_run_at.isnot(None))
     if stage == "broadcast":
-        q = q.filter(VideoClip.broadcast_at.isnot(None))
+        q = q.filter(_broadcast_sql())
     elif stage == "draft":
         # NULL IS DRAFT. Every clip produced before this column existed
         # has one, and treating those as "no stage" would empty the tab
@@ -497,9 +526,9 @@ def flow_clips(stage: str = "draft", broadcast: str = "",
     else:
         raise HTTPException(400, "stage must be draft, final or broadcast")
     if broadcast == "1":
-        q = q.filter(VideoClip.broadcast_at.isnot(None))
+        q = q.filter(_broadcast_sql())
     elif broadcast == "0":
-        q = q.filter(VideoClip.broadcast_at.is_(None))
+        q = q.filter(~_broadcast_sql())
     if course_id:
         q = q.filter(VideoClip.course_id == course_id)
     rows = (q.order_by(VideoClip.captured_at.desc())
@@ -705,16 +734,39 @@ def unaccept_clip(clip_id: int, db: Session = Depends(get_db)):
 @router.post("/clips/{clip_id}/broadcast")
 def broadcast_clip(clip_id: int, on: bool = Form(True),
                    db: Session = Depends(get_db)):
-    """Mark a clip as broadcast, from whatever stage it is in.
+    """Put a clip on the Broadcast channel, from whatever stage it is in.
 
     DELIBERATELY NOT A STAGE CHANGE. A draft that goes out is still a
     draft nobody has approved, and recording it as "final" would lose
     that distinction for good.
+
+    BOTH COLUMNS, because the word "broadcast" is written down twice in
+    this database and only one of the two is read by anything a viewer
+    can see. `is_highlight` IS the Broadcast channel: the Broadcast
+    page's list, `/broadcast/channels`, every channel playlist and
+    `/broadcast/next` all filter on it and on nothing else.
+    `broadcast_at` is this page's own record of WHEN it went out, and
+    the delete guards below are the only other things that read it.
+
+    FOR A WHILE THIS ENDPOINT SET ONLY `broadcast_at`. Pressing
+    Broadcast here therefore did nothing whatsoever outside this page:
+    the button changed to "un-broadcast", the strip's broadcast count
+    went up, the clip was protected from deletion -- every signal an
+    operator gets said it had gone out -- and it never appeared on a
+    channel, a playlist or a clubhouse TV, because nothing downstream
+    has ever looked at that column. About a hundred clips were
+    broadcast into that silence before anybody noticed, which is the
+    whole shape of the failure: it read exactly like a result.
+
+    The Production page's own Broadcast button (admin
+    `/clips/{id}/broadcast`) sets `is_highlight`, which is why the same
+    press worked there and not here.
     """
     c = db.get(VideoClip, clip_id)
     if not c:
         raise HTTPException(404, "clip not found")
     c.broadcast_at = _utcnow() if on else None
+    c.is_highlight = bool(on)
     db.commit()
     return _clip_row(c)
 
@@ -2617,7 +2669,7 @@ def delete_flow_raw(upload_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "recording not found")
     _clips = (db.query(VideoClip)
               .filter(VideoClip.long_upload_id == upload_id).all())
-    _out = [c for c in _clips if c.broadcast_at is not None]
+    _out = [c for c in _clips if _is_broadcast(c)]
     if _out:
         raise HTTPException(
             409,
@@ -2823,7 +2875,7 @@ def _one_clip_per_cut(db, upload_id: int) -> list:
         for _cut_id, _clips in _by_cut.items():
             # Newest first, so everything after the head is superseded.
             for c in _clips[1:]:
-                if c.broadcast_at is not None:
+                if _is_broadcast(c):
                     log.info("flow: clip %s of cut %s is superseded but has "
                              "been broadcast — left alone", c.id, _cut_id)
                     continue
@@ -3030,7 +3082,7 @@ def delete_flow_clip(clip_id: int, db: Session = Depends(get_db)):
     c = db.get(VideoClip, clip_id)
     if not c:
         raise HTTPException(404, "clip not found")
-    if c.broadcast_at is not None:
+    if _is_broadcast(c):
         raise HTTPException(
             409, "this clip has been broadcast — un-broadcast it first if "
                  "you really mean to delete it")

@@ -83,8 +83,14 @@ ok_("...and only that one does",
     "armedDel" not in _cut and "armedDel" not in _draft)
 
 # ── 4. THE GUARDS THAT WERE THERE STAY ──────────────────────────────
+# THE FACT, NOT THE TIME. "Broadcast" is two columns: `is_highlight`
+# is the channel a viewer sees, `broadcast_at` is the flow page's note
+# of when it went out, and a clip promoted from the Production page
+# has only the first. Disabling on the timestamp alone let the delete
+# through for something playing in a clubhouse, so the card reads the
+# server's answer to "is it out", asked of both.
 ok_("a broadcast clip still cannot be deleted from the row",
-    "!!c.broadcast_at" in _clip)
+    "!!c.broadcast" in _clip and "!!c.broadcast_at" not in _clip)
 ok_("...and the server refuses it anyway",
     "has been broadcast — un-broadcast it first" in BACK)
 ok_("a cut under a draft still cannot be deleted",

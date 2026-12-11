@@ -479,6 +479,56 @@ def _reap_orphaned_jobs() -> None:
         db.close()
 
 
+def _heal_broadcast_flags() -> None:
+    """Put the clips that were broadcast into silence onto the channel.
+
+    WHAT WENT WRONG. The Production Flow page's Broadcast button set
+    `broadcast_at` and nothing else. The Broadcast channel is
+    `is_highlight`: the Broadcast page's list, `/broadcast/channels`,
+    every channel playlist and `/broadcast/next` read that column and
+    no other. So a press on that page moved a clip nowhere at all,
+    while every signal it gave back -- the button flipping to
+    "un-broadcast", the strip's broadcast count, the delete guard
+    refusing to throw the clip away -- said it had gone out. Around a
+    hundred clips were promoted that way before anybody looked for
+    them on a TV and found an empty loop.
+
+    The button now writes both columns. This repairs the ones already
+    pressed, so they do not have to be found and pressed again, and it
+    is a plain catch-up rather than a migration: a clip that has a
+    broadcast time has been broadcast, so it belongs on the channel.
+
+    ONE DIRECTION ONLY. A clip flagged from the Production page has no
+    broadcast time, and inventing one would claim to know an hour that
+    was never recorded; the flow page reads both columns now, so it
+    shows those correctly without a stamp. Idempotent: after the first
+    boot that fixes them there is nothing left to match.
+    """
+    from .database import SessionLocal
+    from .models import VideoClip
+
+    db = SessionLocal()
+    try:
+        rows = (db.query(VideoClip)
+                .filter(VideoClip.broadcast_at.isnot(None),
+                        VideoClip.is_highlight.is_(False))
+                .all())
+        if not rows:
+            return
+        for c in rows:
+            c.is_highlight = True
+        db.commit()
+        _glog.info("startup: put %d clip(s) that had been broadcast from the "
+                   "flow page onto the Broadcast channel -- they had a "
+                   "broadcast time but not the flag the channel reads",
+                   len(rows))
+    except Exception as exc:  # noqa: BLE001
+        _glog.warning("startup: broadcast flag heal failed: %s", exc)
+        db.rollback()
+    finally:
+        db.close()
+
+
 def _heal_media_urls() -> None:
     """Rewrite stored /uploads/clips media URLs whose origin doesn't match
     this instance's app_base_url. Production historically stamped clips with
@@ -590,6 +640,7 @@ def _startup() -> None:
     Base.metadata.create_all(bind=engine)
     _migrate()
     _heal_media_urls()
+    _heal_broadcast_flags()
     _reap_orphaned_jobs()
     _remove_retired_courses()
     _sweep_d3_previews()
