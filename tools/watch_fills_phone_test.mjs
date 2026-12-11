@@ -80,7 +80,7 @@ function check(label, got, want = true) {
 
 const browser = await chromium.launch();
 
-async function open(ctxOpts, strip, withReel) {
+async function open(ctxOpts, strip, withReel, slowReel) {
   const ctx = await browser.newContext(ctxOpts);
   if (strip) {
     // EXACTLY WHAT AN iPHONE IS MISSING, and nothing else.
@@ -134,15 +134,20 @@ async function open(ctxOpts, strip, withReel) {
   await page.route('**/api/**', r => r.fulfill({ json: {} }));
   await page.route('**/js.stripe.com/**', r => r.abort());
   await page.route('**/api/public/contests*', r => r.fulfill({ json: [] }));
-  await page.route('**/api/broadcast/channels/**/reel', r =>
-    r.fulfill({ json: withReel
+  await page.route('**/api/broadcast/channels/**/reel', async (r) => {
+    // A COLD CHANNEL OF A HUNDRED SWINGS TAKES A WHILE TO JOIN, and
+    // the viewer presses the expand button while it is still being
+    // built. That is the sequence this delay reproduces.
+    if (slowReel) await new Promise((res) => setTimeout(res, 1500));
+    return r.fulfill({ json: withReel
       ? { key: 'course-2', label: 'Rivertowne', reel: '/reel.mp4',
           total_sec: 6,
           clips: [{ ...clipRow(1, 'B. Baldwin'), start_sec: 0,
                     duration_sec: 3 },
                   { ...clipRow(2, 'A. Partner'), start_sec: 3,
                     duration_sec: 3 }] }
-      : { key: 'course-2', label: 'Rivertowne', reel: null, clips: [] } }));
+      : { key: 'course-2', label: 'Rivertowne', reel: null, clips: [] } });
+  });
   await page.route('**/api/broadcast/channels/**/playlist*', r =>
     r.fulfill({ json: { key: 'course-2', label: 'Rivertowne',
                         clips: [clipRow(1, 'B. Baldwin'),
@@ -318,6 +323,42 @@ console.log('a joined channel: one load, so iOS shows its controls once');
         await page.evaluate(() => window.__fs.entered), entered);
   check('...and the viewer is still in it',
         await page.evaluate(() => window.__fs.displaying));
+  await ctx.close();
+}
+
+console.log('a reel that arrives AFTER the viewer is already full screen');
+{
+  // THE REGRESSION THIS GUARDS. Skipping the swap because iOS's
+  // player was already up threw the reel away and left the whole
+  // session on one-file-per-swing -- which IS the controls coming
+  // back between every swing, caused by the code meant to fix it.
+  const { ctx, page } = await open({ ...devices['iPhone 13'], hasTouch: true },
+                                   true, true, true);
+  const srcOf = () => page.evaluate(() => {
+    const v = document.querySelector('.watch-frame video');
+    return v ? v.getAttribute('src') : 'NO VIDEO';
+  });
+  check('it starts clip by clip while the reel is being built',
+        (await srcOf()).startsWith('/clip.mp4'));
+  await page.locator('button[title="Fill the screen"]').click();
+  await page.waitForTimeout(400);
+  check("the viewer is in iOS's player",
+        await page.evaluate(() => window.__fs.displaying));
+  // ...and only now does the reel turn up.
+  await page.waitForTimeout(2000);
+  check('the reel is NOT swapped in under the player',
+        (await srcOf()).startsWith('/clip.mp4'));
+
+  // THE NEXT CLIP BOUNDARY IS A LOAD ALREADY. Spending it on the reel
+  // costs nothing extra and is the last load the viewer gets.
+  await page.evaluate(() => {
+    document.querySelector('.watch-frame video')
+      .dispatchEvent(new Event('ended'));
+  });
+  await page.waitForTimeout(800);
+  check('THE CLIP BOUNDARY JOINED THE CHANNEL', await srcOf(), '/reel.mp4');
+  check('...and it loops from here on', await page.evaluate(() =>
+    document.querySelector('.watch-frame video').loop));
   await ctx.close();
 }
 

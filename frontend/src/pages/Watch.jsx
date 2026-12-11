@@ -93,6 +93,23 @@ export default function Watch() {
   // drops the viewer out of full screen for good, or Done cannot get
   // them out at all.
   const advancingRef = useRef(false);
+  // ── A REEL THAT ARRIVED AT THE WRONG MOMENT ───────────────────────
+  //
+  // A cold channel of a hundred swings takes a while to join, and the
+  // viewer does not wait -- they press the expand button while it is
+  // still building. Changing the `src` under iOS's player is the very
+  // load this all exists to avoid, so the swap cannot happen then.
+  //
+  // SKIPPING IT ALTOGETHER WAS WORSE, and is what shipped: the reel
+  // was thrown away and the whole session stayed on one-file-per-
+  // swing, which is the controls coming back between every swing --
+  // the exact complaint, now caused by the code meant to fix it.
+  //
+  // So it waits for the end of the clip that is playing. A clip
+  // ending is ALREADY a load; taking that moment to switch to the
+  // reel instead of to the next clip costs nothing extra, and it is
+  // the last load the viewer gets.
+  const pendingReelRef = useRef(null);
   const videoRef = useRef(null);
   const frameRef = useRef(null);
   const advanceTimer = useRef(null);
@@ -283,6 +300,7 @@ export default function Watch() {
   // Initial pull + grab leaderboard data for slate frames.
   useEffect(() => {
     playlistRef.current = { clips: [], idx: -1 };
+    pendingReelRef.current = null;
     setReel(null);
     setReelAt(0);
     let dead = false;
@@ -313,9 +331,9 @@ export default function Watch() {
           // avoid, and it would shut the player under them. If they
           // got there first, this channel plays clip by clip for the
           // rest of the session -- which is only what it did before.
-          if (wantNativeRef.current) return;
           setChannelInfo({ label: data.label,
                            count: (data.clips || []).length });
+          if (wantNativeRef.current) { pendingReelRef.current = data; return; }
           // THE LIST'S OWN TIMER STOPS HERE, or a slate still queued
           // from before the swap would call `next()` underneath the
           // reel and start a clip playing behind it.
@@ -351,6 +369,10 @@ export default function Watch() {
   // dead reel, and the screen would sit black for good. Dropping the
   // reel is what lets the fallback actually show.
   function onReelError() {
+    // AND DO NOT PUT IT STRAIGHT BACK. The reel just failed to play;
+    // a copy of it waiting in the wings would be swapped in again at
+    // the next clip boundary and fail the same way, for ever.
+    pendingReelRef.current = null;
     setReel(null);
     setReelAt(0);
     next();
@@ -381,6 +403,17 @@ export default function Watch() {
     // BEFORE THE SRC CHANGES, because iOS closes its player the moment
     // it does and the listener above has to know why.
     advancingRef.current = true;
+    // THE ONE FREE MOMENT TO JOIN. This clip is ending, so a load is
+    // happening whatever we do; spending it on the reel rather than
+    // on the next clip means the viewer pays for one more and then
+    // never again.
+    const waiting = pendingReelRef.current;
+    if (waiting) {
+      pendingReelRef.current = null;
+      clearTimeout(advanceTimer.current);
+      setReel(waiting);
+      return;
+    }
     next();
   }
   function onVideoError() {
