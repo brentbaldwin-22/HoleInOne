@@ -175,22 +175,86 @@ ok_("...and does not restart the ring", one._losing() is False)
 ok_("...even though it is over the share",
     miss / span > C._LOSS_FRAC, "%.3f" % (miss / span))
 
+# ── 4b. THE TEE, 13 DEC: FEW HOLES, EACH WIDE ────────────────────────
+#
+# THE SHAPE THE HOLE COUNT COULD NOT SEE, and the reason this section
+# exists. The tee lost 20s in 5 holes of a 193s recording -- 10% of
+# it, four seconds at a time. `_LOSS_MIN_HOLES` wants three holes at
+# once, and spread like that a 60-second window held about 1.6, so the
+# rule refused it every single pass. Worse: refusing also RESET the
+# give-up latch, so the ring could never accumulate a reason to
+# complain either. Nothing restarted, nothing logged, one clip in ten
+# unusable, and `journalctl | grep LOSING` came back empty -- which
+# reads exactly like a healthy rig.
+#
+# TWO WIDE HOLES, which is what a 120s window of that recording holds
+# and is the case the old rule cannot reach BY CONSTRUCTION: two is
+# fewer than `_LOSS_MIN_HOLES`, so no threshold on share could have
+# saved it. 14s of 120 is 11.7%, against the recording's own 10.4%.
+_w = int(C._LOSS_WINDOW)
+_drop = list(range(30, 37)) + list(range(80, 87))     # 7s, 7s
+tee13 = ring_with(holed(_w, _drop))
+miss, holes, span = tee13._recent_loss()
+ok_("the fault is fewer holes than the scattered rule wants",
+    holes < C._LOSS_MIN_HOLES, "%d holes" % holes)
+ok_("...each one wide", holes and miss / holes >= 3.0,
+    "%.1fs per hole" % (miss / holes if holes else 0))
+ok_("...losing well over the severe share", miss / span > C._LOSS_FRAC_SEVERE,
+    "%.1f%%" % (100.0 * miss / span))
+# THE DISCRIMINATOR, in the manner of `test_the_old_test_still_says_healthy`
+# above: if the old rule would have caught this, the case proves nothing.
+ok_("THE OLD RULE WOULD HAVE LET THIS PASS",
+    not (miss / span > C._LOSS_FRAC and holes >= C._LOSS_MIN_HOLES),
+    "%.1f%% in %d holes" % (100.0 * miss / span, holes))
+ok_("...but the ring catches it now", tee13._losing() is True)
+ok_("...and tore the child down", tee13._proc is None)
+
+# AND THE HICCUP STILL DOES NOT TRIP IT. The severity rule has to be
+# the thing that separates these two, not the hole count.
+_two = ring_with(holed(_w, [30, 31, 32, 33, 80, 81, 82, 83]))
+miss2, holes2, span2 = _two._recent_loss()
+ok_("two four-second dropouts are under the severe share",
+    miss2 / span2 <= C._LOSS_FRAC_SEVERE, "%.1f%%" % (100.0 * miss2 / span2))
+ok_("...so a working stream is left alone", _two._losing() is False)
+
+# ── 4c. THE WINDOW MUST BE WIDE ENOUGH TO HOLD THE PATTERN ───────────
+#
+# The constant and the rule are one decision. A window that cannot fit
+# `_LOSS_MIN_HOLES` of the gaps a real fault makes is a rule that
+# cannot fire, whatever its thresholds say.
+ok_("the judging window spans more than two minutes of holes",
+    C._LOSS_WINDOW >= 100.0, "%.0fs" % C._LOSS_WINDOW)
+ok_("...and the severe share sits between a hiccup and the fault",
+    C._LOSS_FRAC < C._LOSS_FRAC_SEVERE < 0.104,
+    "%.3f < %.3f < 0.104 (13 Dec ran 10.4%%)"
+    % (C._LOSS_FRAC, C._LOSS_FRAC_SEVERE))
+ok_("...and needs more than one hole, leaving single dropouts to the "
+    "stall watchdog",
+    C._LOSS_MIN_HOLES_SEVERE >= 2 and
+    C._LOSS_MIN_HOLES_SEVERE < C._LOSS_MIN_HOLES,
+    "%d" % C._LOSS_MIN_HOLES_SEVERE)
+
 # ── 5. a new child is not blamed for the old one's holes ─────────────
 # The restart itself leaves a hole, and every hole from before it is
 # still on the disk. Counting those would have the ring restart for the
 # damage its own restart did, and go on doing it.
 now = now_s()
+# THE CLEAN STRETCH MUST BE LONG ENOUGH TO BE JUDGED. Below
+# `_LOSS_MIN_SPAN` this passes because nothing was read at all, not
+# because the old child's holes were excluded -- which is the opposite
+# of what it is here to prove.
+_clean_span = C._LOSS_MIN_SPAN + 15.0
 mixed = ring_with(
-    # 30 badly holed seconds, then a 4s restart hole, then 30 clean.
-    holed(30, [2, 6, 10, 14, 18, 22, 26], end=now - 34.0)
-    + clean(30, end=now),
-    child_started_at=now - 29.5,
+    # Badly holed seconds, then a 4s restart hole, then a clean run.
+    holed(30, [2, 6, 10, 14, 18, 22, 26], end=now - (_clean_span + 4.0))
+    + clean(int(_clean_span), end=now),
+    child_started_at=now - (_clean_span - 0.5),
 )
 miss, holes, span = mixed._recent_loss()
 ok_("holes from before this child are not counted",
     (miss, holes) == (0.0, 0), "%s missing in %s holes" % (miss, holes))
 ok_("...and the span judged is only the new child's",
-    25.0 <= span <= 31.0, "%.1f" % span)
+    _clean_span - 5.0 <= span <= _clean_span + 2.0, "%.1f" % span)
 ok_("...so the ring is not restarted for them", mixed._losing() is False)
 
 # ── 6. cooldown ──────────────────────────────────────────────────────
@@ -276,18 +340,28 @@ ok_("...and a real drop on that camera is still found",
 # ring's own `_seg_len`, measured over everything it holds, is what
 # `_recent_loss` passes in — and this is the case that needs it.
 now = now_s()
+# LONG ENOUGH TO BE JUDGED AT ALL. The new child's own output has to
+# clear `_LOSS_MIN_SPAN` or `_recent_loss` declines to read a share off
+# it -- and when that floor was raised with the window, this fixture's
+# 30 seconds quietly fell under it and the three checks below passed on
+# a sample nobody had looked at. Sized off the constant so it cannot
+# drift under it again in silence.
+_newspan = C._LOSS_MIN_SPAN + 15.0
 worst = ring_with(
-    # A long clean history from the previous child, then 30s of a new
-    # one that is dropping every other second.
-    clean(120, end=now - 31.0)
-    + [now - 29.0 + 2.0 * i for i in range(15)],
-    child_started_at=now - 29.5,
+    # A long clean history from the previous child, then a stretch of a
+    # new one that is dropping every other second.
+    clean(120, end=now - (_newspan + 1.0))
+    + [now - (_newspan - 1.0) + 2.0 * i
+       for i in range(int(_newspan / 2.0))],
+    child_started_at=now - (_newspan - 0.5),
 )
 ok_("the ring's unit comes from everything it holds",
     abs(worst._seg_len - 1.0) < 1e-6, worst._seg_len)
 miss, holes, span = worst._recent_loss()
+_want_holes = int(_newspan / 2.0) - 1
 ok_("...so a child dropping every other second is caught",
-    holes == 14 and miss == 14.0, "%s missing in %s holes" % (miss, holes))
+    holes == _want_holes and miss == float(_want_holes),
+    "%s missing in %s holes, wanted %d" % (miss, holes, _want_holes))
 ok_("...and not mistaken for a clean 2s camera",
     miss / span > C._LOSS_FRAC, "%.3f" % (miss / span))
 ok_("...and it restarts", worst._losing() is True)

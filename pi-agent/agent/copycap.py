@@ -97,7 +97,20 @@ _STALL_FLOOR = 6.0
 # How far back to judge. Long enough for a share to mean something,
 # short enough that this morning's damage is not still being punished
 # this afternoon.
-_LOSS_WINDOW = 60.0
+#
+# RAISED FROM 60s, BECAUSE 60 COULD NOT SEE THE FAULT IT WAS LOOKING
+# FOR. On 13 Dec the tee lost 20s in 5 holes of a 193s recording --
+# 10% of it, four seconds at a time. Spread like that, a 60-second
+# window holds about 1.6 holes, so `_LOSS_MIN_HOLES` below refused it
+# every pass; and because the window read clean by its own test, it
+# also RESET the give-up latch every pass. The rig restarted nothing
+# and logged nothing while one clip in ten was unusable.
+#
+# Two minutes holds three or four of those holes, which is the sample
+# the share was always meant to be read off. It is also about what a
+# default ring retains (`copy_window_seconds` ~155s), so on most rigs
+# this means "everything the ring still has".
+_LOSS_WINDOW = 120.0
 # Loss above this share of the judged span is degradation, not a
 # hiccup. Measured either side of that restart: 0.8% healthy against
 # 15-36% sick. There is a wide empty floor between the two and this
@@ -109,9 +122,34 @@ _LOSS_FRAC = 0.05
 # this is for is many small holes, scattered — which is what the tee
 # produced and what a clip jumps on.
 _LOSS_MIN_HOLES = 3
+# ── AND THE SHAPE THAT RULE CANNOT SEE ──────────────────────────────
+#
+# `_LOSS_MIN_HOLES` encodes "scattered", which was the 7 Dec fault: 14
+# holes in 79 s, small and everywhere. It is silent on the opposite
+# shape -- FEW HOLES, EACH LARGE -- which loses just as much footage
+# and is what the tee did on 13 Dec. Counting holes is a proxy for
+# severity, and a proxy that a real fault can walk straight past.
+#
+# So loss above this share is degradation whatever its shape, and
+# needs only enough holes to tell it from a single dropout. The two
+# rules together: a lot of small holes, or a meaningful share in more
+# than one place.
+#
+# WHY 8%. The 13 Dec recordings ran 10.4%; one 4s dropout in two
+# minutes is 3.3%, and two of them 6.7% -- hiccups, which must not
+# tear down a working stream. 8% sits in the gap, nearer the hiccups
+# than the fault, because the cost of acting is one short blackout
+# and the cost of not acting is a clip the operator cannot use.
+_LOSS_FRAC_SEVERE = 0.08
+# MORE THAN ONE PLACE. A single wide dropout is the stall watchdog's
+# business, not this one's, and tearing the stream down for one is the
+# very thing `_LOSS_MIN_HOLES` was written to prevent.
+_LOSS_MIN_HOLES_SEVERE = 2
 # Below this much of the child's own output the sample is too short to
-# read a share off at all.
-_LOSS_MIN_SPAN = 20.0
+# read a share off at all. Raised with the window it belongs to: a
+# share off twenty seconds of a two-minute window is read from a sixth
+# of the evidence, and the restart it might order is not free.
+_LOSS_MIN_SPAN = 45.0
 # How long a restarted ring is left alone before it is judged again.
 # Without this a camera that restarting cannot fix gets restarted
 # every sweep, and a blackout each time is worse than the partial
@@ -655,7 +693,17 @@ class SegmentRing:
         missing, holes, span = self._recent_loss()
         if span <= 0:
             return False
-        if missing <= span * _LOSS_FRAC or holes < _LOSS_MIN_HOLES:
+        share = missing / span
+        # ── TWO SHAPES OF THE SAME FAULT ────────────────────────────
+        #
+        # SCATTERED: a lot of small holes, the 7 Dec tee. MASSED: a
+        # few large ones, the 13 Dec tee -- 10% of a recording gone
+        # four seconds at a time, which the first rule refused every
+        # pass because it never saw three holes at once.
+        _scattered = share > _LOSS_FRAC and holes >= _LOSS_MIN_HOLES
+        _massed = (share > _LOSS_FRAC_SEVERE
+                   and holes >= _LOSS_MIN_HOLES_SEVERE)
+        if not (_scattered or _massed):
             # A CLEAN WINDOW IS WHAT CLEARS THE LATCH. A give-up that
             # only ever closed would leave the ring blind for the rest
             # of the day over a squall that passed in ten minutes.
@@ -663,6 +711,7 @@ class SegmentRing:
                 self._loss_restarts = 0
                 self._loss_gave_up = False
             return False
+        _rule = "scattered" if _scattered else "few but wide"
         now = time.time()
         if now - self._loss_restart_at < _LOSS_COOLDOWN:
             return False
@@ -671,11 +720,11 @@ class SegmentRing:
                 self._loss_gave_up = True
                 log.error(
                     "copycap: still losing %.0fs in %d hole(s) of the last "
-                    "%.0fs (%.0f%%) after %d restart(s) — leaving the ring "
-                    "up. Restarting is not clearing it, so the camera or "
-                    "the link is dropping the stream, not the recorder. "
+                    "%.0fs (%.0f%%, %s) after %d restart(s) — leaving the "
+                    "ring up. Restarting is not clearing it, so the camera "
+                    "or the link is dropping the stream, not the recorder. "
                     "Clips cut from here will have holes and will say so.",
-                    missing, holes, span, 100.0 * missing / span,
+                    missing, holes, span, 100.0 * share, _rule,
                     self._loss_restarts,
                 )
             return False
@@ -683,10 +732,10 @@ class SegmentRing:
         self._loss_restart_at = now
         log.warning(
             "copycap: the ring is arriving but LOSING — %.0fs missing in "
-            "%d hole(s) of the last %.0fs (%.0f%%). Restarting it. The "
-            "stall watchdog cannot see this: segments are arriving, just "
-            "not all of them. (loss restarts: %d)",
-            missing, holes, span, 100.0 * missing / span,
+            "%d hole(s) of the last %.0fs (%.0f%%, %s). Restarting it. "
+            "The stall watchdog cannot see this: segments are arriving, "
+            "just not all of them. (loss restarts: %d)",
+            missing, holes, span, 100.0 * share, _rule,
             self._loss_restarts,
         )
         self._last_seen_at = 0.0
