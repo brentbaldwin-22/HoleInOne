@@ -106,7 +106,7 @@ export default function Register() {
     setSubmitting(true);
     setError(null);
     try {
-      if (!mobile && !email) throw new Error("Enter a mobile number or an email so we can text you your clips.");
+      if (!email) throw new Error("Enter your email — that's where your clips are sent.");
       if (!selfieFile) throw new Error("Take your outfit photo so we can match your shots.");
       const teeDate = dateRef.current?.value || "";
       const teeClock = clockRef.current?.value || "";
@@ -201,7 +201,7 @@ export default function Register() {
         </div>
         <div className="row">
           <div className="field">
-            <label>Mobile</label>
+            <label>Mobile <span className="muted">(optional)</span></label>
             <input
               type="tel"
               inputMode="tel"
@@ -213,11 +213,11 @@ export default function Register() {
           </div>
           <div className="field">
             <label>Email</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" />
+            <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" />
           </div>
         </div>
         <div className="hint small muted" style={{ margin: "-8px 0 14px" }}>
-          We'll text or email when your gallery's ready. At least one required.
+          We'll email your gallery link when it's ready.
         </div>
 
         {/* Date and time rather than a pick from a published list: the

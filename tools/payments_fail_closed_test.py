@@ -150,6 +150,35 @@ if r_commit != -1 and r_notify != -1:
     check("register commits BEFORE it notifies", r_commit < r_notify)
     check("register's notify is guarded", "except Exception" in reg[r_notify:])
 
+# --- 9. a golfer who pays must be reachable -------------------------------
+#     Registration accepted "mobile or email". SMS is unconfigured, so a
+#     mobile-only golfer got nothing: not the confirmation, and not the
+#     gallery link they paid $20 for. send_email(None, ...) returns
+#     silently, so nothing anywhere flagged it.
+# Anchored to the raise, not the bare condition: public.py already had
+# an `if not email.strip():` inside the `if user:` block for defaulting
+# the address from the account, which made a looser check pass even with
+# this guard removed.
+check(
+    "register requires an email address",
+    'if not email.strip():\n        raise HTTPException(400, "email required")' in pub,
+)
+check(
+    "register no longer accepts mobile-only",
+    "if not (mobile.strip() or email.strip()):" not in pub,
+)
+
+reg_jsx = (ROOT / "frontend/src/pages/Register.jsx").read_text()
+check(
+    "the email field is required in the form",
+    'required type="email"' in reg_jsx or 'type="email" required' in reg_jsx,
+)
+check("the form validates email before submitting", "if (!email)" in reg_jsx)
+
+# Promising a text that cannot arrive is the same defect one layer up.
+conf = (ROOT / "frontend/src/pages/Confirmation.jsx").read_text()
+check("the confirmation page does not promise a text", "in your texts" not in conf)
+
 if fails:
     for f in fails:
         print(f"FAIL  {f}")

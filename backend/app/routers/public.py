@@ -515,8 +515,15 @@ async def register(
         if not name.strip():
             name = user.name or user.email
 
-    if not (mobile.strip() or email.strip()):
-        raise HTTPException(400, "mobile or email required")
+    # EMAIL IS THE DELIVERY CHANNEL, so it is the one that is required.
+    # This used to accept either, and a golfer who gave only a mobile
+    # number received nothing at all -- not the confirmation, and not the
+    # gallery link they had paid $20 for -- because SMS is unconfigured
+    # and send_email(None, ...) returns silently. Nothing flagged it.
+    # Mobile stays optional so the numbers are already on file the day
+    # Twilio is switched on.
+    if not email.strip():
+        raise HTTPException(400, "email required")
 
     # Checked before anything is written. A deployment that has lost its
     # Stripe key used to register the golfer free and confirm them; it

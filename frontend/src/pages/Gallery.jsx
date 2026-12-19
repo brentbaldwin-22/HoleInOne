@@ -122,7 +122,7 @@ export default function Gallery() {
           <div className="muted inline" style={{ margin: "0 auto 8px" }}>
             <Icon name="clock" size={18} /> Still processing
           </div>
-          <p className="muted small">We'll text the moment your clips are ready.</p>
+          <p className="muted small">We'll email the moment your clips are ready.</p>
         </div>
       )}
 
