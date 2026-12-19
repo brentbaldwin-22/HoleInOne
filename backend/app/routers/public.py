@@ -24,7 +24,10 @@ from ..schemas import (
 from ..services import appearance, highlights, notifications, tee_times
 from ..services import site_theme
 from ..services.qr import generate_qr_png
-from ..services.stripe_service import create_registration_payment_intent
+from ..services.stripe_service import (
+    create_registration_payment_intent,
+    payments_configured,
+)
 from ..services.tee_sheet import list_available_tee_times
 
 router = APIRouter(prefix="/api/public", tags=["public"])
@@ -511,6 +514,13 @@ async def register(
 
     if not (mobile.strip() or email.strip()):
         raise HTTPException(400, "mobile or email required")
+
+    # Checked before anything is written. A deployment that has lost its
+    # Stripe key used to register the golfer free and confirm them; it
+    # now turns them away, and it does so here rather than after the
+    # participant row is flushed and the selfie is on disk.
+    if not payments_configured():
+        raise HTTPException(503, "payments are not configured, so registration is closed")
 
     course = _get_course_by_token(db, course_token)
     if tee_time_at:

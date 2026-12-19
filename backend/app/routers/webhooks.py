@@ -10,7 +10,7 @@ from ..models import ClipProcessingStatus, Participant, VideoClip
 from ..schemas import IncomingClip
 from ..services import notifications, thanks
 from ..services.matcher import match_clip
-from ..services.stripe_service import verify_webhook
+from ..services.stripe_service import WebhookNotVerifiable, verify_webhook
 
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 
@@ -74,6 +74,13 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     sig = request.headers.get("stripe-signature", "")
     try:
         event = verify_webhook(body, sig)
+    except WebhookNotVerifiable as exc:
+        # 503 rather than 400: nothing is wrong with Stripe's event, the
+        # server just cannot check it. Stripe retries on 5xx for hours,
+        # so payments taken during a misconfigured window still land
+        # once the secret is in place -- which is the whole point of not
+        # swallowing these.
+        raise HTTPException(503, f"webhook not configured: {exc}")
     except Exception as exc:  # pragma: no cover - passthrough of Stripe errors
         raise HTTPException(400, f"bad signature: {exc}")
 
