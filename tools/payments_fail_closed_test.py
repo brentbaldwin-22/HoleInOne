@@ -117,6 +117,39 @@ check(
     "allow_unpaid_registration: bool = False" in cfg,
 )
 
+# --- 8. the payment is committed BEFORE anyone is told about it ----------
+#     notify_registration_confirmed used to run before db.commit(). That
+#     was harmless while send_email only wrote a log line, but once SMTP
+#     was configured a Gmail auth failure raised, the commit never ran,
+#     and a golfer who had paid was recorded as unpaid.
+def body(src, start, end_markers):
+    i = src.index(start)
+    ends = [src.index(m, i + 1) for m in end_markers if m in src[i + 1:]]
+    return src[i:min(ends)] if ends else src[i:]
+
+
+hook = body(wh, "async def stripe_webhook", ["\n@router.", "\n# ---"])
+commit = hook.find("db.commit()")
+notify = hook.find("notify_registration_confirmed")
+check("the webhook commits the payment", commit != -1)
+check("the webhook still sends a confirmation", notify != -1)
+if commit != -1 and notify != -1:
+    check("the webhook commits BEFORE it notifies", commit < notify)
+# Scoped to AFTER the notify call: stripe_webhook already has an
+# `except Exception` for the signature check further up, which made
+# an unscoped search pass even with the notify guard removed.
+if notify != -1:
+    check("the webhook's notify cannot undo the payment",
+          "except Exception" in hook[notify:])
+
+reg = body(pub, "async def register(", ["\n@router."])
+r_commit = reg.find("db.commit()")
+r_notify = reg.find("notify_registration_confirmed")
+check("register commits the row", r_commit != -1)
+if r_commit != -1 and r_notify != -1:
+    check("register commits BEFORE it notifies", r_commit < r_notify)
+    check("register's notify is guarded", "except Exception" in reg[r_notify:])
+
 if fails:
     for f in fails:
         print(f"FAIL  {f}")
