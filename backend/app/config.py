@@ -76,6 +76,16 @@ class Settings(BaseSettings):
     # registers free. It must never be set on the deployment that takes
     # real money.
     allow_unpaid_registration: bool = False
+    # HOW LONG A REGISTRATION MAY SIT UNPAID before it is swept away.
+    # A golfer who reaches the card screen and walks off used to leave a
+    # row behind for ever: it showed on the roster as a golfer, it held a
+    # seat against max_players, and its gallery token could claim clips.
+    # The sweeper cancels the PaymentIntent and deletes the row, so the
+    # window is also how long the intent stays confirmable.
+    abandoned_registration_minutes: int = 45
+    # Log what the sweeper WOULD remove and remove nothing. For looking
+    # before leaping on a deployment with real registrations in it.
+    abandoned_sweep_dry_run: bool = False
     # The course's share of each entry, as a percent. Ours is the
     # remainder, so the two can never drift apart or sum to anything
     # other than the whole. Per-course deals, when they happen, belong

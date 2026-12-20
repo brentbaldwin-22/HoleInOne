@@ -10,7 +10,7 @@ from typing import Optional
 import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -468,6 +468,34 @@ def course_qr_png(course_token: str, db: Session = Depends(get_db)):
     )
 
 
+def _seats_taken(db: Session, tee_time_id: int) -> int:
+    """How many of this tee time's places are really spoken for.
+
+    Paid golfers, plus registrations still inside their payment window.
+
+    COUNTING EVERY ROW WAS WRONG: a golfer who reached the card screen
+    and walked off held a place against max_players for ever, and the
+    tee time filled up with people who never paid. Counting only paid
+    rows is wrong the other way -- it would let two people fill the last
+    place while the first was still typing their card number.
+
+    So the window is the same one the abandoned-registration sweeper
+    uses: you hold your seat for exactly as long as your registration
+    is allowed to live unpaid.
+    """
+    cutoff = datetime.utcnow() - timedelta(
+        minutes=settings.abandoned_registration_minutes
+    )
+    return (
+        db.query(Participant)
+        .filter(
+            Participant.tee_time_id == tee_time_id,
+            or_(Participant.paid.is_(True), Participant.created_at >= cutoff),
+        )
+        .count()
+    )
+
+
 @router.get("/courses/{course_token}/tee-times", response_model=list[TeeTimeOut])
 def available_tee_times(
     course_token: str,
@@ -480,7 +508,7 @@ def available_tee_times(
     db.commit()
     out: list[TeeTimeOut] = []
     for tt in tts:
-        spots = db.query(Participant).filter(Participant.tee_time_id == tt.id).count()
+        spots = _seats_taken(db, tt.id)
         out.append(
             TeeTimeOut(
                 id=tt.id,
@@ -554,7 +582,7 @@ async def register(
     if not selfie_bytes:
         raise HTTPException(400, "empty selfie upload")
 
-    spots_taken = db.query(Participant).filter(Participant.tee_time_id == tt.id).count()
+    spots_taken = _seats_taken(db, tt.id)
     if spots_taken >= tt.max_players:
         raise HTTPException(409, "this tee time is full")
 

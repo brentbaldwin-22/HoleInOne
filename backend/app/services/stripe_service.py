@@ -82,6 +82,42 @@ def refund_payment_intent(payment_intent_id: str | None) -> dict:
         return {"ok": False, "mode": "stripe", "error": str(exc)}
 
 
+def cancel_payment_intent(payment_intent_id: str | None) -> dict:
+    """Stop an abandoned intent from ever being confirmed.
+
+    Returns {ok, mode, status?, error?}. `status` is what Stripe says the
+    intent is now.
+
+    THE POINT IS THE RACE. Deleting an unpaid registration while its
+    intent is still confirmable means a tab left open on the card screen
+    could pay us an hour later, for a golfer who no longer exists -- the
+    webhook would find nobody and return {"ok": true} either way. A
+    cancelled intent cannot be confirmed, so cancelling first closes it.
+
+    A cancel that fails with "already succeeded" is not an error, it is
+    news: they paid. The caller must read `status` and keep the row.
+    """
+    if not payment_intent_id or payment_intent_id.startswith(("pi_mock_", "group_via_")):
+        return {"ok": True, "mode": "mock", "status": "canceled"}
+    if not settings.stripe_secret_key:
+        return {"ok": True, "mode": "mock-no-key", "status": "canceled"}
+
+    import stripe
+
+    stripe.api_key = settings.stripe_secret_key
+    try:
+        intent = stripe.PaymentIntent.cancel(payment_intent_id)
+        return {"ok": True, "mode": "stripe", "status": intent.status}
+    except Exception as exc:  # pragma: no cover - network/stripe errors
+        # Read the status rather than guessing from the message: the one
+        # failure we must not treat as "gone" is an intent that succeeded.
+        try:
+            status = stripe.PaymentIntent.retrieve(payment_intent_id).status
+        except Exception:  # noqa: BLE001
+            status = None
+        return {"ok": False, "mode": "stripe", "status": status, "error": str(exc)}
+
+
 def verify_webhook(payload: bytes, sig_header: str) -> dict:
     if not settings.stripe_webhook_secret:
         # This used to json.loads() the body and hand it back unchecked,
