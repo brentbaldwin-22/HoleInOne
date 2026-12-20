@@ -7,11 +7,27 @@
  * admin pages and the Production Flow page itself was built without
  * any nav at all -- so an operator could get in and not out, and a
  * signed-out one landing on its URL got a sentence telling them to
- * "sign in on an admin page first" with no link to one. Every other
- * page in the console answers that with a Sign in button.
+ * "sign in on an admin page first" with no link to one.
  *
- * Checked by reading the pages, because this is exactly the kind of
- * thing that is obvious in the browser and invisible in a diff.
+ * THIS TEST THEN WENT BLIND, AND A DOOR SHUT BEHIND IT. The nav used
+ * to be copy-pasted into nineteen pages, so the test found a console
+ * page by looking for an inline `className="nav"` in it. The nav was
+ * later lifted into `components/AdminNav.jsx` -- rightly; the copies
+ * had drifted and Claims, Reviews and Swing Audit were reachable from
+ * one page each -- and from that commit on, no page contained the
+ * string this test looked for. Every list it built came back empty,
+ * every loop over those lists ran zero times, and the handful of
+ * checks that remained failed with `got false`.
+ *
+ * While it was blind, Cameras and Swing Audit sat in the nav with no
+ * nav of their own: in from anywhere, out by the Back button. The
+ * class of bug the file was written for, under a test that could no
+ * longer see it.
+ *
+ * So the checks below are phrased against the nav as it IS -- one
+ * component, one list -- and the central one is derived from the
+ * router rather than listed here, because a page added later is
+ * exactly the page nobody remembers to add.
  *
  *   node tools/admin_nav_test.mjs
  */
@@ -28,73 +44,92 @@ const check = (label, got, want = true) => {
   if (!ok) failed.push(label);
 };
 
-// Derived rather than listed, so a page added later is covered.
-//
-// TWO FAMILIES, NOT ONE. Most admin pages carry the production
-// console's nav -- Dashboard, Players, Courses, Upload, Production,
-// Clips, Broadcast, Cameras. Claims and Reviews carry a deliberately
-// short one and reach the rest through Dashboard. Requiring every nav
-// to carry every link would be a test demanding the two be merged,
-// which is a design opinion, not a defect. So a console page is one
-// whose nav reaches /admin/production, and those are the ones that
-// must also reach the flow built beside it.
 const files = readdirSync(PAGES).filter((f) => /^Admin.*\.jsx$/.test(f));
 const src = Object.fromEntries(
   files.map((f) => [f, readFileSync(join(PAGES, f), "utf8")]));
-const withNav = files.filter((f) => src[f].includes('className="nav"'));
-const console_ = withNav.filter(
-  (f) => src[f].includes('to="/admin/production"'));
+const NAV = readFileSync(
+  join(ROOT, "frontend/src/components/AdminNav.jsx"), "utf8");
+const APP = readFileSync(join(ROOT, "frontend/src/App.jsx"), "utf8");
 
-console.log("\n1. the console's pages carry its nav");
-check("more than a handful of them do", console_.length >= 10);
-check("Production Flow is one of them",
-      console_.includes("AdminProductionFlow.jsx"));
-// `Make clips by hand` is the third of them: Dashboard, back to
-// Production Flow, and the page itself. It is opened FROM the flow to
-// do one job on one recording, so a full console nav on it would be a
-// row of links away from the thing it was opened to do.
-check("and the short-nav pages are not counted as console pages",
-      withNav.filter((f) => !console_.includes(f)).sort(),
-      ["AdminClaims.jsx", "AdminFlowManual.jsx", "AdminReviews.jsx"]);
-// AND EACH ONE REACHES THE REST THROUGH DASHBOARD, which is the
-// bargain that makes a short nav acceptable rather than a dead end.
-for (const f of withNav.filter((x) => !console_.includes(x))) {
-  check(`  ${f} still reaches Dashboard`,
-        src[f].includes('to="/admin"'));
+// The nav's own list, read out of the component.
+const ITEMS = [...NAV.matchAll(/\["(\/admin[^"]*)",\s*"([^"]+)"\]/g)]
+  .map((m) => m[1]);
+// Which page component serves which admin route, read out of the
+// router. This is the join that makes the check below derived rather
+// than a list somebody has to remember to extend.
+const ROUTES = Object.fromEntries(
+  [...APP.matchAll(/path="(\/admin[^"]*)"\s*\n?\s*element=\{<(\w+)\s*\/>\}/g)]
+    .map((m) => [m[1], m[2]]));
+
+console.log("\n1. the nav is in ONE place");
+check("the component has a list of links", ITEMS.length >= 10);
+// THE DRIFT THAT CAUSED THE REFACTOR. Nineteen copies, and the
+// Dashboard's had twelve links where everyone else's had nine.
+//
+// THE ELEMENT, NOT THE STRING. Searching for `className="nav"` anywhere
+// in the file matched a COMMENT in AdminCameras explaining why the old
+// test failed -- the third check written this way in one sitting, each
+// passing or failing on whether a word appeared rather than on what
+// the code did. A nav is a div that opens with that class.
+const inline = files.filter((f) => /<div\s+className="nav"/.test(src[f]));
+check("and no page builds its own alongside it", inline, []);
+
+console.log("\n2. every page the nav links to carries the nav");
+// THE ONE-WAY DOOR, stated as the rule it always was. A page good
+// enough to link to from everywhere is a page an operator has to be
+// able to leave.
+for (const to of ITEMS) {
+  const page = ROUTES[to];
+  if (!page) { check(`  ${to} is a real route`, false); continue; }
+  const f = `${page}.jsx`;
+  if (!src[f]) { check(`  ${to} → ${f} exists`, false); continue; }
+  check(`  ${to}`, src[f].includes("<AdminNav"));
 }
 
-console.log("\n2. every console page links to Production Flow");
-for (const f of console_) {
-  check(`  ${f}`, src[f].includes('to="/admin/production-flow"'));
+console.log("\n3. the pages that drifted out of reach are in it");
+// Named in the refactor's own account of what went wrong: they
+// existed, worked, and were reachable from exactly one page.
+for (const to of ["/admin/claims", "/admin/reviews", "/admin/swing-audit",
+                  "/admin/production-flow"]) {
+  check(`  ${to}`, ITEMS.includes(to));
 }
 
-console.log("\n3. ...and Production Flow links back out");
-const flow = src["AdminProductionFlow.jsx"];
-for (const to of ["/admin", "/admin/production", "/admin/produced-clips",
-                  "/admin/broadcast-clips", "/admin/cameras"]) {
-  check(`  ${to}`, flow.includes(`to="${to}"`));
-}
-check("and marks itself as the page you are on",
-      /production-flow"\s*className="active"|production-flow"\n\s*className="active"/
-        .test(flow));
+console.log("\n4. the active item is derived, not hand-marked");
+// A page that marks its own link is a page that can be added without
+// being added to anyone else, which is precisely what drifted.
+check("the component reads the URL", NAV.includes("useLocation()"));
+check("...and decides from it", /pathname === to \? "active"/.test(NAV));
+// A LINK marking itself, which is the thing that drifted -- not any
+// element with that class. AdminFlowManual passes `<span
+// className="active">Cutting</span>` as the nav's `children`, which is
+// the component's own documented way for one page to show where it
+// sits inside a flow, and is not a page deciding which nav item is
+// current.
+check("and no page marks a nav link itself",
+      files.filter((f) => /<Link[^>]*className="active"/s.test(src[f])), []);
 
-console.log("\n4. a signed-out operator is given a way in, not prose");
-for (const f of withNav) {
+console.log("\n5. a signed-out operator is given a way in, not prose");
+let guarded = 0;
+for (const f of files) {
   // THE RENDER GUARD, not the first mention. Every one of these pages
   // also has `if (!adminPassword) return;` inside a loader, and a
   // window anchored on that finds no sign-in and reports a page that
   // is perfectly fine as broken.
-  const m = /if\s*\(!adminPassword\)\s*\{\s*\n?\s*return\s*\(/
-    .exec(src[f]);
+  const m = /if\s*\(!adminPassword\)\s*\{\s*\n?\s*return\s*\(/.exec(src[f]);
   if (!m) continue;
+  guarded += 1;
   const block = src[f].slice(m.index, m.index + 900);
   // Either answer is a way in: a link to the sign-in page, or the
   // password field itself rendered in place.
   check(`  ${f}`,
         block.includes('to="/admin"') || /type="password"/.test(block));
 }
+// AND THE LOOP RAN. This section checked nothing at all for however
+// long the list feeding it was empty; a count is what tells the
+// difference between "all of them pass" and "there were none".
+check("...and there were pages to check", guarded >= 5, true);
 
-console.log("\n5. and every page reads the password from the same place");
+console.log("\n6. and every page reads the password from the same place");
 {
   // THE BUG THIS CAUGHT. Production Flow read
   // localStorage["adminPassword"] -- a key nothing writes -- so it was

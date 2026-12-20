@@ -150,6 +150,27 @@ check("it measures with the same function the save uses",
 check("...and commits nothing", "db.commit()" not in PREVIEW
       and "db.add(" not in PREVIEW)
 
+print("it is on the map the operator actually works the green from")
+# WHERE IT WAS PUT FIRST WAS WRONG. The wizard's step-1 list is a real
+# screen, but the green view the operator scrubs and marks the flag on
+# is the Click-to-plot map -- and the flag is a panel there already, so
+# the other half of the measurement belongs beside it. Offered in both.
+check("Click-to-plot has a placing mode for it",
+      'placeOnGreen === "rest"' in WIZ)
+check("...reached from its own panel", 'label="Ball at rest"' in WIZ)
+check("...which sits with the flag it is measured against",
+      WIZ.index('label="Flag stick"') < WIZ.index('label="Ball at rest"'))
+check("...and the click lands on the rest setter",
+      'else if (placeOnGreen === "rest") { setRestFromGreen(pt); }' in WIZ)
+check("...recording the frame the ball was stopped on",
+      "setRestGreenFrame(greenViewFrame" in WIZ)
+check("...and Save & close writes the same key the wizard does",
+      "rest_manual: restGreen ? [restGreen.x, restGreen.y] : null" in WIZ)
+# AN ABSENT KEY READS AS "UNCHANGED" in that merge, so clearing has to
+# send a null rather than nothing.
+check("...with an explicit null when it is cleared",
+      "rest_manual: restGreen ?" in WIZ and ": null," in WIZ)
+
 print("the operator is told to click the ground, not the ball's middle")
 # A systematic error, not a slip: the homography maps the ground plane,
 # so a pixel up the side of the ball reads as a point further away.

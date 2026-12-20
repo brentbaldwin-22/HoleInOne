@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import { Brand } from "../components/Brand.jsx";
+import AdminNav from "../components/AdminNav.jsx";
 import { fmtDateTime } from "../time.js";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
@@ -93,6 +94,9 @@ export default function AdminSwingAudit() {
   return (
     <div style={{ padding: "1rem", maxWidth: 1500, margin: "0 auto" }}>
       <Brand />
+      {/* Reachable from every page in the console and, until now,
+          offering one link back (Production) and nothing else. */}
+      <AdminNav />
       <h2>Swing audit</h2>
       <p style={{ opacity: 0.7, maxWidth: 760 }}>
         Every audio-triggered clip with all the evidence behind its

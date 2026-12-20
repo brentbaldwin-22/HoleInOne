@@ -3085,7 +3085,30 @@ export function ClickToPlotModal({
   // guessed. Null until asked for; the operator can overrule it.
   const [arcFlight, setArcFlight] = useState(null);
   const [arcFlightFrom, setArcFlightFrom] = useState(null);
-  const [placeOnGreen, setPlaceOnGreen] = useState(null); // 'landing' | 'pin'
+  const [placeOnGreen, setPlaceOnGreen] = useState(null);
+  // 'landing' | 'pin' | 'plot' | 'rest'
+  // ── WHERE THE BALL FINISHED ───────────────────────────────────────
+  //
+  // THE ROLLOUT IS NOT MAPPED. A descent chain ends where the ball
+  // stopped FALLING -- the pitch mark -- and a ball bounces and
+  // releases from there, sometimes for several feet. This map is where
+  // the operator is already looking at the green with the flag marked
+  // beside it, so it is where the other half of a closest-to-the-pin
+  // measurement belongs.
+  //
+  // PER SWING, unlike the flag and the tee spot in the panels above:
+  // those belong to the hole and stay put, and this is one ball coming
+  // to rest once.
+  const [restGreen, setRestGreen] = useState(() => {
+    const r = swing.rest_manual;
+    return r
+      ? { x: Math.round(r.x ?? r[0]), y: Math.round(r.y ?? r[1]) }
+      : null;
+  });
+  const [restGreenFrame, setRestGreenFrame] = useState(
+    () => swing.rest_manual_frame ?? null);
+  const [restNote, setRestNote] = useState(null);
+  const [restFeet, setRestFeet] = useState(null);
   const [teeViewFrame, setTeeViewFrame] = useState(null);
   // ── GO TO A FRAME, AS AN EVENT ─────────────────────────────────
   //
@@ -3231,6 +3254,49 @@ export function ClickToPlotModal({
       setPinNote(e?.message || String(e));
     }
   }
+
+  // BOTH ANSWERS FROM ONE CLICK, because nothing else knows either:
+  // which frame the ball had stopped by, and where it was sitting.
+  // Saved by Save & close with the rest of the swing, not on the click,
+  // so Cancel means cancel here as it does everywhere else on this map.
+  function setRestFromGreen(pt) {
+    setRestGreen({ x: Math.round(pt.x), y: Math.round(pt.y) });
+    setRestGreenFrame(greenViewFrame ?? green.frame ?? null);
+    setPlaceOnGreen(null);
+    setRestNote("ball at rest marked — Save & close to keep it");
+  }
+
+  // ── THE NUMBER, WHILE THE MARK IS STILL MOVING ────────────────────
+  //
+  // ASKED OF THE SERVER. The conversion from two green pixels to feet
+  // is the green homography's and the rounding is
+  // `green_calibration._feet_display`'s -- a measurement decision that
+  // module owns. A copy here would be free to drift, and the drift
+  // would show as this panel disagreeing with the number that ships on
+  // the clip. `/distance/preview` runs the same `measure_pair` the save
+  // runs and writes nothing.
+  useEffect(() => {
+    if (!restGreen) { setRestFeet(null); return undefined; }
+    if (!pinGreen) {
+      setRestFeet({ ok: false,
+                    reason: "mark the flag stick above and this becomes "
+                            + "a distance" });
+      return undefined;
+    }
+    let dead = false;
+    const t = setTimeout(async () => {
+      try {
+        const r = await api.previewDistance(
+          adminPassword, row.id,
+          [pinGreen.x, pinGreen.y], [restGreen.x, restGreen.y]);
+        if (!dead) setRestFeet(r || null);
+      } catch (e) {
+        if (!dead) setRestFeet({ ok: false, reason: e?.message || String(e) });
+      }
+    }, 250);
+    return () => { dead = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restGreen?.x, restGreen?.y, pinGreen?.x, pinGreen?.y, row.id]);
 
   async function setTeeSpotFromGreen(pt) {
     setTeeSpotGreen(pt);
@@ -4695,6 +4761,17 @@ export function ClickToPlotModal({
               green_arc: (gArcApex && gArcFrames.length
                 ? { apex: [gArcApex.x, gArcApex.y] }
                 : null),
+              // THE RESTING BALL. An explicit null when it is cleared,
+              // for the reason the landing block below gives: the save
+              // merges key by key and keeps whatever it is not told
+              // about, so an absent key reads as "unchanged".
+              //
+              // `rest_manual`, NOT `rest_spot`. That one belongs to the
+              // automatic plate/zone detector and is rewritten from
+              // scratch on every produce, so a hand mark kept there
+              // would survive until the next run and then vanish.
+              rest_manual: restGreen ? [restGreen.x, restGreen.y] : null,
+              rest_manual_frame: restGreen ? (restGreenFrame ?? null) : null,
               // CLEARING IS A VALUE, NOT AN ABSENCE.
               //
               // This block used to collapse to `{}` when there was no
@@ -5621,6 +5698,7 @@ export function ClickToPlotModal({
                 onPlaceBall={(pt) => {
                   if (placeTeeSpot) { setTeeSpotFromGreen(pt); return; }
                   if (placeOnGreen === "pin") { setPinFromGreen(pt); }
+                  else if (placeOnGreen === "rest") { setRestFromGreen(pt); }
                   else {
                     const f = greenViewFrame ?? green.frame ?? 0;
                     // A dot under the click is the dot the operator
@@ -6460,6 +6538,78 @@ export function ClickToPlotModal({
               <div className="tiny" style={{ marginTop: 3, color: "#fbbf24" }}>
                 {pinNote}
               </div>
+            )}
+          </PlotField>
+
+          {/* ── WHERE THE BALL FINISHED ──────────────────────────────
+              NOT THE LANDING. A descent chain ends where the ball
+              stopped FALLING -- the pitch mark -- and the rollout is
+              not mapped, so on a ball that releases the automatic
+              answer is feet short of the truth. This is the half of a
+              closest-to-the-pin measurement that nothing can work out,
+              and it sits here because this is the view where the flag
+              is already marked a panel above. */}
+          <PlotField
+            label="Ball at rest" icon="⬤"
+            value={restGreen ? `${restGreen.x}, ${restGreen.y}` : null}
+            accent="#ffffff"
+            hint={restGreen && restGreenFrame != null
+              ? `seen stopped on f${restGreenFrame} — belongs to this swing`
+              : "Belongs to this swing: one ball coming to rest once."}
+          >
+            <div className="tiny muted" style={{ marginBottom: 6 }}>
+              Step on until the ball has STOPPED, then click it where it
+              meets the green — not its middle. The calibration maps the
+              ground, so a pixel up the side of the ball reads as a
+              point further away than the ball is.
+            </div>
+            <button type="button"
+                    className={placeOnGreen === "rest" ? "small" : "ghost small"}
+                    style={{ width: "100%" }}
+                    disabled={!row.green_filename}
+                    onClick={() => {
+                      setCam("green");
+                      setPlaceOnGreen((v) => (v === "rest" ? null : "rest"));
+                    }}
+                    title="Click the green view where the ball has come to rest.">
+              {placeOnGreen === "rest"
+                ? "⬤ click the green view (press to stop)"
+                : (restGreen ? "⬤ move the ball at rest"
+                             : "⬤ mark the ball at rest")}
+            </button>
+            {restGreen && (
+              <div className="tiny" style={{ marginTop: 5 }}>
+                {restFeet == null ? (
+                  <span className="muted">measuring…</span>
+                ) : restFeet.ok ? (
+                  <span style={{ color: "#3ee37a", fontWeight: 600 }}>
+                    ⛳ {restFeet.distance_from_pin_display} from the pin
+                  </span>
+                ) : (
+                  <span className="muted">
+                    no distance: {restFeet.reason || "…"}
+                  </span>
+                )}
+              </div>
+            )}
+            {restNote && (
+              <div className="tiny muted" style={{ marginTop: 4 }}>
+                {restNote}
+              </div>
+            )}
+            {restGreen && (
+              <button type="button" className="ghost small"
+                      style={{ width: "100%", marginTop: 3,
+                               color: "var(--danger)" }}
+                      onClick={() => {
+                        setRestGreen(null);
+                        setRestGreenFrame(null);
+                        setRestFeet(null);
+                        setRestNote("cleared — Save & close to keep that");
+                      }}
+                      title="Forget this mark; the measurement falls back to the automatic touchdown point.">
+                ✕ clear the ball at rest
+              </button>
             )}
           </PlotField>
         </div>

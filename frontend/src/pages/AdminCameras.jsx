@@ -31,6 +31,7 @@ import { Link } from "react-router-dom";
 
 import { api } from "../api.js";
 import { Brand } from "../components/Brand.jsx";
+import AdminNav from "../components/AdminNav.jsx";
 import TriggerZones from "../components/TriggerZones.jsx";
 import GreenOutline from "../components/GreenOutline.jsx";
 import { DailyMarksModal } from "../components/DailyMarksModal.jsx";
@@ -356,6 +357,15 @@ export default function AdminCameras() {
   return (
     <div className="wrap" style={{ maxWidth: 1180 }}>
       <Brand />
+      {/* A ONE-WAY DOOR, until now. Cameras is IN the console's nav, so
+          every other page offers a link into it -- and this page
+          carried no nav and no link to /admin, so the only ways out
+          were the browser's Back button and the old console. The nav
+          test that exists to catch exactly this went blind in the same
+          change that introduced it: it looked for an inline
+          `className="nav"` in each page, and the refactor had just
+          moved the nav into one component. */}
+      <AdminNav />
       <div className="row" style={{ alignItems: "baseline", gap: 12,
                                     flexWrap: "wrap" }}>
         <h2 style={{ flex: 1, margin: 0 }}>Cameras</h2>
