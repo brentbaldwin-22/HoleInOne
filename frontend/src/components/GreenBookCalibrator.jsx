@@ -122,6 +122,75 @@ function bestPitch(p, lo, hi) {
 }
 
 
+// A homography from four or more point pairs, by DLT.
+//
+// FOUR IS EXACT AND MORE IS LEAST SQUARES, which is the same promise
+// the backend's fit makes -- so the overlay an operator is looking at
+// and the matrix that gets saved are the same transform, and the
+// picture cannot agree with something the numbers do not.
+function homographyFrom(pairs) {
+  const n = pairs.length;
+  if (n < 4) return null;
+  // Each pair gives two rows of A h = b, with h the first eight
+  // entries of the matrix and h33 pinned to 1.
+  const A = [], b = [];
+  for (const { from, to } of pairs) {
+    const { x, y } = from, { x: u, y: v } = to;
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+  }
+  // Normal equations: (AᵀA) h = Aᵀb. Eight unknowns either way, and
+  // for n = 4 this is the exact solve.
+  const M = Array.from({ length: 8 }, () => new Float64Array(9));
+  for (let i = 0; i < 8; i++) {
+    for (let j = 0; j < 8; j++) {
+      let s = 0;
+      for (let k = 0; k < A.length; k++) s += A[k][i] * A[k][j];
+      M[i][j] = s;
+    }
+    let s = 0;
+    for (let k = 0; k < A.length; k++) s += A[k][i] * b[k];
+    M[i][8] = s;
+  }
+  // Gauss-Jordan with partial pivoting.
+  for (let c = 0; c < 8; c++) {
+    let p = c;
+    for (let r = c + 1; r < 8; r++) {
+      if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    }
+    if (Math.abs(M[p][c]) < 1e-12) return null;   // degenerate: collinear
+    [M[c], M[p]] = [M[p], M[c]];
+    const d = M[c][c];
+    for (let j = c; j <= 8; j++) M[c][j] /= d;
+    for (let r = 0; r < 8; r++) {
+      if (r === c) continue;
+      const f = M[r][c];
+      if (!f) continue;
+      for (let j = c; j <= 8; j++) M[r][j] -= f * M[c][j];
+    }
+  }
+  const h = Array.from({ length: 8 }, (_, i) => M[i][8]);
+  return [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1];
+}
+
+function apply(H, p) {
+  const w = H[6] * p.x + H[7] * p.y + H[8];
+  return { x: (H[0] * p.x + H[1] * p.y + H[2]) / w,
+           y: (H[3] * p.x + H[4] * p.y + H[5]) / w };
+}
+
+
+// A 2D homography as a CSS transform. `matrix3d` is column-major and
+// takes the z row and column out of the way; what is left is exactly
+// the 3x3, which is why a projective warp can be done by the browser
+// at all rather than by redrawing the image into a canvas every frame.
+function cssMatrix(H) {
+  return `matrix3d(${H[0]},${H[3]},0,${H[6]},`
+    + `${H[1]},${H[4]},0,${H[7]},`
+    + `0,0,1,0,`
+    + `${H[2]},${H[5]},0,${H[8]})`;
+}
+
 // How many feet one book pixel is, measured off the grid. Null when
 // the picture has no periodic grid to measure -- a photograph of a
 // paper page at an angle, a book without one -- and the operator is
@@ -212,6 +281,21 @@ export default function GreenBookCalibrator({
   const [pairs, setPairs] = useState([]);      // {book:{x,y}, frame:{x,y}}
   const [pending, setPending] = useState(null); // a book click awaiting its frame click
   const [pinPair, setPinPair] = useState(null); // index of the pair that is the pin
+  // ── THE OVERLAY IS THE CHECK ─────────────────────────────────────
+  //
+  // Five clicked points agreeing says nothing about the rest of the
+  // green; the book's own outline lying along the real one says it
+  // everywhere at once. So once there are four pairs the book is
+  // warped onto the frame by the very matrix those pairs give, and
+  // the operator drags either end of any pair until the two outlines
+  // sit together.
+  //
+  // IT IS THE SAME TRANSFORM THAT GETS SAVED, not a preview of it.
+  // The pairs go to the backend and the backend fits them, so a
+  // picture that looks right cannot be a picture of a matrix nobody
+  // keeps.
+  const [overlay, setOverlay] = useState(0.55);
+  const [drag, setDrag] = useState(null);     // {i, side}
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [result, setResult] = useState(null);
@@ -256,7 +340,33 @@ export default function GreenBookCalibrator({
       : p;
   }
 
-  function onBookClick(e) { setPending(bookXY(e)); }
+  function onBookClick(e) {
+    if (drag) return;
+    setPending(bookXY(e));
+  }
+
+  // DRAGGING AN END MOVES THAT CORRESPONDENCE, and the overlay
+  // re-warps under the hand — which is the whole point of showing it:
+  // the operator is not aiming at a dot, they are sliding the printed
+  // outline onto the real one.
+  function onFrameDragMove(e) {
+    if (!drag || drag.side !== "frame") return;
+    e.preventDefault();
+    const pt = nativeXY(e);
+    setPairs((ps) => ps.map((q, j) => (j === drag.i ? { ...q, frame: pt } : q)));
+  }
+
+  function onBookDragMove(e) {
+    if (!drag || drag.side !== "book") return;
+    e.preventDefault();
+    const pt = bookXY(e);
+    setPairs((ps) => ps.map((q, j) => (j === drag.i ? { ...q, book: pt } : q)));
+  }
+
+  // Book pixels to frame pixels, from the pairs as they stand.
+  const H = pairs.length >= 4
+    ? homographyFrom(pairs.map((q) => ({ from: q.book, to: q.frame })))
+    : null;
 
   // The book's own size, for the origin. Read off the element rather
   // than stored, because it is only ever needed once the image has
@@ -333,6 +443,9 @@ export default function GreenBookCalibrator({
             + "feature on the CAMERA frame. Five or more, spread to the "
             + "edges of the green."}
           {step === "frame" && "Now the same feature on the camera frame."}
+          {step === "pairs" && pairs.length >= 4 && " The book is laid "
+            + "over the frame from here on — drag either end of any "
+            + "numbered pair until its outline sits on the real green."}
         </p>
 
         {!bookUrl && (
@@ -352,6 +465,8 @@ export default function GreenBookCalibrator({
                             maxWidth: "100%" }}>
                 <img ref={bookRef} src={bookUrl} alt="yardage book"
                      onClick={onBookClick}
+                     onPointerMove={onBookDragMove}
+                     onPointerUp={() => setDrag(null)}
                      onLoad={(e) => {
                        try { setGrid(gridFeetPerPx(e.currentTarget)); }
                        catch { setGrid(null); }
@@ -359,12 +474,31 @@ export default function GreenBookCalibrator({
                      style={{ maxWidth: "100%", cursor: "crosshair",
                               display: "block",
                               transform: turned ? "rotate(180deg)" : "none" }} />
-                {pairs.map((p, i) => (
-                  <Dot key={`bp${i}`} at={onPage(p.book)} img={bookRef.current}
-                       colour={i === pinPair ? "rgba(239,68,68,0.9)"
-                                             : "rgba(34,197,94,0.9)"}
-                       label={i + 1} />
-                ))}
+                {pairs.map((p, i) => {
+                  const at = onPage(p.book);
+                  return (
+                    <span key={`bp${i}`}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDrag({ i, side: "book" });
+                          }}
+                          style={{
+                            position: "absolute",
+                            left: `${(at.x / (bookRef.current?.naturalWidth || 1)) * 100}%`,
+                            top: `${(at.y / (bookRef.current?.naturalHeight || 1)) * 100}%`,
+                            transform: "translate(-50%,-50%)",
+                            minWidth: 18, height: 18, padding: "0 4px",
+                            borderRadius: 9, cursor: "grab",
+                            background: i === pinPair ? "rgba(239,68,68,0.9)"
+                                                      : "rgba(34,197,94,0.9)",
+                            color: "#fff", fontSize: 11, fontWeight: 700,
+                            display: "flex", alignItems: "center",
+                            justifyContent: "center",
+                            border: "2px solid #fff", touchAction: "none",
+                          }}>{i + 1}</span>
+                  );
+                })}
                 {pending && (
                   <Dot at={onPage(pending)} img={bookRef.current}
                        colour="rgba(250,204,21,0.95)" label="?" />
@@ -378,14 +512,59 @@ export default function GreenBookCalibrator({
                             maxWidth: "100%" }}>
                 <img ref={frameRef} src={frameSrc} alt="green camera frame"
                      onClick={onFrameClick}
+                     onPointerMove={onFrameDragMove}
+                     onPointerUp={() => setDrag(null)}
                      style={{ maxWidth: "100%", display: "block",
-                              cursor: pending ? "crosshair" : "default",
-                              opacity: pending ? 1 : 0.85 }} />
+                              cursor: pending ? "crosshair" : "default" }} />
+                {/* ── THE BOOK, LAID ON THE GREEN ──────────────────
+                    Warped by the pairs' own matrix, clipped to the
+                    frame, and under the handles so they stay
+                    grabbable. `transform-origin` at the top left
+                    because the matrix is in image pixels and any
+                    other origin would add a translation nobody asked
+                    for. Pointer events off: this is something to look
+                    through, not at. */}
+                {H && bookUrl && overlay > 0 && (
+                  <div style={{
+                    position: "absolute", inset: 0, overflow: "hidden",
+                    pointerEvents: "none",
+                  }}>
+                    <img src={bookUrl} alt=""
+                         style={{
+                           position: "absolute", left: 0, top: 0,
+                           width: `${bookDims?.w || 0}px`,
+                           height: `${bookDims?.h || 0}px`,
+                           transformOrigin: "0 0",
+                           transform: `scale(${
+                             (frameRef.current?.clientWidth || 1)
+                             / (frameRef.current?.naturalWidth || 1)
+                           }) ${cssMatrix(H)}`,
+                           opacity: overlay,
+                           mixBlendMode: "screen",
+                         }} />
+                  </div>
+                )}
                 {pairs.map((p, i) => (
-                  <Dot key={`fp${i}`} at={p.frame} img={frameRef.current}
-                       colour={i === pinPair ? "rgba(239,68,68,0.9)"
-                                             : "rgba(34,197,94,0.9)"}
-                       label={i + 1} />
+                  <span key={`fp${i}`}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setDrag({ i, side: "frame" });
+                        }}
+                        style={{
+                          position: "absolute",
+                          left: `${(p.frame.x / (frameRef.current?.naturalWidth || 1)) * 100}%`,
+                          top: `${(p.frame.y / (frameRef.current?.naturalHeight || 1)) * 100}%`,
+                          transform: "translate(-50%,-50%)",
+                          minWidth: 18, height: 18, padding: "0 4px",
+                          borderRadius: 9, cursor: "grab",
+                          background: i === pinPair ? "rgba(239,68,68,0.9)"
+                                                    : "rgba(34,197,94,0.9)",
+                          color: "#fff", fontSize: 11, fontWeight: 700,
+                          display: "flex", alignItems: "center",
+                          justifyContent: "center", border: "2px solid #fff",
+                          touchAction: "none",
+                        }}>{i + 1}</span>
                 ))}
               </div>
             </div>
@@ -421,6 +600,14 @@ export default function GreenBookCalibrator({
                      onChange={(e) => setTurned(e.target.checked)} />
               {" "}turn the book to match the camera
             </label>
+            {H && (
+              <label className="small">
+                overlay{" "}
+                <input type="range" min="0" max="0.95" step="0.05"
+                       value={overlay} style={{ verticalAlign: "middle" }}
+                       onChange={(e) => setOverlay(parseFloat(e.target.value))} />
+              </label>
+            )}
           </div>
         )}
         {bookUrl && (

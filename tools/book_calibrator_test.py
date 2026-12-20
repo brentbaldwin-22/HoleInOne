@@ -227,6 +227,80 @@ check("...and four is called out as unverifiable",
 check("...with the residual reported when there is one",
       "rms_error_ft" in SRC)
 
+print("the overlay is warped by the matrix that gets saved")
+# FIVE CLICKED POINTS AGREEING SAYS NOTHING ABOUT THE REST OF THE
+# GREEN. The book's own outline lying along the real one says it
+# everywhere at once -- so the fit is shown, not just computed.
+#
+# THE SOLVER IS RUN, NOT RESTATED. Three restatements have already
+# been caught in this file by backing the real code out and watching
+# nothing fail; `homographyFrom` and `apply` are plain functions, so
+# they are lifted from the JSX and run by node.
+def _homo(pairs, probes):
+    import json
+    import subprocess
+    import tempfile
+    _src = SRC[SRC.index("function homographyFrom("):
+               SRC.index("// A 2D homography as a CSS transform")]
+    with tempfile.TemporaryDirectory() as _td:
+        _m = Path(_td) / "h.mjs"
+        _m.write_text(_src + "\nexport { homographyFrom, apply };\n")
+        _r = Path(_td) / "r.mjs"
+        _r.write_text(f"""
+import {{ homographyFrom, apply }} from "{_m}";
+const H = homographyFrom({json.dumps(pairs)});
+console.log(JSON.stringify({{
+  H, out: H ? {json.dumps(probes)}.map((p) => apply(H, p)) : null }}));
+""")
+        return json.loads(subprocess.run(["node", str(_r)], check=True,
+                                         capture_output=True,
+                                         text=True).stdout)
+
+
+# A known projective transform, recovered from four of its own points.
+_TRUE = [1.7, 0.35, -40, -0.22, 1.1, 85, 0.0007, -0.0012, 1]
+
+
+def _at(H, p):
+    w = H[6] * p[0] + H[7] * p[1] + H[8]
+    return ((H[0] * p[0] + H[1] * p[1] + H[2]) / w,
+            (H[3] * p[0] + H[4] * p[1] + H[5]) / w)
+
+
+_src4 = [(10, 20), (900, 40), (880, 700), (30, 650)]
+_probe = [(400, 300), (120, 600), (850, 90)]
+_res = _homo([{"from": {"x": a, "y": b},
+               "to": {"x": _at(_TRUE, (a, b))[0], "y": _at(_TRUE, (a, b))[1]}}
+              for a, b in _src4],
+             [{"x": a, "y": b} for a, b in _probe])
+check("four pairs give a transform", _res["H"] is not None)
+for _i, _p in enumerate(_probe):
+    _w = _at(_TRUE, _p)
+    near("  a point away from all four lands where it should (x)",
+         _res["out"][_i]["x"], _w[0], 1e-5)
+    near("  ...and (y)", _res["out"][_i]["y"], _w[1], 1e-5)
+
+# COLLINEAR POINTS DESCRIBE NO PLANE. Solving them anyway would hand
+# the overlay a matrix of infinities and save a fit of nonsense.
+_bad = _homo([{"from": {"x": i, "y": i}, "to": {"x": 2 * i, "y": 2 * i}}
+              for i in (0, 1, 2, 3)], [])
+check("four points on a line are refused, not solved", _bad["H"], None)
+
+# NOT PINNED, AND SAID SO RATHER THAN FAKED: the partial pivoting in
+# the solve is defensive. Backing it out fails nothing here, because
+# the normal equations of four well-spread points are well-conditioned
+# and never need it. A check that passed only because the case was
+# easy would be worse than this sentence.
+check("the overlay is drawn with that matrix", "cssMatrix(H)" in SRC)
+check("...and H comes from the pairs themselves",
+      "homographyFrom(pairs.map(" in SRC)
+# THE PICTURE MUST NOT BE OF A MATRIX NOBODY KEEPS: the same pairs go
+# to the backend, which fits them again.
+check("...which are the pairs that get saved",
+      "imagePoints: image, worldPoints: world" in SRC)
+check("either end of a pair can be dragged",
+      'side: "frame"' in SRC and 'side: "book"' in SRC)
+
 print("the two pictures are turned to agree with each other")
 # ALWAYS, AND BY CONSTRUCTION. The book is overhead with the front of
 # the green at the bottom; the camera sits behind the green, so its
@@ -253,7 +327,7 @@ check("...and clicks mapped back to true book pixels",
 # recorded wrongly when they are perfectly correct.
 check("...and the marks drawn where the feature is",
       "const onPage = (pt) =>" in SRC
-      and "at={onPage(p.book)}" in SRC)
+      and "const at = onPage(p.book);" in SRC)
 check("the relationship is stated, not left to be noticed",
       "the camera is behind the green" in SRC)
 
