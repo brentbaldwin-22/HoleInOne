@@ -21,6 +21,11 @@ import { Component, Fragment, useCallback, useEffect, useMemo, useRef,
   useState } from "react";
 import { growZoneOptions, zoneWords } from "../zones";
 import { Link } from "react-router-dom";
+// THE CALIBRATOR THAT ALREADY EXISTS, mounted here as well as on
+// the Cameras page. The distance is only as good as this fit, and
+// the place you find out a fit is wrong is the place you are
+// reading a distance off it -- not three pages away.
+import { GreenCalibrationModal } from "./AdminCamerasOld.jsx";
 import { VideoLightbox } from "../components/VideoLightbox.jsx";
 import { api } from "../api.js";
 import { Brand } from "../components/Brand.jsx";
@@ -1872,7 +1877,18 @@ function ProducedTile({ clips, swings, onOpenViewer,
  * with nothing in it says "Not set" rather than a zero, because a zero
  * is a value and the difference decides whether produce believes it.
  */
-function PlotField({ label, value, hint, children, accent, icon }) {
+// ── THE EXPLANATION IS NOT THE CONTROL ────────────────────────────
+//
+// Every field carried its reasoning in full, always on. Five of them
+// and the rail was a wall of prose with the buttons buried in it, and
+// the operator had to scroll past what each control is FOR to reach
+// the control -- every time, including the thousandth time, by which
+// point they know. The words are worth keeping and worth having to
+// ask for: `info` goes behind the ⓘ, `hint` stays visible because it
+// is status about THIS swing ("seen stopped on f5174") rather than an
+// explanation of the feature.
+function PlotField({ label, value, hint, info, children, accent, icon }) {
+  const [showInfo, setShowInfo] = useState(false);
   return (
     <div style={{
       border: "1px solid var(--line)", borderRadius: 8, padding: "6px 9px",
@@ -1886,6 +1902,24 @@ function PlotField({ label, value, hint, children, accent, icon }) {
                                     alignItems: "baseline", gap: 8 }}>
         <span className="tiny upper muted" style={{ whiteSpace: "nowrap" }}>
           {icon ? `${icon} ` : ""}{label}
+          {info && (
+            <button
+              type="button"
+              onClick={() => setShowInfo((v) => !v)}
+              aria-label={`What ${label} is for`}
+              aria-expanded={showInfo}
+              title={typeof info === "string" ? info : `What ${label} is for`}
+              style={{
+                width: "auto", marginLeft: 5, padding: "0 4px",
+                background: "none", border: "none", cursor: "pointer",
+                font: "inherit", lineHeight: 1,
+                color: showInfo ? "var(--ink)" : "var(--muted)",
+                opacity: showInfo ? 1 : 0.65,
+              }}
+            >
+              ⓘ
+            </button>
+          )}
         </span>
         <span style={{ fontWeight: 700, fontSize: "0.92rem",
                        color: value ? (accent || "var(--ink)")
@@ -1894,6 +1928,13 @@ function PlotField({ label, value, hint, children, accent, icon }) {
         </span>
       </div>
       {hint && <div className="tiny muted" style={{ marginTop: 1 }}>{hint}</div>}
+      {info && showInfo && (
+        <div className="tiny muted"
+             style={{ marginTop: 4, paddingLeft: 7,
+                      borderLeft: "2px solid var(--line)" }}>
+          {info}
+        </div>
+      )}
       {children && <div style={{ marginTop: 4 }}>{children}</div>}
     </div>
   );
@@ -3108,6 +3149,12 @@ export function ClickToPlotModal({
   const [restGreenFrame, setRestGreenFrame] = useState(
     () => swing.rest_manual_frame ?? null);
   const [restNote, setRestNote] = useState(null);
+  // WHAT THE FEET ARE WORTH. `calibrated` and `blocker` come from the
+  // same endpoint the distance picker reads, so the rail cannot claim
+  // a camera is ready to measure while the measurement refuses it.
+  const [calInfo, setCalInfo] = useState(null);
+  const [calCam, setCalCam] = useState(null);
+  const [calOpen, setCalOpen] = useState(false);
   const [restFeet, setRestFeet] = useState(null);
   const [teeViewFrame, setTeeViewFrame] = useState(null);
   // ── GO TO A FRAME, AS AN EVENT ─────────────────────────────────
@@ -3265,6 +3312,13 @@ export function ClickToPlotModal({
     setPlaceOnGreen(null);
     setRestNote("ball at rest marked — Save & close to keep it");
   }
+
+  const loadCalInfo = useCallback(async () => {
+    try {
+      setCalInfo(await api.getDistanceState(adminPassword, row.id));
+    } catch { setCalInfo(null); }
+  }, [adminPassword, row.id]);
+  useEffect(() => { loadCalInfo(); }, [loadCalInfo]);
 
   // ── THE NUMBER, WHILE THE MARK IS STILL MOVING ────────────────────
   //
@@ -5605,6 +5659,22 @@ export function ClickToPlotModal({
                   // it. Dragged, not armed -- the tee box is a thing in
                   // the picture, and picking it up and putting it down
                   // is what an operator means.
+                  // ── THE BALL AT REST, ON THE PICTURE ──────────
+                  //
+                  // It was being recorded and shown in the rail and
+                  // NOWHERE ON THE GREEN, so the one thing the
+                  // operator needed to check -- is the dot on the
+                  // ball -- was the one thing they could not see. A
+                  // handle rather than a static dot, for the reason
+                  // the tee spot gives: a ball is a thing in the
+                  // picture, and picking it up and putting it down is
+                  // what somebody means.
+                  ...(restGreen ? [{
+                    id: "rest", x: restGreen.x, y: restGreen.y,
+                    colour: "#ffffff", icon: "ball",
+                    title: "Where the ball came to rest. Drag it onto the "
+                           + "ball, at the point it meets the green.",
+                  }] : []),
                   ...(teeSpotGreen ? [{
                     id: "teespot", x: teeSpotGreen.x, y: teeSpotGreen.y,
                     colour: "#fbbf24", unclamped: true,
@@ -5647,6 +5717,14 @@ export function ClickToPlotModal({
                   // written to the hole on drop, so a drag across the
                   // picture does not post a dozen times.
                   if (id === "teespot") { setTeeSpotGreen(pt); return; }
+                  // The frame does NOT move with it: the ball was seen
+                  // stopped on the frame it was marked on, and nudging
+                  // the dot a few pixels is a correction to where, not
+                  // a statement about when.
+                  if (id === "rest") {
+                    setRestGreen({ x: Math.round(pt.x), y: Math.round(pt.y) });
+                    return;
+                  }
                   // THE APEX MOVES EITHER WAY; the drawn points
                   // follow only when there are some. Before the arc
                   // is drawn this shapes the preview, so what gets
@@ -6476,13 +6554,12 @@ export function ClickToPlotModal({
             value={teeSpotGreen
               ? `${teeSpotGreen.x}, ${teeSpotGreen.y}` : null}
             accent="#f59e0b"
-            hint="Where the golfer hits from, seen from the green. Belongs to the hole; it stays put from swing to swing."
+            hint={teeSpotGreen ? "belongs to the hole" : null}
+            info={"Where the golfer hits from, seen from the green, and "
+                  + "the far end of the drawn flight. A tee box does not "
+                  + "move, so this is marked once per hole — unlike the "
+                  + "flag, which moves every morning."}
           >
-            <div className="tiny muted" style={{ marginBottom: 6 }}>
-              The far end of the drawn flight. A tee box does not move,
-              so this is marked once per hole — unlike the flag, which
-              moves every morning.
-            </div>
             <button type="button"
                     className={placeTeeSpot ? "small" : "ghost small"}
                     style={{ width: "100%" }}
@@ -6518,7 +6595,12 @@ export function ClickToPlotModal({
             accent="#ef4444"
             hint={pinTee
               ? `tee frame ${pinTee.x}, ${pinTee.y} — belongs to the hole`
-              : "Belongs to the hole; it stays put from swing to swing."}
+              : (pinGreen ? "belongs to the hole" : null)}
+            info={"The hole, as the green camera sees it. It belongs to "
+                  + "the hole rather than the swing, but greens are "
+                  + "re-cut daily — so a flag marked last week is "
+                  + "describing where the cup WAS. Click the base of the "
+                  + "stick, not the flag: the flag blows."}
           >
             {!pinGreen && (
               <button type="button"
@@ -6554,15 +6636,15 @@ export function ClickToPlotModal({
             value={restGreen ? `${restGreen.x}, ${restGreen.y}` : null}
             accent="#ffffff"
             hint={restGreen && restGreenFrame != null
-              ? `seen stopped on f${restGreenFrame} — belongs to this swing`
-              : "Belongs to this swing: one ball coming to rest once."}
+              ? `seen stopped on f${restGreenFrame}`
+              : null}
+            info={"Step on until the ball has STOPPED, then click it "
+                  + "where it meets the green — not its middle. The "
+                  + "calibration maps the ground, so a pixel up the side "
+                  + "of the ball reads as a point further away than the "
+                  + "ball is. Belongs to this swing: one ball coming to "
+                  + "rest once, unlike the flag and the tee spot above."}
           >
-            <div className="tiny muted" style={{ marginBottom: 6 }}>
-              Step on until the ball has STOPPED, then click it where it
-              meets the green — not its middle. The calibration maps the
-              ground, so a pixel up the side of the ball reads as a
-              point further away than the ball is.
-            </div>
             <button type="button"
                     className={placeOnGreen === "rest" ? "small" : "ghost small"}
                     style={{ width: "100%" }}
@@ -6611,6 +6693,56 @@ export function ClickToPlotModal({
                 ✕ clear the ball at rest
               </button>
             )}
+          </PlotField>
+
+          {/* ── WHAT THE FEET ARE WORTH ──────────────────────────────
+              A distance is a homography and two clicks, and only the
+              clicks are visible. A fit that is stale, or was accepted
+              only for AIMING a tracer, produces confident nonsense --
+              a ball a few paces from the flag reading three hundred
+              feet -- and nothing about the number says so. This is
+              where that is findable, because this is where the number
+              is read. */}
+          <PlotField
+            label="Green calibration" icon="⟐"
+            value={calInfo
+              ? (calInfo.calibrated ? "ready" : "not set")
+              : "…"}
+            accent={calInfo?.calibrated ? "#3ee37a" : "#ef4444"}
+            hint={calInfo?.blocker || null}
+            info={"Distances come from a homography: known points on "
+                  + "this green, measured on the ground, taught to the "
+                  + "camera once. It is exact where those points are "
+                  + "and drifts away from them, so spread them over the "
+                  + "whole green rather than clustering them at the "
+                  + "front — and redo it whenever the camera is "
+                  + "touched, because a bumped mount keeps answering, "
+                  + "confidently and wrongly."}
+          >
+            <button type="button" className="ghost small"
+                    style={{ width: "100%" }}
+                    disabled={!calInfo?.green_camera_id}
+                    onClick={async () => {
+                      try {
+                        const cams = await api.listCameras(adminPassword);
+                        const list = cams?.cameras || cams || [];
+                        const cam = list.find(
+                          (c) => c.id === calInfo.green_camera_id);
+                        if (!cam) {
+                          setRestNote("could not load the green camera");
+                          return;
+                        }
+                        setCalCam(cam);
+                        setCalOpen(true);
+                      } catch (e) {
+                        setRestNote(e?.message || String(e));
+                      }
+                    }}
+                    title="Teach this camera the green's real distances, or check the fit it already has.">
+              {calInfo?.calibrated
+                ? "⟐ check / redo the calibration"
+                : "⟐ calibrate the green"}
+            </button>
           </PlotField>
         </div>
         </div>
@@ -6676,6 +6808,19 @@ export function ClickToPlotModal({
           calls) and updates the produced clip.
         </div>
         </details>
+
+        {/* THE CALIBRATOR, MOUNTED WHERE THE NUMBER IS READ. Same
+            component the Cameras page uses, so there is one way to
+            teach a green its distances and not two that can disagree.
+            Re-reads the state on close, because the whole reason to
+            open it from here is that the feet beside it looked wrong. */}
+        {calOpen && calCam && (
+          <GreenCalibrationModal
+            adminPassword={adminPassword}
+            cam={calCam}
+            onClose={() => { setCalOpen(false); loadCalInfo(); }}
+          />
+        )}
 
         {cam === "tee" && Object.keys(marks).length > 0 && (
           <div

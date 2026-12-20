@@ -171,6 +171,57 @@ check("...and Save & close writes the same key the wizard does",
 check("...with an explicit null when it is cleared",
       "rest_manual: restGreen ?" in WIZ and ": null," in WIZ)
 
+print("the mark is ON THE GREEN, not only in the rail")
+# RECORDED AND INVISIBLE is the worst of both: the rail said "marked"
+# while the green showed nothing, so the one thing the operator needed
+# to check -- is the dot on the ball -- was the one thing they could
+# not see.
+check("it is drawn as a handle on the green view",
+      'id: "rest", x: restGreen.x, y: restGreen.y' in WIZ)
+check("...and can be dragged to correct it",
+      'if (id === "rest") {' in WIZ)
+# THE FRAME DOES NOT MOVE WITH IT. Nudging the dot is a correction to
+# where, not a statement about when.
+_drag = WIZ[WIZ.index('if (id === "rest") {'):][:260]
+check("...without rewriting which frame it was seen stopped on",
+      "setRestGreenFrame" not in _drag)
+
+print("the rail explains on request, not always")
+# FIVE FIELDS OF PROSE, always on, with the buttons buried in it: the
+# operator scrolled past what each control is FOR to reach the
+# control, every time, including the thousandth time.
+check("PlotField can hold an explanation", "function PlotField({ label, "
+      "value, hint, info, children, accent, icon }" in WIZ)
+check("...shown only when asked", "info && showInfo &&" in WIZ)
+check("...behind a control that says so", 'aria-expanded={showInfo}' in WIZ)
+# AND THE STATUS LINE STAYS. `hint` is about THIS swing -- "seen
+# stopped on f5174" -- not an explanation of the feature, so hiding it
+# would cost the operator something they cannot get back by knowing
+# how the page works.
+check("the per-swing status is not hidden with it",
+      "{hint && <div className=\"tiny muted\"" in WIZ)
+check("the green rail's prose moved behind it",
+      WIZ.count("info={") >= 3)
+
+print("the calibration behind the number is findable from here")
+# A DISTANCE IS A HOMOGRAPHY AND TWO CLICKS, and only the clicks are
+# visible. A stale fit answers confidently and wrongly -- a ball a few
+# paces from the flag reading three hundred feet -- and nothing about
+# the number says so.
+check("the rail says whether the camera can measure at all",
+      'label="Green calibration"' in WIZ)
+check("...reading the same endpoint the measurement refuses on",
+      "api.getDistanceState(adminPassword, row.id)" in WIZ)
+check("...and shows the blocker when there is one",
+      "calInfo?.blocker" in WIZ)
+check("the calibrator opens from here", "<GreenCalibrationModal" in WIZ)
+# ONE CALIBRATOR, NOT TWO. A second implementation could disagree with
+# the Cameras page about what a good fit is.
+check("...and it is the one the Cameras page uses",
+      'import { GreenCalibrationModal } from "./AdminCamerasOld.jsx"' in WIZ)
+check("...with the state re-read on close, which is why it was opened",
+      "setCalOpen(false); loadCalInfo();" in WIZ)
+
 print("the operator is told to click the ground, not the ball's middle")
 # A systematic error, not a slip: the homography maps the ground plane,
 # so a pixel up the side of the ball reads as a point further away.
