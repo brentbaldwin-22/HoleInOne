@@ -224,6 +224,8 @@ check("...with the state re-read on close, which is why it was opened",
 
 print("the calibrator does not need the camera to be awake")
 CAMS = (ROOT / "frontend/src/pages/AdminCamerasOld.jsx").read_text()
+# The one expression that decides which picture is calibrated on.
+_FS_RE = re.compile(r"frameSrc=\{([^}]*)\}")
 # "IT HAS TO BE ONLINE AND DELIVERING VIDEO" is a true sentence and a
 # dead end: the times you most want to calibrate are the times it is
 # not -- a camera off for the winter, a course nobody is at.
@@ -236,13 +238,14 @@ check("...and skips the live grab when it has one",
 _supplied = CAMS[CAMS.index("if (frameSrc) {"):][:400]
 check("...without starting a watch it would have to stop",
       "startWatchingCamera" not in _supplied)
-check("the plot view hands it the recorded frame",
-      "frameSrc={green.image_url || null}" in WIZ)
+check("the plot view hands it a recorded frame",
+      bool(_FS_RE.search(WIZ))
+      and "image_url" in _FS_RE.search(WIZ).group(1))
 # AND IT IS THE RIGHT FRAME, not merely an available one: the
 # homography is applied to pixels from the recording, so fitting it on
 # the recording fits it in the coordinates it gets used in.
 check("...and says which frame it is fitting on",
-      "Calibrating on the recorded frame f" in WIZ)
+      "Calibrating on recorded frame f" in WIZ)
 
 print("a four-point fit is called what it is")
 # Eight equations, eight unknowns: the residual is zero whatever the
@@ -297,6 +300,30 @@ check("...and hidden once new points go down, so the two are not "
       "confused", 'mode === "check" && marks.length === 0' in CAMS)
 check("a probe shows WHERE it was taken, not just a number",
       "probe?.at &&" in CAMS and "at: [x, y]" in CAMS)
+
+print("the calibrator opens from either view, not just the green one")
+# THE CRASH. `green` is null until a green frame has been loaded, and
+# on the tee view it never has been -- so `green.image_url` threw
+# "Cannot read properties of null" the moment the button was pressed
+# from there. Reported from the field on the first day it shipped.
+# FIFTH TIME, SAME MISTAKE: the first version of this grepped the file
+# for "green.image_url" and matched the comment above quoting the
+# crash. Read the expression that is actually passed instead. (The one
+# other unguarded-looking read, `bgUrl={green.image_url}`, sits inside
+# `green?.image_url ? (...)` and is fine.)
+_fs = re.search(r"frameSrc=\{([^}]*)\}", WIZ)
+check("the frame passed to the calibrator is read safely",
+      bool(_fs) and "green?.image_url" in _fs.group(1)
+      and "green.image_url" not in _fs.group(1).replace("green?.image_url", ""))
+# AND NOT CRASHING IS NOT THE SAME AS WORKING. The camera being
+# calibrated is the green camera from either view, so a frame is
+# fetched rather than the button quietly doing nothing.
+check("...and one is fetched when the view has none",
+      "if (!green?.image_url) {" in WIZ and "await loadGreenFrame(f)" in WIZ)
+check("...preferring the frame the ball was seen stopped on",
+      "restGreenFrame ?? landing?.frame ?? 0" in WIZ)
+check("...and saying so rather than failing silently",
+      "could not read a green frame" in WIZ)
 
 print("the operator is told to click the ground, not the ball's middle")
 # A systematic error, not a slip: the homography maps the ground plane,

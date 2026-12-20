@@ -3155,6 +3155,11 @@ export function ClickToPlotModal({
   const [calInfo, setCalInfo] = useState(null);
   const [calCam, setCalCam] = useState(null);
   const [calOpen, setCalOpen] = useState(false);
+  // A GREEN FRAME FETCHED FOR THE CALIBRATOR. The green view keeps one
+  // in `green`; the tee view has never loaded one, and the camera
+  // being calibrated is the green camera either way.
+  const [calFrame, setCalFrame] = useState(null);
+  const [calFrameNo, setCalFrameNo] = useState(null);
   const [restFeet, setRestFeet] = useState(null);
   const [teeViewFrame, setTeeViewFrame] = useState(null);
   // ── GO TO A FRAME, AS AN EVENT ─────────────────────────────────
@@ -6759,6 +6764,26 @@ export function ClickToPlotModal({
                           setRestNote("could not load the green camera");
                           return;
                         }
+                        // WHICHEVER VIEW THIS WAS PRESSED FROM. The
+                        // green view already has a frame; the tee view
+                        // has none, so fetch one rather than refuse —
+                        // and prefer the frame the ball was seen
+                        // stopped on, because that is the moment the
+                        // distance is about.
+                        if (!green?.image_url) {
+                          const f = restGreenFrame ?? landing?.frame ?? 0;
+                          const u = await loadGreenFrame(f);
+                          if (!u) {
+                            setRestNote("could not read a green frame to "
+                                        + "calibrate on");
+                            return;
+                          }
+                          setCalFrame(u);
+                          setCalFrameNo(f);
+                        } else {
+                          setCalFrame(null);
+                          setCalFrameNo(null);
+                        }
                         setCalCam(cam);
                         setCalOpen(true);
                       } catch (e) {
@@ -6850,12 +6875,19 @@ export function ClickToPlotModal({
             // nobody is at the course -- and this is the picture the
             // measurement is actually taken from, so the fit is made in
             // the coordinates it gets used in.
-            frameSrc={green.image_url || null}
-            frameNote={green.image_url
-              ? `Calibrating on the recorded frame f${
-                greenViewFrame ?? green.frame ?? 0} of this clip — the `
-                + "camera does not need to be online, and this is the "
-                + "picture the distances are measured from."
+            // `green` IS NULL UNTIL A GREEN FRAME HAS BEEN LOADED, and
+            // on the tee view it never has been -- so reading
+            // `green.image_url` threw the moment this was opened from
+            // there. A calibration frame fetched on demand below is
+            // what makes the button work from either view rather than
+            // merely not crash on one of them.
+            frameSrc={calFrame || green?.image_url || null}
+            frameNote={(calFrame || green?.image_url)
+              ? `Calibrating on recorded frame f${
+                calFrameNo ?? greenViewFrame ?? green?.frame ?? 0} of `
+                + "this clip — the camera does not need to be online, "
+                + "and this is the picture the distances are measured "
+                + "from."
               : null}
             onClose={() => { setCalOpen(false); loadCalInfo(); }}
           />
