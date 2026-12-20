@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import PlayerIdLink from "../components/PlayerIdLink.jsx";
 import { api, API_BASE } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import useSiteTheme from "../hooks/useSiteTheme.js";
 import { logoUrl } from "../theme.js";
 import AppearanceCard from "../components/AppearanceCard.jsx";
 import { fmtDateTime } from "../time.js";
+import AdminNav from "../components/AdminNav.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -136,28 +136,7 @@ export default function Admin() {
         </div>
       </div>
 
-      <div className="nav">
-        <Link to="/admin" className="active">Dashboard</Link>
-        <Link to="/admin/participants">Players</Link>
-        <Link to="/admin/claims">Claims</Link>
-        <Link to="/admin/reviews">Reviews</Link>
-        <Link to="/admin/courses">Courses</Link>
-        <Link to="/admin/upload-videos">Upload</Link>
-        <Link to="/admin/production">Production</Link>
-        <Link to="/admin/production-flow">Production Flow</Link>
-        <Link to="/admin/produced-clips">Produced Clips</Link>
-        <Link to="/admin/broadcast-clips">Broadcast</Link>
-        <Link to="/admin/cameras">Cameras</Link>
-        <Link to="/admin/swing-audit">Swing Audit</Link>
-        <PlayerIdLink />
-        <button
-          className="ghost"
-          onClick={() => { localStorage.removeItem(ADMIN_PW_STORAGE); window.location.reload(); }}
-          style={{ marginLeft: "auto" }}
-        >
-          Sign out
-        </button>
-      </div>
+      <AdminNav />
 
       {loadError}
 
@@ -244,6 +223,7 @@ export default function Admin() {
         </div>
       )}
 
+      <ClaimsCard adminPassword={adminPassword} />
       <StorageCard adminPassword={adminPassword} onToast={showToast} />
       <RevenueCard adminPassword={adminPassword} courses={courses} onToast={showToast} />
 
@@ -712,6 +692,95 @@ function RevenueCard({ adminPassword, courses, onToast }) {
           </tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+// PRIZE CLAIMS, ON THE DASHBOARD.
+//
+// A claim arrives and NOTHING ANNOUNCES IT: routers/claims.py does not
+// import notifications, so no mail reaches anyone when a winner files.
+// Until this card, the only way to find one was to remember to open
+// /admin/claims -- a page fifteen of the sixteen console navs do not
+// link to. An unanswered hole-in-one claim is $10,000 of goodwill
+// sitting in a table nobody opened, so the open ones belong on the
+// page the console starts on.
+//
+// Open ones only, and read-only: moving a claim along stays on
+// /admin/claims. One page owns the workflow, this one only surfaces it.
+function ClaimsCard({ adminPassword }) {
+  const [rep, setRep] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!adminPassword) return;
+    api
+      .listClaims(adminPassword)
+      .then(setRep)
+      .catch((e) => setError((e && e.message) || "could not load claims"));
+  }, [adminPassword]);
+
+  const open = ((rep && rep.claims) || []).filter((c) => c.status !== "fulfilled");
+
+  return (
+    <div className="card">
+      <h3 style={{ marginBottom: 4 }}>Prize claims</h3>
+      <p className="small muted" style={{ marginBottom: 14 }}>
+        {rep
+          ? `${rep.open} open · ${rep.count} all time.`
+          : "Filed by a winner from the link in their congratulations email."}
+      </p>
+
+      {error && (
+        <div className="small" style={{ color: "var(--danger)", marginBottom: 10 }}>
+          {error}
+        </div>
+      )}
+
+      {rep && open.length === 0 && (
+        <div className="muted small">
+          {rep.count === 0
+            ? "No claims yet. They arrive when a winner follows the link in their email."
+            : "Nothing waiting — every claim is fulfilled."}
+        </div>
+      )}
+
+      {open.length > 0 && (
+        <table>
+          <thead>
+            <tr>
+              <th>Golfer</th>
+              <th>Course</th>
+              <th>Filed</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {open.map((c) => (
+              <tr key={c.id}>
+                <td>
+                  <b>{c.name}</b>
+                  <div className="small muted">
+                    {c.email || c.mobile || "no contact given"}
+                  </div>
+                </td>
+                <td>
+                  {c.course_name || "—"}
+                  <div className="small muted">
+                    {c.hole_number ? `Hole ${c.hole_number}` : "—"}
+                  </div>
+                </td>
+                <td className="small">{fmtDateTime(c.created_at)}</td>
+                <td><b>{c.status}</b></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <div style={{ marginTop: 12 }}>
+        <Link to="/admin/claims" className="small">All claims →</Link>
+      </div>
     </div>
   );
 }

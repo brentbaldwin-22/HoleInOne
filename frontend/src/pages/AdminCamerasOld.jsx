@@ -6,7 +6,6 @@
  */
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import PlayerIdLink from "../components/PlayerIdLink.jsx";
 import { api } from "../api.js";
 import { fmtDateTime } from "../time.js";
 import { TriggerLine, TONE_CLASS }
@@ -20,6 +19,7 @@ import GreenOutline from "../components/GreenOutline.jsx";
 // replaces this page. Two consoles disagreeing about whether a
 // rig is down is worse than either answer alone.
 import {
+import AdminNav from "../components/AdminNav.jsx";
   tsRel, secsAgo, heartbeatTone, agentIsDown, offlineReason,
   HEARTBEAT_LATE_SEC, HEARTBEAT_DOWN_SEC,
 } from "../components/cameraStatus.js";
@@ -2721,18 +2721,7 @@ export default function AdminCamerasOld() {
   return (
     <div className="wrap wide">
       <Brand subtitle="Operator Console" />
-      <div className="nav">
-        <Link to="/admin">Dashboard</Link>
-        <Link to="/admin/participants">Players</Link>
-        <Link to="/admin/courses">Courses</Link>
-        <Link to="/admin/upload-videos">Upload</Link>
-        <Link to="/admin/production">Production</Link>
-        <Link to="/admin/production-flow">Production Flow</Link>
-        <Link to="/admin/produced-clips">Produced Clips</Link>
-        <Link to="/admin/broadcast-clips">Broadcast</Link>
-        <Link to="/admin/cameras" className="active">Cameras</Link>
-        <PlayerIdLink />
-      </div>
+      <AdminNav />
 
       <div className="card">
         <h3 style={{ marginBottom: 6 }}>Cameras</h3>

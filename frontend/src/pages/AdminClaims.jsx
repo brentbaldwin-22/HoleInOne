@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import BackLink from "../components/BackLink.jsx";
-import PlayerIdLink from "../components/PlayerIdLink.jsx";
 import { api } from "../api.js";
+import AdminNav from "../components/AdminNav.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -46,13 +45,7 @@ export default function AdminClaims() {
   return (
     <div className="wrap">
       <BackLink />
-      <div className="nav">
-        <Link to="/admin">Dashboard</Link>
-        <Link to="/admin/participants">Players</Link>
-        <Link to="/admin/claims" className="active">Claims</Link>
-        <Link to="/admin/reviews">Reviews</Link>
-        <PlayerIdLink />
-      </div>
+      <AdminNav />
 
       <div className="card">
         <h2>Prize claims</h2>

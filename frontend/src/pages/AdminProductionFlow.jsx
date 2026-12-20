@@ -3,7 +3,6 @@ import { Fragment, useCallback, useEffect, useRef, useState }
 import { Link, useSearchParams } from "react-router-dom";
 
 import AudioGatesPanel from "../components/AudioGatesPanel.jsx";
-import PlayerIdLink from "../components/PlayerIdLink.jsx";
 import { api } from "../api.js";
 import { readAdminPassword } from "../adminAuth.js";
 import { Brand } from "../components/Brand.jsx";
@@ -26,6 +25,7 @@ import {
   emptyVanished, markVanished, pruneVanished, restoreVanished,
 } from "./vanishing.js";
 import { zoneName } from "../zones.js";
+import AdminNav from "../components/AdminNav.jsx";
 
 /*
  * The production flow, a page at a time: one recording becomes
@@ -2106,20 +2106,7 @@ export default function AdminProductionFlow() {
   return (
     <div className="wrap wide">
       <Brand subtitle="Operator Console" />
-      <div className="nav">
-        <Link to="/admin">Dashboard</Link>
-        <Link to="/admin/participants">Players</Link>
-        <Link to="/admin/courses">Courses</Link>
-        <Link to="/admin/upload-videos">Upload</Link>
-        <Link to="/admin/production">Production</Link>
-        <Link to="/admin/production-flow" className="active">
-          Production Flow
-        </Link>
-        <Link to="/admin/produced-clips">Produced Clips</Link>
-        <Link to="/admin/broadcast-clips">Broadcast</Link>
-        <Link to="/admin/cameras">Cameras</Link>
-        <PlayerIdLink />
-      </div>
+      <AdminNav />
 
       <div className="card tight">
         <div className="row" style={{ justifyContent: "space-between",

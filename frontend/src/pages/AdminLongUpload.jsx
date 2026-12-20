@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { growZoneOptions, zoneName } from "../zones";
 import { Link } from "react-router-dom";
-import PlayerIdLink from "../components/PlayerIdLink.jsx";
 import Audio1Panel from "../components/Audio1Panel.jsx";
 import AudioGatesPanel from "../components/AudioGatesPanel.jsx";
 import Audio1GateReport from "../components/Audio1GateReport.jsx";
@@ -12,6 +11,7 @@ import { Brand, Icon } from "../components/Brand.jsx";
 import { fmtDateTime } from "../time.js";
 import { AudioCutDebug } from "../components/AudioCutDebug.jsx";
 import { CutVerdicts } from "../components/CutVerdicts.jsx";
+import AdminNav from "../components/AdminNav.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -524,18 +524,7 @@ export default function AdminLongUpload() {
   return (
     <div className="wrap wide">
       <Brand subtitle="Operator Console" />
-      <div className="nav">
-        <Link to="/admin">Dashboard</Link>
-        <Link to="/admin/participants">Players</Link>
-        <Link to="/admin/courses">Courses</Link>
-        <Link to="/admin/upload-videos">Upload</Link>
-        <Link to="/admin/production">Production</Link>
-        <Link to="/admin/production-flow">Production Flow</Link>
-        <Link to="/admin/produced-clips">Produced Clips</Link>
-        <Link to="/admin/broadcast-clips">Broadcast</Link>
-        <Link to="/admin/cameras">Cameras</Link>
-        <PlayerIdLink />
-      </div>
+      <AdminNav />
 
       {queuedUploadId != null && (
         <div className="card" style={{ borderLeft: "4px solid var(--primary)" }}>

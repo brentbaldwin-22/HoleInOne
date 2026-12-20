@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 import { api } from "../api.js";
 import { readAdminPassword } from "../adminAuth.js";
 import { Brand } from "../components/Brand.jsx";
 import CutRoom from "../components/CutRoom.jsx";
 import { VideoLightbox } from "../components/VideoLightbox.jsx";
+import AdminNav from "../components/AdminNav.jsx";
 
 /*
  * CUTTING ONE RECORDING, AS A PAGE.
@@ -38,11 +39,9 @@ export default function AdminFlowManual() {
   return (
     <div className="wrap wide">
       <Brand subtitle="Operator Console" />
-      <div className="nav">
-        <Link to="/admin">Dashboard</Link>
-        <Link to="/admin/production-flow">Production Flow</Link>
+      <AdminNav>
         <span className="active">Cutting</span>
-      </div>
+      </AdminNav>
 
       <div className="card tight">
         <div className="small">
