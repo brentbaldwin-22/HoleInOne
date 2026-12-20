@@ -91,6 +91,65 @@ check("...on the green camera", 'mode === "rest_spot"' in WIZ)
 check("...and one click records the frame with the point",
       "restSpot: pt, restFrame: navFrame" in WIZ)
 
+print("the number moves with the mark, and is the server's own")
+# WHY NOT COMPUTE IT HERE. The pixels-to-feet conversion is the green
+# homography's and the rounding is green_calibration._feet_display's --
+# "a measurement decision that green_calibration owns". A copy in the
+# browser would be free to drift, and the drift would surface as a
+# readout disagreeing with the number burned onto the clip, which is
+# worse than showing nothing. /distance/preview runs the same
+# measure_pair the save runs and writes nothing.
+check("the readout asks the server", "api.previewDistance(" in WIZ)
+# A CHECK THAT READS THE PROSE IS NOT A CHECK, and this one was
+# written twice before it was one. The first version searched the file
+# for "_feet_display"; the second for "homography". Both failed on the
+# COMMENTS explaining why the page does not do those things -- passing
+# or failing on whether a word appeared anywhere, never on what the
+# code did. A grep over a file with a lot of prose in it will find the
+# prose.
+#
+# THE REAL INVARIANT is where the displayed number can come from:
+# `restFt` holds the server's reply and nothing else, so no arithmetic
+# in this page can reach the screen as a distance.
+_sets = re.findall(r"setRestFt\(([^;]*?)\);", WIZ, re.S)
+check("the readout state is only ever set a few ways", len(_sets) >= 3)
+check("...and none of them computes a distance",
+      not any(re.search(r"[*/]|Math\.(hypot|sqrt|round)", v) for v in _sets),
+      True)
+check("...the successful one is the server's reply verbatim",
+      any(v.strip() in ("r || null", "r") for v in _sets))
+
+check("...it only renders what came back",
+      "restFt.distance_from_pin_display" in WIZ)
+check("the ask is debounced", "setTimeout(async () =>" in WIZ
+      and "clearTimeout(t)" in WIZ)
+# OUT-OF-ORDER REPLIES read as the measurement being wrong rather than
+# late, which is the kind of bug that gets a correct feature removed.
+#
+# EVERY path out of the await, not just one. The first version of this
+# asked whether the guarded form appeared ANYWHERE, and passed with
+# the success path's guard deleted, because the error path still had
+# one. A check a backout cannot fail is not pinning the thing it
+# names.
+check("...and no reply can win after the mark has moved",
+      WIZ.count("if (!dead) setRestFt(") == WIZ.count("setRestFt(r")
+      + WIZ.count("setRestFt({ ok: false, reason: e.message })"),
+      True)
+check("...on both the answer and the error", 
+      WIZ.count("if (!dead) setRestFt(") >= 2)
+check("it re-asks when the mark moves",
+      "draft?.restSpot?.x, draft?.restSpot?.y" in WIZ)
+check("an unmarked flagstick is explained, not left blank",
+      "no flagstick marked for this hole" in WIZ)
+
+print("the server's preview writes nothing")
+PREVIEW = ADMIN[ADMIN.index("def preview_distance("):]
+PREVIEW = PREVIEW[:PREVIEW.index("\n@router.")]
+check("it measures with the same function the save uses",
+      "_ctp.measure_pair(" in PREVIEW)
+check("...and commits nothing", "db.commit()" not in PREVIEW
+      and "db.add(" not in PREVIEW)
+
 print("the operator is told to click the ground, not the ball's middle")
 # A systematic error, not a slip: the homography maps the ground plane,
 # so a pixel up the side of the ball reads as a point further away.

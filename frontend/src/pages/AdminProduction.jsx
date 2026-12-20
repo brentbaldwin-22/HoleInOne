@@ -8026,6 +8026,17 @@ function WizardBody({
   // stamped with the day it was set, because pins move and a Tuesday
   // pin on Thursday's swing is worse than no pin at all.
   const [holePin, setHolePin] = useState(null);
+  // ── THE NUMBER, WHILE THE MARK IS STILL MOVING ────────────────────
+  //
+  // ASKED OF THE SERVER, NOT WORKED OUT HERE. The conversion from two
+  // green pixels to feet is the green homography's, and the rounding
+  // is `green_calibration._feet_display`'s -- a measurement decision
+  // that module owns. A copy of either in this file would be free to
+  // drift, and the drift would show as a readout disagreeing with the
+  // number that ships on the clip, which is worse than no readout.
+  // `/distance/preview` runs the same `measure_pair` the save does and
+  // writes nothing.
+  const [restFt, setRestFt] = useState(null);
   const [pinNote, setPinNote] = useState(null);
   // Whether this HOLE is already mapped, and how well. The calibration
   // is a property of two bolted-down cameras, so it is done once and
@@ -8097,6 +8108,34 @@ function WizardBody({
     return () => { dead = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.landingSpot?.x, draft.landingSpot?.y, row.id, viewMap]);
+
+  // DEBOUNCED, AND THE LAST ANSWER WINS. A click a second is a request
+  // a second otherwise, and out-of-order replies would leave the
+  // readout showing the distance to a spot the operator has already
+  // moved off -- which reads as the measurement being wrong rather
+  // than late.
+  useEffect(() => {
+    const ball = draft?.restSpot;
+    const pin = holePin?.pin_green;
+    if (!ball) { setRestFt(null); return undefined; }
+    if (!pin) {
+      setRestFt({ ok: false, reason: "no flagstick marked for this hole "
+                                     + "yet — set it in Target below" });
+      return undefined;
+    }
+    let dead = false;
+    const t = setTimeout(async () => {
+      try {
+        const r = await api.previewDistance(
+          adminPassword, row.id, pin, [ball.x, ball.y]);
+        if (!dead) setRestFt(r || null);
+      } catch (e) {
+        if (!dead) setRestFt({ ok: false, reason: e.message });
+      }
+    }, 250);
+    return () => { dead = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft?.restSpot?.x, draft?.restSpot?.y, holePin?.pin_green, row.id]);
 
   // What the hole already knows: its mapping, and where the flag was
   // last marked. Loaded once so the Target row can offer the pin
@@ -8889,6 +8928,30 @@ function WizardBody({
             calibration maps the ground plane, so a pixel up the side of
             the ball is read as a point further away than the ball is.
           </div>
+          {/* ── THE ANSWER, AS IT IS BEING AIMED AT ────────────────
+              The point of showing it here rather than after a save:
+              a number that only appears once the mark is committed
+              cannot be used to JUDGE the mark. Watching it settle as
+              the click moves is how an operator sees that they have
+              put the dot on the shadow rather than the ball. */}
+          {draft.restSpot && (
+            <div className="tiny" style={{ marginTop: 6 }}>
+              {restFt == null ? (
+                <span className="muted">measuring…</span>
+              ) : restFt.ok ? (
+                <span style={{ color: "#3ee37a", fontWeight: 600 }}>
+                  ⛳ {restFt.distance_from_pin_display} from the pin
+                  <span className="muted" style={{ fontWeight: 400 }}>
+                    {" "}— measured from the flagstick marked on this hole
+                  </span>
+                </span>
+              ) : (
+                <span className="muted">
+                  no distance: {restFt.reason || "…"}
+                </span>
+              )}
+            </div>
+          )}
           {draft.restSpot && draft.landingSpot && (
             <div className="tiny" style={{ marginTop: 6 }}>
               {(() => {
