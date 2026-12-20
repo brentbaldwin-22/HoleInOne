@@ -19,10 +19,10 @@ import GreenOutline from "../components/GreenOutline.jsx";
 // replaces this page. Two consoles disagreeing about whether a
 // rig is down is worse than either answer alone.
 import {
-import AdminNav from "../components/AdminNav.jsx";
   tsRel, secsAgo, heartbeatTone, agentIsDown, offlineReason,
   HEARTBEAT_LATE_SEC, HEARTBEAT_DOWN_SEC,
 } from "../components/cameraStatus.js";
+import AdminNav from "../components/AdminNav.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
