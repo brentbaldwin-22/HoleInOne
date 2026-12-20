@@ -653,6 +653,15 @@ def _startup() -> None:
     cameras.start_camera_event_recovery_sweeper()
     # Send the thank-you / review email once its delay has elapsed.
     thanks.start_thanks_sweeper()
+    # Remove registrations that reached the card screen and were never
+    # paid for. Left alone they showed on the roster as golfers, held a
+    # place against the tee time for ever, and their gallery token could
+    # claim clips -- a free round for anyone who abandoned the payment.
+    try:
+        from .services import abandoned
+        abandoned.start_abandoned_sweeper()
+    except Exception as exc:  # noqa: BLE001
+        _glog.warning("startup: abandoned sweeper did not start: %s", exc)
     # Age out raw camera footage. Without this the clips directory grows
     # ~0.5 GB/day and the disk fills, which presents as produce 500s
     # rather than as a storage problem.

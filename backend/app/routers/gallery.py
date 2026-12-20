@@ -15,6 +15,14 @@ def _get_participant(db: Session, token: str) -> Participant:
     p = db.query(Participant).filter(Participant.gallery_token == token).first()
     if not p:
         raise HTTPException(404, "gallery not found")
+    # PAYING IS WHAT MAKES YOU A GOLFER. The gallery token is handed out
+    # at registration, BEFORE the card is charged, so without this a
+    # golfer could register, abandon the payment and still open the
+    # gallery and claim their shots -- a free round for anyone who
+    # noticed. 402 rather than 404: the gallery is real, and it opens the
+    # moment the payment lands.
+    if not p.paid:
+        raise HTTPException(402, "this registration has not been paid for yet")
     return p
 
 

@@ -28,7 +28,12 @@ export default function AdminParticipants() {
       course_id: params.get("course_id") || "",
       date: params.get("date") || "",
       q: params.get("q") || "",
-      paid: params.get("paid") || "",
+      // PAID BY DEFAULT. An unpaid row is someone who reached the card
+      // screen and has not come back; they are not a golfer yet, and
+      // after `abandoned_registration_minutes` the sweeper removes
+      // them entirely. Switch the filter to see one mid-registration,
+      // or to find someone who says they paid and is not here.
+      paid: params.get("paid") || "true",
     }),
     [params],
   );
