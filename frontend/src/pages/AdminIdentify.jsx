@@ -6,6 +6,7 @@ import { api } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import { fmtDateTime } from "../time.js";
 import { visibleClips } from "./identifyWindow.js";
+import AdminNav from "../components/AdminNav.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -310,18 +311,7 @@ export default function AdminIdentify() {
   return (
     <div className="wrap wide">
       <Brand subtitle="Operator Console" />
-      <div className="nav">
-        <Link to="/admin">Dashboard</Link>
-        <Link to="/admin/participants">Players</Link>
-        <Link to="/admin/courses">Courses</Link>
-        <Link to="/admin/upload-videos">Upload</Link>
-        <Link to="/admin/production">Production</Link>
-        <Link to="/admin/production-flow">Production Flow</Link>
-        <Link to="/admin/produced-clips">Produced Clips</Link>
-        <Link to="/admin/broadcast-clips">Broadcast</Link>
-        <Link to="/admin/cameras">Cameras</Link>
-        <PlayerIdLink active />
-      </div>
+      <AdminNav />
 
       <div className="card">
         <h3>Player identification</h3>

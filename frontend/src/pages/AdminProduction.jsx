@@ -21,7 +21,6 @@ import { Component, Fragment, useCallback, useEffect, useMemo, useRef,
   useState } from "react";
 import { growZoneOptions, zoneWords } from "../zones";
 import { Link } from "react-router-dom";
-import PlayerIdLink from "../components/PlayerIdLink.jsx";
 import { VideoLightbox } from "../components/VideoLightbox.jsx";
 import { api } from "../api.js";
 import { Brand } from "../components/Brand.jsx";
@@ -130,6 +129,7 @@ import { D3TeeBox } from "../components/TeeBoxEditor.jsx";
 import { GateTuning } from "../components/GateTuning.jsx";
 import { AudioCutDebug } from "../components/AudioCutDebug.jsx";
 import { CutVerdicts } from "../components/CutVerdicts.jsx";
+import AdminNav from "../components/AdminNav.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -22409,18 +22409,7 @@ export default function AdminProduction() {
   return (
     <div className="wrap wide">
       <Brand subtitle="Operator Console" />
-      <div className="nav">
-        <Link to="/admin">Dashboard</Link>
-        <Link to="/admin/participants">Players</Link>
-        <Link to="/admin/courses">Courses</Link>
-        <Link to="/admin/upload-videos">Upload</Link>
-        <Link to="/admin/production" className="active">Production</Link>
-        <Link to="/admin/production-flow">Production Flow</Link>
-        <Link to="/admin/produced-clips">Produced Clips</Link>
-        <Link to="/admin/broadcast-clips">Broadcast</Link>
-        <Link to="/admin/cameras">Cameras</Link>
-        <PlayerIdLink />
-      </div>
+      <AdminNav />
 
       <div className="card">
         <div className="row" style={{ alignItems: "flex-start", gap: 12 }}>
