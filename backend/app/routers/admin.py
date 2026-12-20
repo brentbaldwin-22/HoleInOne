@@ -12019,6 +12019,31 @@ def _green_rest_for_swing(db, row, slot: int):
                                 "camera_id": int(g_id), "source": _src}
                 return None
 
+            # ── THE MARK SOMEBODY PUT ON THE BALL AT REST ──────────
+            #
+            # FIRST, ABOVE EVERYTHING, including the plates. This is the
+            # one answer taken from a person looking at the ball after
+            # it had stopped: they scrubbed until it was still and
+            # clicked it. Nothing here can improve on that.
+            #
+            # IN ITS OWN KEY, and that is not tidiness. `rest_spot`
+            # below is the automatic detector's, rewritten from scratch
+            # on every produce -- a hand mark kept there would work
+            # until the next run and then disappear, which is worse
+            # than never having been offered.
+            _rm = _s.get("rest_manual")
+            if _rm:
+                try:
+                    return {"xy": [float(_rm[0]), float(_rm[1])],
+                            "camera_id": int(g_id), "source": "operator_rest"}
+                except (TypeError, ValueError, IndexError, KeyError):
+                    _x = (_rm.get("x") if isinstance(_rm, dict) else None)
+                    _y = (_rm.get("y") if isinstance(_rm, dict) else None)
+                    if _x is not None and _y is not None:
+                        return {"xy": [float(_x), float(_y)],
+                                "camera_id": int(g_id),
+                                "source": "operator_rest"}
+
             # A HUMAN WHO WATCHED THE BALL OUTRANKS EVERYTHING. They saw
             # it stop and clicked where it stopped; nothing measured can
             # improve on that, and overruling it would make the operator's

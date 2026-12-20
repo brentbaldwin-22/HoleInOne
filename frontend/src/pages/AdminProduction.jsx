@@ -6737,6 +6737,22 @@ function EditWizard({
       impactMeasured: s.impact_measured ?? null,
       landingFrame: s.landing_frame ?? null,
       landingSpot: s.landing_spot || null,
+      // ── WHERE IT FINISHED, which is not where it landed ──────────
+      //
+      // The rollout is not mapped any more: the automatic chain stops
+      // at TOUCHDOWN, the pitch mark, and a ball bounces and releases
+      // from there. For a closest-to-the-pin measurement that is the
+      // wrong point -- `_green_rest_for_swing` has always said so,
+      // and marked its answer "descent" rather than pretend. This is
+      // the operator's own answer: the frame the ball is still on,
+      // and the pixel it is sitting on.
+      //
+      // A KEY OF ITS OWN, not `rest_spot`. That one belongs to the
+      // automatic plate/zone detector and is rewritten from scratch on
+      // every produce -- a hand mark stored there would survive until
+      // the next run and then vanish, which is the worst of both.
+      restFrame: s.rest_manual_frame ?? null,
+      restSpot: s.rest_manual || null,
       roi: s.roi || null,
       target: s.target || null,
     });
@@ -7185,6 +7201,8 @@ function EditWizard({
       ball_manual: draft.ball ? true : !!draft.ballManual,
       landing_frame: draft.landingFrame ?? null,
       landing_spot: draft.landingSpot ?? null,
+      rest_manual_frame: draft.restFrame ?? null,
+      rest_manual: draft.restSpot ?? null,
       roi: draft.roi,
       target: draft.target,
     });
@@ -7211,6 +7229,13 @@ function EditWizard({
       landing_frame: draft.landingFrame ?? null,
       landing_spot: draft.landingSpot
         ? [draft.landingSpot.x, draft.landingSpot.y]
+        : null,
+      // THE RESTING SPOT RIDES WITH THEM, because produce measures the
+      // distance to the pin on its own and this is the better of the
+      // two points it can measure from.
+      rest_manual_frame: draft.restFrame ?? null,
+      rest_manual: draft.restSpot
+        ? [draft.restSpot.x, draft.restSpot.y]
         : null,
       // THIS CLIP, NOT THIS UPLOAD. The wizard opened on one clip (✎
       // Edit) or on a new one (＋ Add), so Produce must leave the
@@ -8237,12 +8262,23 @@ function WizardBody({
   // No "start": the clip's lead-in is D3_PRE_ROLL_SEC before the strike,
   // decided by produce, not trimmed by hand. Four things go in here --
   // impact, end, ball, target -- and the first two are frames.
-  const FRAME_PICK_MODES = new Set(["address", "impact", "landing", "cut"]);
+  // `rest_spot` IS A FRAME PICKER AS WELL AS A SPOT PICKER, and that is
+  // the point of it. Every other spot here is marked on a frame chosen
+  // somewhere else, because the moment is already known -- impact, the
+  // landing. Nothing knows which frame the ball STOPPED on: that is the
+  // thing the rollout no longer maps. So the operator scrubs until the
+  // ball is still and clicks it, and one click records both answers.
+  const FRAME_PICK_MODES = new Set(
+    ["address", "impact", "landing", "cut", "rest_spot"]);
   const frameForMode = {
     address: draft.addressFrame,
     impact: draft.impactFrame,
     landing: draft.landingFrame ?? defaultEnd ?? defaultEndFrame(),
     cut: effectiveCutFrame ?? 0,
+    // Start where the clip ends: by then the ball has had the whole
+    // rollout to stop, so it is the likeliest frame to be right and
+    // the nearest to the rest of them.
+    rest_spot: draft.restFrame ?? defaultEnd ?? defaultEndFrame(),
   };
 
   // THE END FRAME IS A GREEN DECISION. It is where the produced clip
@@ -8256,7 +8292,8 @@ function WizardBody({
   // landing is: on the tee frame the pin is a couple of pixels on the
   // horizon, and on the green camera it is metres across.
   const cameraForMode = (mode) =>
-    (mode === "landing" || mode === "landing_spot" || mode === "target_green")
+    (mode === "landing" || mode === "landing_spot"
+     || mode === "rest_spot" || mode === "target_green")
       ? "green" : "tee";
 
   // Where produce would end this clip if nobody said otherwise: the
@@ -8381,6 +8418,11 @@ function WizardBody({
     leftFrameLabel =
       `Landing frame · ${draft.landingFrame ?? "—"}${atTime()}`
       + " · green camera — mark where it lands";
+  } else if (editing === "rest_spot") {
+    leftImageUrl = navUrl || draft.addressImageUrl;
+    leftFrameLabel =
+      `Frame ${navFrame ?? "—"}${atTime()}`
+      + " · green camera — step on until the ball STOPS, then click it";
   } else if (editing === "target_green") {
     leftImageUrl = navUrl || draft.addressImageUrl;
     leftFrameLabel =
@@ -8812,6 +8854,97 @@ function WizardBody({
           )}
         </EditableRow>
 
+        {/* ── WHERE THE BALL FINISHED ──────────────────────────────
+            THE ROLLOUT IS NOT MAPPED. The automatic chain stops at
+            touchdown -- the pitch mark -- and a ball bounces and
+            releases from there. `_green_rest_for_swing` has always
+            been honest about it, labelling its answer "descent" and
+            not pretending it is a resting place, but honest and
+            wrong is still wrong when it is the number a prize is
+            decided on.
+
+            So this is the operator's own answer, and it is the only
+            one in the wizard that needs two things at once: which
+            frame the ball had stopped by, and where it was sitting.
+            Nothing else knows either. Scrub until it is still, click
+            it, and both are recorded. */}
+        <EditableRow
+          label="Ball at rest"
+          value={draft.restSpot
+            ? `${draft.restSpot.x}, ${draft.restSpot.y} px`
+              + (draft.restFrame != null ? ` · frame ${draft.restFrame}` : "")
+            : "Not set"}
+          active={editing === "rest_spot"}
+          onActivate={() =>
+            setEditing(editing === "rest_spot" ? null : "rest_spot")}
+        >
+          <div className="tiny muted">
+            Step through to where the ball has STOPPED moving, then click
+            it. This is what the distance to the pin is measured from —
+            the landing spot above is where it pitched, which on a ball
+            that releases is not the same place.
+          </div>
+          <div className="tiny muted" style={{ marginTop: 4 }}>
+            Click the ball where it MEETS THE GREEN, not its middle: the
+            calibration maps the ground plane, so a pixel up the side of
+            the ball is read as a point further away than the ball is.
+          </div>
+          {draft.restSpot && draft.landingSpot && (
+            <div className="tiny" style={{ marginTop: 6 }}>
+              {(() => {
+                const dx = draft.restSpot.x - draft.landingSpot.x;
+                const dy = draft.restSpot.y - draft.landingSpot.y;
+                const px = Math.round(Math.hypot(dx, dy));
+                // NOT CONVERTED TO FEET HERE. Pixels are what this page
+                // can honestly say: feet need the green homography, the
+                // server owns it, and a second conversion in the browser
+                // is free to disagree with the one that ships.
+                return px <= 2
+                  ? (<span className="muted">
+                      Same spot as the landing — if the ball released,
+                      this has not been marked yet.
+                    </span>)
+                  : (<span style={{ color: "#3ee37a" }}>
+                      {px} px of rollout past the landing spot
+                    </span>);
+              })()}
+            </div>
+          )}
+          <div className="row" style={{ gap: 6, marginTop: 6,
+                                        flexWrap: "wrap" }}>
+            <button
+              type="button"
+              style={{ width: "auto" }}
+              disabled={!draft.restSpot}
+              onClick={() => {
+                if (draft.restSpot) {
+                  persistPatch({
+                    rest_manual: draft.restSpot,
+                    rest_manual_frame: draft.restFrame ?? null,
+                  });
+                }
+                setEditing(null);
+              }}
+            >
+              Done
+            </button>
+            {draft.restSpot && (
+              <button
+                type="button"
+                className="ghost small"
+                style={{ width: "auto" }}
+                onClick={() => {
+                  setDraft((d) => ({ ...d, restSpot: null, restFrame: null }));
+                  persistPatch({ rest_manual: null, rest_manual_frame: null });
+                }}
+                title="Forget this mark and go back to the automatic touchdown point."
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </EditableRow>
+
         <EditableRow
           label="Target"
           value={draft.target ? `${draft.target.x}, ${draft.target.y} px` : "Not set"}
@@ -9084,6 +9217,17 @@ function FramePreview({ imageUrl, frameW, frameH, editing, draft, setDraft,
     } else if (editing === "landing_spot") {
       const pt = eventToFrame(e);
       if (pt) setDraft((d) => ({ ...d, landingSpot: pt }));
+    } else if (editing === "rest_spot") {
+      // BOTH ANSWERS FROM THE ONE CLICK. A spot without the frame it
+      // was seen on cannot be checked by the next person to open this,
+      // and asking for the frame separately is asking twice for one
+      // decision the operator has already made by scrubbing here.
+      const pt = eventToFrame(e);
+      if (pt) {
+        setDraft((d) => ({
+          ...d, restSpot: pt, restFrame: navFrame ?? d.restFrame ?? null,
+        }));
+      }
     } else if (editing === "target_green") {
       // A GREEN-frame click. It cannot go into draft.target as it
       // stands -- that field is tee pixels -- so it goes up to be
@@ -9218,6 +9362,14 @@ function FramePreview({ imageUrl, frameW, frameH, editing, draft, setDraft,
   // Showing it over a tee frame would put an orange dot in the trees.
   const showLandingSpot = !!draft.landingSpot && editing === "landing_spot";
   const landingEditable = editing === "landing_spot";
+  // SHOWN WHILE MARKING THE LANDING TOO, deliberately. The two points
+  // are the whole question -- where it pitched and where it finished --
+  // and seeing the old one while placing the other is how an operator
+  // notices they have clicked the same spot twice on a ball that
+  // plainly released.
+  const showRestSpot = !!draft.restSpot
+    && (editing === "rest_spot" || editing === "landing_spot");
+  const restEditable = editing === "rest_spot";
   const ballEditable = editing === "ball";
   const targetEditable = editing === "target";
   const roiEditable = editing === "roi";
@@ -9517,6 +9669,36 @@ function FramePreview({ imageUrl, frameW, frameH, editing, draft, setDraft,
         />
       )}
 
+      {hasDims && showRestSpot && draft.restSpot && (
+        <div
+          onPointerDown={(e) => {
+            if (!restEditable) return;
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          style={{
+            position: "absolute",
+            left: pct(draft.restSpot.x, frameW),
+            top: pct(draft.restSpot.y, frameH),
+            width: 16, height: 16,
+            borderRadius: "50%",
+            // WHITE, like a ball at rest, and not the amber of the
+            // landing: the two sit on the same picture a few feet
+            // apart and the whole point is telling them apart.
+            background: "#fff",
+            border: "2px solid #111",
+            transform: "translate(-50%, -50%)",
+            cursor: restEditable ? "grab" : "default",
+            boxShadow: "0 0 6px rgba(0,0,0,0.7)",
+            pointerEvents: restEditable ? "auto" : "none",
+            touchAction: "none",
+          }}
+          title={
+            `Ball at rest (${draft.restSpot.x}, ${draft.restSpot.y})`
+            + (draft.restFrame != null ? ` on frame ${draft.restFrame}` : "")
+          }
+        />
+      )}
       {hasDims && showLandingSpot && draft.landingSpot && (
         <div
           onPointerDown={onLandingPointerDown}
