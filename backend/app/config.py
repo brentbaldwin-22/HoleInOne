@@ -61,6 +61,21 @@ class Settings(BaseSettings):
     stripe_publishable_key: str = ""
     stripe_webhook_secret: str = ""
     registration_price_cents: int = 2000
+
+    # PAYMENTS FAIL CLOSED. With no stripe_secret_key the service used
+    # to mint a fake PaymentIntent reporting "succeeded", so every
+    # registration was marked paid and confirmed -- a free round for
+    # anyone who found the page, and indistinguishable from a working
+    # till from either end. With no stripe_webhook_secret it accepted
+    # any unsigned JSON posted to the public webhook, so anyone could
+    # forge payment_intent.succeeded and mark themselves paid. Both
+    # refuse now.
+    #
+    # Set this True ONLY where nobody can pay you: a local box, a demo,
+    # a test fixture. It restores the fake intent, so every golfer
+    # registers free. It must never be set on the deployment that takes
+    # real money.
+    allow_unpaid_registration: bool = False
     # The course's share of each entry, as a percent. Ours is the
     # remainder, so the two can never drift apart or sum to anything
     # other than the whole. Per-course deals, when they happen, belong

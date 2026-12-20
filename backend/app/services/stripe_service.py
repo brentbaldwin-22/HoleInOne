@@ -1,4 +1,4 @@
-"""Stripe wrapper. Falls back to a deterministic mock when no secret key is set."""
+"""Stripe wrapper. Refuses to pretend a payment happened when it cannot take one."""
 from __future__ import annotations
 
 import secrets
@@ -14,12 +14,41 @@ class PaymentIntent:
     status: str  # "requires_payment_method" | "succeeded"
 
 
+class PaymentsNotConfigured(RuntimeError):
+    """No Stripe secret key, and free registration was not opted into."""
+
+
+class WebhookNotVerifiable(RuntimeError):
+    """No Stripe webhook secret, so no signature can be checked."""
+
+
+def payments_configured() -> bool:
+    """True when a card can actually be charged, or free entry is deliberate.
+
+    The register endpoint asks this before it writes anything, so a
+    deployment that has lost its Stripe key turns golfers away at the
+    door instead of part-building a participant row and leaving an
+    orphaned selfie on disk behind a 500.
+    """
+    return bool(settings.stripe_secret_key) or settings.allow_unpaid_registration
+
+
 def create_registration_payment_intent(
     participant_id: int,
     amount_cents: int | None = None,
 ) -> PaymentIntent:
     amount = amount_cents if amount_cents is not None else settings.registration_price_cents
     if not settings.stripe_secret_key:
+        if not settings.allow_unpaid_registration:
+            # Returning a "succeeded" intent here is what used to hand
+            # out free rounds. Refusing is the only safe answer: the
+            # caller cannot tell a real payment from a fake one, and
+            # the golfer cannot tell either.
+            raise PaymentsNotConfigured(
+                "No STRIPE_SECRET_KEY is set, so this registration cannot be "
+                "charged. Set the key, or set ALLOW_UNPAID_REGISTRATION=true "
+                "to let golfers register free on purpose."
+            )
         fake_id = f"pi_mock_{participant_id}_{secrets.token_hex(6)}"
         return PaymentIntent(id=fake_id, client_secret=f"{fake_id}_secret", status="succeeded")
 
@@ -55,9 +84,15 @@ def refund_payment_intent(payment_intent_id: str | None) -> dict:
 
 def verify_webhook(payload: bytes, sig_header: str) -> dict:
     if not settings.stripe_webhook_secret:
-        import json
-
-        return json.loads(payload.decode("utf-8"))
+        # This used to json.loads() the body and hand it back unchecked,
+        # which made /api/webhooks/stripe a public endpoint for marking
+        # any participant paid. There is no safe unsigned mode: even the
+        # Stripe CLI signs what it forwards, so local work has a secret
+        # to use. Fail instead.
+        raise WebhookNotVerifiable(
+            "No STRIPE_WEBHOOK_SECRET is set, so this event's signature "
+            "cannot be checked."
+        )
 
     import stripe
 

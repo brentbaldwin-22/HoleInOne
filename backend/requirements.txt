@@ -22,4 +22,16 @@ anthropic==0.39.0
 # Persistent object storage (survives Replit redeploys). Optional at
 # runtime — app falls back to local-disk-only if it's missing/unconfigured.
 replit-object-storage==1.0.2
-mediapipe==0.10.14
+# MEDIAPIPE IS NOT PINNED HERE, AND THAT IS DELIBERATE.
+# 0.10.14 was the last release carrying the legacy mp.solutions API
+# with BUNDLED pose models, and PyPI deleted it (404, not merely
+# yanked) -- so every build began failing with no change on our side.
+# The replacements are both wrong here: 0.10.15 caps numpy<2 against
+# the numpy==2.1.2 above, and 0.10.33 dropped mp.solutions entirely
+# (checked: no solutions/, zero bundled .tflite) for a Tasks API that
+# wants a .task file the deploy proxy blocks.
+# services/pose_swing.py already treats mediapipe as OPTIONAL: every
+# function no-ops and reports why, and config.swing_detector falls
+# back to "motion" on its own. So prod loses pose detection and
+# nothing else -- which is what pose_swing.py's own docstring said
+# was intended before this line was added.

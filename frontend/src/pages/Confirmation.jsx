@@ -21,7 +21,7 @@ export default function Confirmation() {
           <Icon name="check" size={32} />
         </div>
         <h2>You're registered!</h2>
-        <p className="muted">We'll text and email you the moment your videos are ready.</p>
+        <p className="muted">We'll email you the moment your videos are ready.</p>
 
         {state?.gallery_url && (
           <div
@@ -64,7 +64,7 @@ export default function Confirmation() {
           <div className="icon"><Icon name="share" /></div>
           <div>
             <h4>Post-round delivery</h4>
-            <p>A link lands in your texts — no app, no login.</p>
+            <p>A link lands in your inbox — no app, no login.</p>
           </div>
         </div>
       </div>

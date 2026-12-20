@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -10,7 +11,9 @@ from ..models import ClipProcessingStatus, Participant, VideoClip
 from ..schemas import IncomingClip
 from ..services import notifications, thanks
 from ..services.matcher import match_clip
-from ..services.stripe_service import verify_webhook
+from ..services.stripe_service import WebhookNotVerifiable, verify_webhook
+
+log = logging.getLogger("golfreelz.webhooks")
 
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 
@@ -74,6 +77,13 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     sig = request.headers.get("stripe-signature", "")
     try:
         event = verify_webhook(body, sig)
+    except WebhookNotVerifiable as exc:
+        # 503 rather than 400: nothing is wrong with Stripe's event, the
+        # server just cannot check it. Stripe retries on 5xx for hours,
+        # so payments taken during a misconfigured window still land
+        # once the secret is in place -- which is the whole point of not
+        # swallowing these.
+        raise HTTPException(503, f"webhook not configured: {exc}")
     except Exception as exc:  # pragma: no cover - passthrough of Stripe errors
         raise HTTPException(400, f"bad signature: {exc}")
 
@@ -84,23 +94,37 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
             p = db.query(Participant).filter(Participant.stripe_payment_intent_id == pi_id).first()
             if p and not p.paid:
                 p.paid = True
-                gallery_url = f"{settings.app_base_url}/g/{p.gallery_token}"
-                notifications.notify_registration_confirmed(
-                    p.name, p.mobile, p.email, gallery_url,
-                    # The subject names the course, so it has to be
-                    # resolved here too rather than left blank on the one
-                    # path that does not already have it in hand.
-                    course_name=notifications.course_name_for(p),
-                    # This fires on Stripe's confirmation of the lead's
-                    # own payment, and the lead's selfie was required at
-                    # registration -- but a member who somehow has no
-                    # photo should still be asked for one.
-                    invite_url=(
-                        None if p.selfie_path
-                        else f"{settings.app_base_url}/invite/{p.gallery_token}"
-                    ),
-                )
+                # COMMIT THE MONEY FIRST. The notification used to run
+                # before this commit, so once SMTP was configured a Gmail
+                # auth failure raised, the commit never ran, and a golfer
+                # who had paid was left recorded as unpaid -- invisible
+                # from both ends, and chased for money already taken.
+                # Stripe retries a 500, so a transient failure healed
+                # itself, but a persistent one lost the payment for good.
                 db.commit()
+                gallery_url = f"{settings.app_base_url}/g/{p.gallery_token}"
+                try:
+                    notifications.notify_registration_confirmed(
+                        p.name, p.mobile, p.email, gallery_url,
+                        # The subject names the course, so it has to be
+                        # resolved here too rather than left blank on the one
+                        # path that does not already have it in hand.
+                        course_name=notifications.course_name_for(p),
+                        # This fires on Stripe's confirmation of the lead's
+                        # own payment, and the lead's selfie was required at
+                        # registration -- but a member who somehow has no
+                        # photo should still be asked for one.
+                        invite_url=(
+                            None if p.selfie_path
+                            else f"{settings.app_base_url}/invite/{p.gallery_token}"
+                        ),
+                    )
+                except Exception:  # noqa: BLE001
+                    # Paid and recorded; only the telling failed. Loud in
+                    # the log, because nobody else will notice.
+                    log.exception(
+                        "participant %s is paid, but confirming it failed", p.id,
+                    )
     return {"ok": True}
 
 

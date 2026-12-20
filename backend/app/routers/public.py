@@ -1,6 +1,7 @@
 """Routes that the mobile-web registration flow hits (no auth, token-gated)."""
 from __future__ import annotations
 
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -24,8 +25,13 @@ from ..schemas import (
 from ..services import appearance, highlights, notifications, tee_times
 from ..services import site_theme
 from ..services.qr import generate_qr_png
-from ..services.stripe_service import create_registration_payment_intent
+from ..services.stripe_service import (
+    create_registration_payment_intent,
+    payments_configured,
+)
 from ..services.tee_sheet import list_available_tee_times
+
+log = logging.getLogger("golfreelz.public")
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 
@@ -509,8 +515,22 @@ async def register(
         if not name.strip():
             name = user.name or user.email
 
-    if not (mobile.strip() or email.strip()):
-        raise HTTPException(400, "mobile or email required")
+    # EMAIL IS THE DELIVERY CHANNEL, so it is the one that is required.
+    # This used to accept either, and a golfer who gave only a mobile
+    # number received nothing at all -- not the confirmation, and not the
+    # gallery link they had paid $20 for -- because SMS is unconfigured
+    # and send_email(None, ...) returns silently. Nothing flagged it.
+    # Mobile stays optional so the numbers are already on file the day
+    # Twilio is switched on.
+    if not email.strip():
+        raise HTTPException(400, "email required")
+
+    # Checked before anything is written. A deployment that has lost its
+    # Stripe key used to register the golfer free and confirm them; it
+    # now turns them away, and it does so here rather than after the
+    # participant row is flushed and the selfie is on disk.
+    if not payments_configured():
+        raise HTTPException(503, "payments are not configured, so registration is closed")
 
     course = _get_course_by_token(db, course_token)
     if tee_time_at:
@@ -582,16 +602,26 @@ async def register(
 
     gallery_url = f"{settings.app_base_url}/g/{participant.gallery_token}"
 
+    db.commit()
+
     if participant.paid:
+        # Committed first, for the same reason as the Stripe webhook: a
+        # mail or SMS failure must not roll back a registration that has
+        # already been paid for.
+        #
         # No invite_url: the lead's selfie is required by this endpoint
         # (`selfie: UploadFile = File(...)`), so by the time we are here
         # there is always a photo on file for them.
-        notifications.notify_registration_confirmed(
-            participant.name, participant.mobile, participant.email,
-            gallery_url, course_name=course.name,
-        )
-
-    db.commit()
+        try:
+            notifications.notify_registration_confirmed(
+                participant.name, participant.mobile, participant.email,
+                gallery_url, course_name=course.name,
+            )
+        except Exception:  # noqa: BLE001
+            log.exception(
+                "registration %s is paid, but confirming it failed",
+                participant.id,
+            )
 
     return RegistrationResult(
         participant_id=participant.id,
