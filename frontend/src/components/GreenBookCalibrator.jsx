@@ -29,6 +29,132 @@
 import { useRef, useState } from "react";
 import { api } from "../api.js";
 
+// ── READING THE SCALE OFF THE GRID ──────────────────────────────────
+//
+// THE GRID IS A RULER AND EVERY SQUARE IS A SQUARE YARD. So the page
+// already carries its own scale AND its own axes, and asking an
+// operator to type either was asking them to restate what is printed
+// in front of them -- the one step where a slip becomes invisible.
+//
+// WHY NOT READ THE NUMBERS instead? Because that is OCR, and a digit
+// misread is a scale wrong by a clean multiple: a confident fit, no
+// residual to doubt it, every distance out by the same factor. The
+// pitch of a periodic grid can be measured without recognising
+// anything, and measured wrong it is wrong by a little rather than by
+// a factor.
+//
+// Measured on this book at three working widths: 61.9 px per yard,
+// steady to a tenth, against about 61 px measured by hand off its own
+// printed depth marks.
+// Grid-spacing detection, written standalone first so it can be run
+// against the real book image before it goes near the component.
+function profiles(gray, w, h) {
+  // |d/dx| summed down each column, and |d/dy| across each row. A
+  // gridline is a column (or row) where neighbouring pixels differ,
+  // repeated at a fixed pitch -- which is what the autocorrelation
+  // below is looking for.
+  const col = new Float64Array(w), row = new Float64Array(h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 1; x < w; x++) {
+      const d = Math.abs(gray[y * w + x] - gray[y * w + x - 1]);
+      col[x] += d;
+    }
+  }
+  for (let y = 1; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const d = Math.abs(gray[y * w + x] - gray[(y - 1) * w + x]);
+      row[y] += d;
+    }
+  }
+  return { col, row };
+}
+
+function bestPitch(p, lo, hi) {
+  // Mean-removed autocorrelation. THE FUNDAMENTAL, NOT THE LOUDEST:
+  // a grid correlates just as well at twice its pitch and at three
+  // times it, so taking the maximum returns a multiple about as often
+  // as it returns the answer. The smallest lag that scores within a
+  // whisker of the best is the pitch itself.
+  const n = p.length;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += p[i];
+  mean /= n;
+  const d = new Float64Array(n);
+  for (let i = 0; i < n; i++) d[i] = p[i] - mean;
+  let norm = 0;
+  for (let i = 0; i < n; i++) norm += d[i] * d[i];
+  if (norm <= 0) return null;
+  const score = [];
+  for (let lag = lo; lag <= hi && lag < n; lag++) {
+    let s = 0;
+    for (let i = 0; i + lag < n; i++) s += d[i] * d[i + lag];
+    score.push([lag, s / norm]);
+  }
+  if (!score.length) return null;
+  const best = Math.max(...score.map((s) => s[1]));
+  if (best <= 0.02) return null;          // no periodicity worth the name
+  // A LOCAL MAXIMUM, not the first lag to cross the line. Taking the
+  // crossing put the answer on the rising slope of the peak, where a
+  // parabola fit has nothing to work with and the sub-pixel refinement
+  // silently did nothing at all.
+  let i = -1;
+  for (let j = 1; j < score.length - 1; j++) {
+    if (score[j][1] >= best * 0.82
+        && score[j][1] >= score[j - 1][1]
+        && score[j][1] >= score[j + 1][1]) { i = j; break; }
+  }
+  if (i < 0) i = score.findIndex((s) => s[1] >= best * 0.82);
+  const fund = score[i];
+  // SUB-PIXEL, by fitting a parabola to the peak and its neighbours.
+  // Whole-pixel lags quantise the answer: at a 48px pitch, one pixel
+  // is 2%, and 2% of a forty-foot putt is most of a foot for nothing.
+  let pitch = fund[0];
+  if (i > 0 && i < score.length - 1) {
+    const yl = score[i - 1][1], y0 = fund[1], yr = score[i + 1][1];
+    const den = yl - 2 * y0 + yr;
+    if (den !== 0) {
+      const adj = 0.5 * (yl - yr) / den;
+      if (Math.abs(adj) <= 1) pitch = fund[0] + adj;
+    }
+  }
+  return { pitch: +pitch.toFixed(2), score: +fund[1].toFixed(3),
+           peak: +best.toFixed(3) };
+}
+
+
+// How many feet one book pixel is, measured off the grid. Null when
+// the picture has no periodic grid to measure -- a photograph of a
+// paper page at an angle, a book without one -- and the operator is
+// given the typed scale instead rather than a guess.
+function gridFeetPerPx(img) {
+  const W = Math.min(1600, img.naturalWidth);
+  const H = Math.round(img.naturalHeight * (W / img.naturalWidth));
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const gray = new Float64Array(W * H);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+    gray[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  }
+  const { col, row } = profiles(gray, W, H);
+  const px = bestPitch(col, 6, Math.floor(W / 8));
+  const py = bestPitch(row, 6, Math.floor(H / 8));
+  if (!px || !py) return null;
+  // SQUARES ARE SQUARE, so the two axes measure the same thing twice
+  // and disagreeing by much means one of them found something else.
+  const ratio = px.pitch / py.pitch;
+  if (ratio < 0.9 || ratio > 1.11) return null;
+  const pitchAtW = (px.pitch + py.pitch) / 2;
+  const pitchNative = pitchAtW * (img.naturalWidth / W);
+  return {
+    feetPerPx: 3 / pitchNative,          // one square = one yard
+    pitchPx: +pitchNative.toFixed(1),
+    confidence: Math.min(px.score, py.score),
+  };
+}
+
 // Where a click landed, in the NATIVE pixels of the image it landed
 // on. The homography is fitted in the camera's own coordinate space,
 // so a browser-scaled click would bake the display scale into the
@@ -63,8 +189,26 @@ export default function GreenBookCalibrator({
   // would be asking the operator to do arithmetic on a drawing; asking
   // which two marks they are pointing at, and how far apart those are,
   // is reading a label off the page.
-  const [axis, setAxis] = useState([]);        // up to 2 book points
-  const [axisFeet, setAxisFeet] = useState("");
+  // WHAT THE GRID SAID, and the typed way out when it says nothing.
+  const [grid, setGrid] = useState(null);
+  const [manualPitch, setManualPitch] = useState("");
+  // ── THE TWO PICTURES DISAGREE ABOUT WHICH WAY IS UP ──────────────
+  //
+  // ALWAYS, AND BY CONSTRUCTION. The book is drawn overhead with the
+  // FRONT of the green at the bottom. The green camera sits BEHIND the
+  // green looking back down the hole, so the front of the green is at
+  // the TOP of its frame — and left and right are swapped with it.
+  // That is a 180° turn, every hole, every time.
+  //
+  // IT DOES NOT AFFECT THE FIT: a homography does not care how either
+  // picture was oriented, only that the pairs are the same points. It
+  // affects the OPERATOR, who has to find the same bunker lip in two
+  // pictures that are upside down to each other, and who will one day
+  // match the book's front edge to the frame's back edge and save a
+  // fit that measures beautifully and is wrong end to end. So the book
+  // is turned to agree with the camera by default, and the clicks are
+  // mapped back.
+  const [turned, setTurned] = useState(true);
   const [pairs, setPairs] = useState([]);      // {book:{x,y}, frame:{x,y}}
   const [pending, setPending] = useState(null); // a book click awaiting its frame click
   const [pinPair, setPinPair] = useState(null); // index of the pair that is the pin
@@ -74,41 +218,62 @@ export default function GreenBookCalibrator({
   const bookRef = useRef(null);
   const frameRef = useRef(null);
 
-  const feet = parseFloat(axisFeet);
-  const scaleReady = axis.length === 2 && Number.isFinite(feet) && feet > 0;
+  const _mp = parseFloat(manualPitch);
+  // Feet per book pixel: the grid's, or a pitch typed in yards-per-
+  // square-side when there is no grid to read.
+  const feetPerPx = grid ? grid.feetPerPx
+    : (Number.isFinite(_mp) && _mp > 0 ? 3 / _mp : NaN);
+  const scaleReady = Number.isFinite(feetPerPx) && feetPerPx > 0;
 
   // ── BOOK PIXELS TO FEET ──────────────────────────────────────────
   //
-  // The two axis clicks are the front of the green and the back of it,
-  // so they give the origin, the direction of +Y, and the scale all at
-  // once. +X is that direction turned ninety degrees, which makes the
-  // frame right-handed and, more to the point, means nothing here has
-  // to assume which way up the book was photographed.
-  function toFeet(p) {
-    const [a, b] = axis;
-    const ux = b.x - a.x, uy = b.y - a.y;
-    const len = Math.hypot(ux, uy);
-    if (!len) return null;
-    const k = feet / len;                 // feet per book pixel
-    const nx = ux / len, ny = uy / len;   // +Y
-    const dx = p.x - a.x, dy = p.y - a.y;
-    // +X IS TO THE RIGHT AS THE BOOK IS BEING LOOKED AT, which is the
-    // one of the two perpendiculars that matches how anybody reads a
-    // yardage page. The other sign is a MIRROR, and a mirror preserves
-    // distances -- so it would have measured correctly and recorded
-    // every point, the pin included, flipped across the green. Wrong
-    // in a way no distance could reveal.
+  // The grid is square with the page and the page is drawn overhead
+  // with the front of the green at the bottom, so the book's own axes
+  // ARE the green's: +X to the right across it, +Y up the page from
+  // front to back. Nothing is clicked to establish that, because
+  // nothing about it varies.
+  //
+  // THE ORIGIN IS THE MIDDLE OF THE PAGE and is arbitrary on purpose.
+  // A homography needs the world points consistent with each other,
+  // not referred to any particular datum, and inventing a ceremony to
+  // choose one would be a click that changes no answer.
+  function toFeet(p, dims) {
+    if (!scaleReady || !dims) return null;
     return {
-      X: +(((dy * nx) - (dx * ny)) * k).toFixed(1),
-      Y: +(((dx * nx) + (dy * ny)) * k).toFixed(1),
+      X: +(((p.x - dims.w / 2) * feetPerPx)).toFixed(1),
+      Y: +(((dims.h / 2 - p.y) * feetPerPx)).toFixed(1),
     };
   }
 
-  function onBookClick(e) {
+  // A CLICK ON A TURNED PICTURE IS A CLICK ON THE OTHER CORNER. The
+  // image is turned with CSS, so the browser hands back display
+  // coordinates; everything downstream works in true book pixels.
+  function bookXY(e) {
     const p = nativeXY(e);
-    if (axis.length < 2) { setAxis((a) => [...a, p]); return; }
-    setPending(p);
+    const img = e.currentTarget;
+    return turned
+      ? { x: img.naturalWidth - p.x, y: img.naturalHeight - p.y }
+      : p;
   }
+
+  function onBookClick(e) { setPending(bookXY(e)); }
+
+  // The book's own size, for the origin. Read off the element rather
+  // than stored, because it is only ever needed once the image has
+  // loaded and that is the moment the ref has it.
+  const bookDims = bookRef.current
+    ? { w: bookRef.current.naturalWidth, h: bookRef.current.naturalHeight }
+    : null;
+
+  // A MARK IS KEPT IN TRUE BOOK PIXELS AND DRAWN ON A TURNED PICTURE,
+  // so it has to make the same journey the click made, backwards.
+  // Without this every dot lands in the opposite corner from the
+  // feature it marks -- which looks like the clicks being recorded
+  // wrongly, when they are perfectly correct and merely being shown
+  // upside down.
+  const onPage = (pt) => (turned && bookDims
+    ? { x: bookDims.w - pt.x, y: bookDims.h - pt.y }
+    : pt);
 
   function onFrameClick(e) {
     if (!pending) return;                 // the book is always clicked first
@@ -121,7 +286,7 @@ export default function GreenBookCalibrator({
     setBusy(true);
     try {
       const world = pairs.map((p) => {
-        const w = toFeet(p.book);
+        const w = toFeet(p.book, bookDims);
         return [w.X, w.Y];
       });
       const image = pairs.map((p) => [Math.round(p.frame.x),
@@ -142,9 +307,8 @@ export default function GreenBookCalibrator({
   }
 
   const step = !bookUrl ? "book"
-    : axis.length < 2 ? "axis"
-      : !scaleReady ? "feet"
-        : pending ? "frame" : "pairs";
+    : !scaleReady ? "scale"
+      : pending ? "frame" : "pairs";
 
   return (
     <div style={{
@@ -160,16 +324,15 @@ export default function GreenBookCalibrator({
         </div>
 
         <p className="small muted" style={{ marginTop: 6 }}>
-          {step === "book" && "Load a screenshot of the green's page. It is "
-            + "read here and never uploaded — only the feet it gives are saved."}
-          {step === "axis" && "On the book, click the FRONT of the green, then "
-            + "the BACK. Those two set the origin, the direction and the scale."}
-          {step === "feet" && "How far apart are those two clicks, in feet? "
-            + "Read it off the book's own depth marks."}
+          {step === "book" && "Load a screenshot of the green's page. It "
+            + "is read here and never uploaded — only the feet it gives "
+            + "are saved."}
+          {step === "scale" && "No grid found in that picture, so the "
+            + "scale has to be typed: how many pixels is one square?"}
           {step === "pairs" && "Click a feature on the BOOK, then the same "
-            + "feature on the CAMERA frame. Five or more, spread to the edges."}
-          {step === "frame" && "Now click that same feature on the camera "
-            + "frame on the right."}
+            + "feature on the CAMERA frame. Five or more, spread to the "
+            + "edges of the green."}
+          {step === "frame" && "Now the same feature on the camera frame."}
         </p>
 
         {!bookUrl && (
@@ -189,21 +352,21 @@ export default function GreenBookCalibrator({
                             maxWidth: "100%" }}>
                 <img ref={bookRef} src={bookUrl} alt="yardage book"
                      onClick={onBookClick}
+                     onLoad={(e) => {
+                       try { setGrid(gridFeetPerPx(e.currentTarget)); }
+                       catch { setGrid(null); }
+                     }}
                      style={{ maxWidth: "100%", cursor: "crosshair",
-                              display: "block" }} />
-                {axis.map((a, i) => (
-                  <Dot key={`ax${i}`} at={a} img={bookRef.current}
-                       colour="rgba(14,165,233,0.9)"
-                       label={i === 0 ? "front" : "back"} />
-                ))}
+                              display: "block",
+                              transform: turned ? "rotate(180deg)" : "none" }} />
                 {pairs.map((p, i) => (
-                  <Dot key={`bp${i}`} at={p.book} img={bookRef.current}
+                  <Dot key={`bp${i}`} at={onPage(p.book)} img={bookRef.current}
                        colour={i === pinPair ? "rgba(239,68,68,0.9)"
                                              : "rgba(34,197,94,0.9)"}
                        label={i + 1} />
                 ))}
                 {pending && (
-                  <Dot at={pending} img={bookRef.current}
+                  <Dot at={onPage(pending)} img={bookRef.current}
                        colour="rgba(250,204,21,0.95)" label="?" />
                 )}
               </div>
@@ -229,18 +392,43 @@ export default function GreenBookCalibrator({
           </div>
         )}
 
-        {axis.length === 2 && (
-          <div className="row" style={{ gap: 8, marginTop: 8,
-                                        alignItems: "baseline" }}>
-            <span className="small">Front to back is</span>
-            <input className="small" style={{ width: 90 }} value={axisFeet}
-                   inputMode="decimal" placeholder="feet"
-                   onChange={(e) => setAxisFeet(e.target.value)} />
-            <span className="small">feet</span>
-            <button className="ghost small" style={{ width: "auto" }}
-                    onClick={() => { setAxis([]); setAxisFeet(""); }}>
-              re-set the axis
-            </button>
+        {bookUrl && (
+          <div className="row" style={{ gap: 10, marginTop: 8,
+                                        alignItems: "baseline",
+                                        flexWrap: "wrap" }}>
+            {grid ? (
+              <span className="small" style={{ color: "#3ee37a" }}>
+                ⊞ grid found: {grid.pitchPx} px per square = 1 yard
+                <span className="muted">
+                  {" "}— so {(1 / grid.feetPerPx).toFixed(1)} px per foot
+                </span>
+              </span>
+            ) : (
+              <>
+                <span className="small" style={{ color: "#fbbf24" }}>
+                  no grid found in this picture
+                </span>
+                <span className="small">one square is</span>
+                <input className="small" style={{ width: 80 }}
+                       inputMode="decimal" placeholder="px"
+                       value={manualPitch}
+                       onChange={(e) => setManualPitch(e.target.value)} />
+                <span className="small">px across</span>
+              </>
+            )}
+            <label className="small" style={{ marginLeft: "auto" }}>
+              <input type="checkbox" checked={turned}
+                     onChange={(e) => setTurned(e.target.checked)} />
+              {" "}turn the book to match the camera
+            </label>
+          </div>
+        )}
+        {bookUrl && (
+          <div className="tiny muted" style={{ marginTop: 2 }}>
+            The book is drawn from above with the front of the green at
+            the bottom; the camera is behind the green, so its front is
+            at the top. Turned, the two agree — the same bunker is in
+            the same corner of both pictures.
           </div>
         )}
 
@@ -251,7 +439,7 @@ export default function GreenBookCalibrator({
               <th>pin</th><th /></tr></thead>
             <tbody>
               {pairs.map((p, i) => {
-                const w = scaleReady ? toFeet(p.book) : null;
+                const w = toFeet(p.book, bookDims);
                 return (
                   <tr key={i}>
                     <td>{i + 1}</td>

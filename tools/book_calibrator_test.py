@@ -50,94 +50,158 @@ def near(label, got, want, tol=0.05):
 
 # ── THE COMPONENT'S OWN TWO EXPRESSIONS, LIFTED AND RUN ─────────────
 #
-# NOT RESTATED. The first version of this file wrote the arithmetic out
-# again in Python and checked THAT against known distances -- so
-# flipping the sign in the component left every arithmetic check
+# NOT RESTATED. An earlier version of this file wrote the arithmetic
+# out again in Python and checked THAT against known distances -- so
+# flipping a sign in the component left every arithmetic check
 # passing, because they were testing the copy. Only the one check that
 # matched the source text noticed. A test that cannot fail when the
 # code changes is pinning the test.
-#
-# These are the same four operations in both languages, so reading the
-# expressions out and evaluating them here runs the real thing.
 _FN = SRC[SRC.index("function toFeet("):]
 _FN = _FN[:_FN.index("\n  }")]
-_X_EXPR = re.search(r"X: \+\(\((.+?)\) \* k\)\.toFixed", _FN).group(1)
-_Y_EXPR = re.search(r"Y: \+\(\((.+?)\) \* k\)\.toFixed", _FN).group(1)
+_X_EXPR = re.search(r"X: \+\(\((.+?)\)\)\.toFixed", _FN).group(1)
+_Y_EXPR = re.search(r"Y: \+\(\((.+?)\)\)\.toFixed", _FN).group(1)
 
 
-def to_feet(axis_a, axis_b, feet, p):
+def to_feet(feet_per_px, dims, p):
     """`toFeet` from the component, over these numbers."""
-    ux, uy = axis_b[0] - axis_a[0], axis_b[1] - axis_a[1]
-    length = math.hypot(ux, uy)
-    if not length:
-        return None
-    env = {"k": feet / length, "nx": ux / length, "ny": uy / length,
-           "dx": p[0] - axis_a[0], "dy": p[1] - axis_a[1]}
-    return (round(eval(_X_EXPR, {}, env) * env["k"], 1),   # noqa: S307
-            round(eval(_Y_EXPR, {}, env) * env["k"], 1))
+    env = {"feetPerPx": feet_per_px,
+           "dims": type("D", (), {"w": dims[0], "h": dims[1]})(),
+           "p": type("P", (), {"x": p[0], "y": p[1]})()}
+    x = eval(_X_EXPR.replace("dims.w", "dims.w").replace("p.x", "p.x"),
+             {}, env)                                        # noqa: S307
+    y = eval(_Y_EXPR, {}, env)                                # noqa: S307
+    return (round(x, 1), round(y, 1))
 
 
 print(__doc__.strip().splitlines()[0])
 print()
 
-print("the book's scale turns clicks into feet")
-# A book photographed square: front of the green at the bottom, back
-# at the top, 45 ft apart (the 5 and 20 depth marks of a real page).
-A, B = (100.0, 900.0), (100.0, 400.0)      # 500 px = 45 ft
-check("the origin is the front click", to_feet(A, B, 45.0, A), (0.0, 0.0))
-check("the back click is the whole depth away",
-      to_feet(A, B, 45.0, B), (0.0, 45.0))
-# HALFWAY IS HALFWAY, which is the check that catches a scale applied
-# to the wrong axis or inverted.
-check("halfway up is half the depth",
-      to_feet(A, B, 45.0, (100.0, 650.0)), (0.0, 22.5))
+print("grid pixels become feet, with the page's own axes")
+# One square is one yard, so a 60 px square is 0.05 ft per pixel.
+FPP = 3.0 / 60.0
+DIMS = (1000.0, 800.0)          # the page
+CENTRE = (500.0, 400.0)
+check("the middle of the page is the origin",
+      to_feet(FPP, DIMS, CENTRE), (0.0, 0.0))
+# +Y IS UP THE PAGE, because the book is drawn with the front of the
+# green at the bottom and front-to-back is the depth axis.
+check("up the page is toward the BACK of the green",
+      to_feet(FPP, DIMS, (500.0, 400.0 - 60.0)), (0.0, 3.0))
+check("...and down the page is toward the front",
+      to_feet(FPP, DIMS, (500.0, 400.0 + 60.0)), (0.0, -3.0))
+# +X IS TO THE RIGHT as the page is drawn. The other sign is a MIRROR,
+# and a mirror preserves distances -- it would measure every shot
+# correctly while recording every point, the pin included, flipped
+# across the green. Wrong in a way no distance could reveal.
+check("right across the page is +X",
+      to_feet(FPP, DIMS, (500.0 + 60.0, 400.0)), (3.0, 0.0))
+check("...and left is -X",
+      to_feet(FPP, DIMS, (500.0 - 60.0, 400.0)), (-3.0, 0.0))
 
-print("...and across the green, at right angles to it")
-# 500 px to the RIGHT of the origin is 45 ft of X and no Y.
-check("a point beside the origin is pure X",
-      to_feet(A, B, 45.0, (600.0, 900.0)), (45.0, 0.0))
-check("...and the sign is consistent across the axis",
-      to_feet(A, B, 45.0, (-400.0, 900.0)), (-45.0, 0.0))
-
-print("a book photographed crooked still reads true")
-# THE REASON THE AXIS IS TWO CLICKS AND NOT AN ASSUMPTION. Nobody
-# screenshots a page square, and an assumed "up is back" would put
-# every point wrong by the rotation.
-import math as _m
-ang = _m.radians(30)
-A2 = (0.0, 0.0)
-B2 = (500.0 * _m.sin(ang), -500.0 * _m.cos(ang))   # 500 px, tilted 30°
-x2, y2 = to_feet(A2, B2, 45.0, B2)
-near("the back click is still the full depth", y2, 45.0, 0.1)
-near("...with no sideways component", x2, 0.0, 0.1)
-# A point 500px along the PERPENDICULAR must read 45 ft of pure X.
-perp = (500.0 * _m.cos(ang), 500.0 * _m.sin(ang))
-x3, y3 = to_feet(A2, B2, 45.0, perp)
-near("a point square to the axis is pure X", x3, 45.0, 0.1)
-near("...with no depth component", y3, 0.0, 0.1)
-
-print("distances survive the conversion, which is the whole job")
-# TWO POINTS, ANY TWO: the feet between them must match the pixels
-# between them times the scale, or the fit is being taught a green of
-# the wrong size.
-p1, p2 = (220.0, 700.0), (640.0, 310.0)
-f1 = to_feet(A, B, 45.0, p1)
-f2 = to_feet(A, B, 45.0, p2)
-near("the gap in feet matches the gap in pixels",
-     math.dist(f1, f2),
-     math.dist(p1, p2) * (45.0 / 500.0), 0.1)
+print("a square of grid is a yard, wherever it is on the page")
+# THE CHECK THAT CATCHES A SCALE ON THE WRONG AXIS: the same number of
+# pixels must be the same number of feet in both directions.
+p1 = to_feet(FPP, DIMS, (200.0, 200.0))
+p2 = to_feet(FPP, DIMS, (200.0 + 300.0, 200.0))
+p3 = to_feet(FPP, DIMS, (200.0, 200.0 + 300.0))
+near("300 px across is 15 ft", math.dist(p1, p2), 15.0, 0.05)
+near("...and 300 px down is the same 15 ft", math.dist(p1, p3), 15.0, 0.05)
 
 print("the component does that arithmetic and not another")
-_fn = SRC[SRC.index("function toFeet("):]
-_fn = _fn[:_fn.index("\n  }")]
-check("+X is to the right as the book is read",
-      "(dy * nx) - (dx * ny)" in _fn)
-check("+Y is along the two axis clicks", "(dx * nx) + (dy * ny)" in _fn)
-check("...scaled by feet per book pixel", "feet / len" in _fn)
-# A ZERO-LENGTH AXIS is two clicks in the same place; dividing by it
-# would put NaN into every world point and save a fit of nonsense.
-check("a zero-length axis is refused, not divided by",
-      "if (!len) return null;" in _fn)
+check("+Y is measured up from the middle of the page",
+      "dims.h / 2 - p.y" in _FN)
+check("+X is measured right from the middle",
+      "p.x - dims.w / 2" in _FN)
+check("...both scaled by the grid's feet per pixel",
+      _FN.count("feetPerPx") == 2)
+# AN UNREADABLE PAGE MUST NOT SILENTLY BECOME A FIT. Without the
+# guard, NaN feet-per-pixel would put NaN into every world point.
+check("no scale means no coordinates",
+      "if (!scaleReady || !dims) return null;" in _FN)
+
+print("the grid is measured off the real book, not asked for")
+# THE OPERATOR SHOULD NOT RESTATE WHAT IS PRINTED IN FRONT OF THEM.
+# Each square on these pages is a square yard, so the page carries its
+# own scale; the earlier version asked for it to be typed, which is
+# the one step where a slip becomes invisible.
+#
+# NOT OCR. Reading the printed figures would make a misread digit a
+# scale wrong by a clean multiple — a confident fit with no residual
+# to doubt it. A pitch measured off a periodic grid is wrong by a
+# little when it is wrong at all.
+_BOOK = ROOT / "tools/fixtures/green_book_hole8.jpg"
+check("there is a real page to measure", _BOOK.exists())
+
+# ── THE COMPONENT'S OWN DETECTOR, RUN ───────────────────────────────
+#
+# RESTATED IN PYTHON, THIS CHECKED NOTHING. The first version of this
+# section reimplemented the autocorrelation here and ran THAT over the
+# page -- so breaking the fundamental-picking rule in the component
+# (which is the subtle half: a grid correlates just as well at twice
+# its pitch, so the loudest lag is a multiple about as often as it is
+# the answer) left every check passing. Three restatements in one
+# file, each discovered the same way: by backing the real code out and
+# watching nothing fail.
+#
+# `profiles` and `bestPitch` are plain functions with no React in
+# them, so they are lifted out of the JSX verbatim and run by node
+# over the real page.
+def _detect(width):
+    import json
+    import subprocess
+    import tempfile
+    _src = SRC[SRC.index("function profiles("):
+               SRC.index("// How many feet one book pixel is")]
+    with tempfile.TemporaryDirectory() as _td:
+        _mod = Path(_td) / "grid.mjs"
+        _mod.write_text(_src + "\nexport { profiles, bestPitch };\n")
+        _raw = Path(_td) / "p.gray"
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(_BOOK),
+             "-vf", f"scale={width}:-1", "-pix_fmt", "gray",
+             "-f", "rawvideo", str(_raw)], check=True)
+        _run = Path(_td) / "run.mjs"
+        _run.write_text(f"""
+import {{ profiles, bestPitch }} from "{_mod}";
+import fs from "node:fs";
+const W = {width};
+const buf = fs.readFileSync("{_raw}");
+const H = buf.length / W;
+const {{ col, row }} = profiles(buf, W, H);
+const px = bestPitch(col, 6, Math.floor(W / 8));
+const py = bestPitch(row, 6, Math.floor(H / 8));
+console.log(JSON.stringify({{ px, py, H }}));
+""")
+        out = subprocess.run(["node", str(_run)], check=True,
+                             capture_output=True, text=True)
+        return json.loads(out.stdout)
+
+
+if _BOOK.exists():
+    _pitches = []
+    for _w in (800, 1200, 1600):
+        _r = _detect(_w)
+        if _r["px"] and _r["py"]:
+            _pitches.append(((_r["px"]["pitch"] + _r["py"]["pitch"]) / 2)
+                            * (1986.0 / _w))
+    check("a grid was found at every working size", len(_pitches), 3)
+    # MEASURED BY HAND off the page's own 5 and 20 depth marks: about
+    # 61 px to the yard on the 1986-wide original. A detector that
+    # locked onto a harmonic would read half or double this.
+    for _v in _pitches:
+        near("  one square is about 61 px = 1 yard", _v, 61.5, 2.5)
+    # AND THE ANSWER MUST NOT DEPEND ON HOW BIG A CANVAS IT WAS GIVEN.
+    near("the answer is the same at every working size",
+         max(_pitches) - min(_pitches), 0.0, 1.5)
+    # SUB-PIXEL, CHECKED DIRECTLY. The tolerances above are too loose
+    # to notice whole-pixel quantisation — backing the refinement out
+    # failed nothing — so rather than tighten them until they happen
+    # to catch it, ask the observable thing: a refined pitch is not a
+    # whole number of pixels. At a 48 px pitch one pixel is 2%, and 2%
+    # of a forty-foot putt is most of a foot for nothing.
+    _one = _detect(1600)
+    check("the pitch is refined below the pixel",
+          _one["px"]["pitch"] != int(_one["px"]["pitch"]))
 
 print("clicks are taken in the image's own pixels")
 # The homography is fitted in the camera's coordinate space, so a
@@ -162,6 +226,36 @@ check("...and four is called out as unverifiable",
       "cannot be checked" in SRC)
 check("...with the residual reported when there is one",
       "rms_error_ft" in SRC)
+
+print("the two pictures are turned to agree with each other")
+# ALWAYS, AND BY CONSTRUCTION. The book is overhead with the front of
+# the green at the bottom; the camera sits behind the green, so its
+# front is at the top and left/right are swapped with it. A 180° turn,
+# every hole.
+#
+# IT DOES NOT AFFECT THE FIT — a homography does not care how either
+# picture was oriented, only that the pairs are the same points. It
+# affects the OPERATOR, who will one day match the book's front edge
+# to the frame's back edge and save a fit that measures beautifully
+# and is wrong end to end.
+check("the book is turned by default", "useState(true)" in
+      SRC[SRC.index("const [turned"):SRC.index("const [turned") + 120])
+check("...with the turn shown on the picture",
+      'transform: turned ? "rotate(180deg)"' in SRC)
+# A CLICK ON A TURNED PICTURE IS A CLICK ON THE OTHER CORNER, so the
+# click has to make the journey back or every point is recorded in the
+# wrong place -- a 180° error that the fit would absorb into a
+# plausible-looking matrix.
+check("...and clicks mapped back to true book pixels",
+      "img.naturalWidth - p.x" in SRC and "img.naturalHeight - p.y" in SRC)
+# AND THE MARKS DRAWN BACK ONTO IT, or every dot lands in the opposite
+# corner from the feature it marks -- which reads as the clicks being
+# recorded wrongly when they are perfectly correct.
+check("...and the marks drawn where the feature is",
+      "const onPage = (pt) =>" in SRC
+      and "at={onPage(p.book)}" in SRC)
+check("the relationship is stated, not left to be noticed",
+      "the camera is behind the green" in SRC)
 
 print("it is reachable from where the distance is read")
 check("the rail opens it", "<GreenBookCalibrator" in WIZ)
