@@ -617,14 +617,52 @@ def apply_intro_overlay(
             _pp = td_path / "distance_plate.png"
             _plate_img.save(_pp)
             _dur = _probe_seconds(input_video) or 0.0
-            _tail = (DIST_TAIL_SEC if plate_tail_sec is None
-                     else max(0.0, float(plate_tail_sec)))
-            _out_dur = _dur + _tail
-            if (plate_rest_at_sec is not None
+            # ── THE TAIL IS WHAT IS MISSING, NOT A FIXED AMOUNT ────
+            #
+            # A caller that names `plate_tail_sec` is answering this
+            # question itself and is obeyed exactly -- the vertical
+            # does that, because it has to match a length its source
+            # already has or has not got.
+            #
+            # Otherwise: find when the panel appears, count the live
+            # footage that follows it, and clone only the shortfall.
+            # Unconditionally appending `DIST_TAIL_SEC` is what put a
+            # still frame over the back half of #2164's rollout and
+            # cost the panel its place in the clip.
+            if plate_tail_sec is not None:
+                _tail = max(0.0, float(plate_tail_sec))
+                _out_dur = _dur + _tail
+                if (plate_rest_at_sec is not None
+                        and 0 <= plate_rest_at_sec < _dur):
+                    _start_t = min(
+                        float(plate_rest_at_sec) + DIST_REST_LEAD_SEC,
+                        max(0.0, _out_dur - DIST_DROP_SEC - 0.4))
+                else:
+                    _start_t = max(0.0, _out_dur - DIST_LEAD_SEC)
+            elif (plate_rest_at_sec is not None
                     and 0 <= plate_rest_at_sec < _dur):
+                # Where it would come down on the footage as shot --
+                # but NEVER PAST THE END OF IT. A ball resting less
+                # than `DIST_REST_LEAD_SEC` before the clip ends puts
+                # that moment beyond the last live frame, and counting
+                # the "live footage after it" as negative asks for a
+                # hold LONGER than the fixed one this replaced: 3.0s
+                # against 2.5s on a clip ending 1.5s after rest. The
+                # whole change is supposed to hold less, never more.
                 _start_t = min(float(plate_rest_at_sec) + DIST_REST_LEAD_SEC,
+                               _dur)
+                _tail = max(0.0, DIST_MIN_ONSCREEN_SEC - (_dur - _start_t))
+                _out_dur = _dur + _tail
+                # And not so late that it has no room to drop in.
+                _start_t = min(_start_t,
                                max(0.0, _out_dur - DIST_DROP_SEC - 0.4))
             else:
+                # NO REST TIME KNOWN, so there is nothing to count the
+                # live footage against and the old fixed tail is the
+                # honest answer: the panel drops near the end and is
+                # held long enough to read.
+                _tail = DIST_TAIL_SEC
+                _out_dur = _dur + _tail
                 _start_t = max(0.0, _out_dur - DIST_LEAD_SEC)
             # The tail has to exist before anything is scheduled against
             # it, so it is prepended to the chain rather than appended.
@@ -760,6 +798,21 @@ DIST_LEAD_SEC = 2.6          # how far before the end it starts dropping
 # to be read instead of arriving as the video ends.
 DIST_REST_LEAD_SEC = 2.0     # after the ball comes to rest
 DIST_TAIL_SEC = 2.5          # still frame appended so the plate can be read
+# ── HOLD ONLY WHAT THE SHOT DOES NOT ALREADY GIVE YOU ──────────────
+#
+# `DIST_TAIL_SEC` WAS UNCONDITIONAL, AND THAT IS WHY THE PANEL CAME
+# OFF. On #2164 the ball landed on the front of the green at 5-6s and
+# released; the clone began at 7s and the last four seconds of the
+# shot were replaced by a photograph of it. The reading from outside
+# was "the video freezes when the distance graphic comes down", and
+# the panel was blamed for what the tail did.
+#
+# The panel needs time on screen, not a frozen picture. So this is
+# the time it needs, and the tail is whatever is missing after the
+# live footage has been counted -- usually, now that the green half
+# carries a 7-second rollout tail, nothing at all. A ball that comes
+# to rest with seconds still running keeps every one of them.
+DIST_MIN_ONSCREEN_SEC = 2.5
 
 
 def render_distance_panel(

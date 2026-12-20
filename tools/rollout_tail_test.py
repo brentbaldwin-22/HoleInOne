@@ -305,7 +305,30 @@ ok_("an unprobeable green file is not treated as a zero-length one",
     "a failed probe must not shorten the clip")
 
 # ── THE PANEL, AND THEREFORE THE FREEZE ───────────────────────────
-ok_("the distance panel is off", A.D3_DISTANCE_PLATE is False)
+#
+# THE PANEL IS BACK ON, and this section no longer pins that it is
+# off: the owner asked for it again on 20 Dec. What it pins instead is
+# the thing that made the panel worth switching off, because that is
+# the part that must not return with it.
+#
+# The freeze was never the panel. It was `DIST_TAIL_SEC`: 2.5s of the
+# last frame CLONED on unconditionally so the number could be read,
+# which on #2164 replaced the back half of a rollout with a photograph
+# of it. The hold is now the SHORTFALL after the live footage has been
+# counted, so a shot with footage after the ball rests holds nothing
+# at all -- see tools/distance_plate_test.py, which drives that
+# arithmetic over #2164's own numbers.
+#
+# WHAT STAYS TRUE EITHER WAY is everything below: the switch sits in
+# front of all three stamping branches, and the yardage is measured,
+# stored and reported whatever the switch says.
+ok_("the panel is drawn again", A.D3_DISTANCE_PLATE is True)
+ok_("...and the hold it needs cannot exceed the fixed one it replaced",
+    IO.DIST_MIN_ONSCREEN_SEC <= IO.DIST_TAIL_SEC,
+    "%.2f > %.2f" % (IO.DIST_MIN_ONSCREEN_SEC, IO.DIST_TAIL_SEC))
+ok_("...and the hold is worked out per clip, not fixed",
+    "DIST_MIN_ONSCREEN_SEC - (_dur - _start_t)"
+    in (ROOT / "backend/app/services/intro_overlay.py").read_text())
 
 _src_fn = ADMIN.read_text()
 _fn_at = _src_fn.index("def _apply_distance_plate(")
@@ -322,10 +345,10 @@ ok_("the switch is read, not hard-coded off",
 # stop the yardage being measured, stored or reported -- that is a
 # different feature, and losing it silently is how a database quietly
 # stops being able to answer a question.
-ok_("the number is still written to the clip with the panel off",
+ok_("the number is written to the clip whatever the switch says",
     _fn.count("clip.distance_from_pin_feet = int(round(") == 3,
     "expected all three branches to still record it")
-ok_("the number is still reported with the panel off",
+ok_("the number is reported whatever the switch says",
     _fn.count('rep.setdefault("distances"') == 3)
 ok_("the gated stamp returns True so the branches keep recording",
     "def _stamp(_path, _text, rest_at_sec=None):\n            return True"

@@ -40446,14 +40446,29 @@ D3_POST_TRACER_SEC = 0.0     # tee tail after the tracer line stops
 # about THIS ball, and the ball arriving is the thing the cut is
 # about.
 D3_CUTOVER_LEAD_SEC = 1.5
-# ── THE DISTANCE-TO-THE-PIN PANEL: OFF ────────────────────────────
+# ── THE DISTANCE-TO-THE-PIN PANEL: BACK ON ────────────────────────
 #
 # False draws no panel on a produced clip. The distance is still
-# measured and still stored on the clip; see _apply_distance_plate for
-# why the switch lives at the drawing and not at the call.
+# measured and still stored on the clip either way; see
+# _apply_distance_plate for why the switch lives at the drawing and
+# not at the call.
 #
-# Flip to True to get it back.
-D3_DISTANCE_PLATE = False
+# WHY IT WAS OFF, AND WHAT HAD TO CHANGE BEFORE IT CAME BACK. It went
+# off on #2164 -- "the video freezes at 7 seconds (when the distance
+# to the pin graphic comes down)". That freeze was not the panel, it
+# was `DIST_TAIL_SEC`: two and a half seconds of the last frame
+# CLONED onto the end so the number had time to be read. On that swing
+# the ball was still rolling when the clone began, so the panel did
+# not merely sit over the end of the shot -- it stopped the shot.
+#
+# Turning this back on alone would bring the freeze back with it. So
+# the tail is now worked out per clip rather than fixed: the panel
+# rides whatever live footage follows the ball coming to rest, and a
+# held frame is added ONLY to make up the difference when there is not
+# enough. The same commit that dropped this panel also gave the green
+# half a 7-second rollout tail, so on most shots there is now real
+# footage there and the answer is nothing held at all.
+D3_DISTANCE_PLATE = True
 
 D3_LANDING_HOLD_SEC = 0.4    # tee tail after the ball touches down
 D3_MAX_EXTRA_TEE_SEC = 8.0   # ...but never hold on the tee this much longer
