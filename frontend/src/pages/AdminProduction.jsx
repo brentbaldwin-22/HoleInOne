@@ -6062,9 +6062,10 @@ export function ClickToPlotModal({
             label="Tee spot" icon="⛳"
             value={ballAtRest ? `${ballAtRest.x}, ${ballAtRest.y}` : null}
             accent="#fde68a"
-            hint={ballAtRest
-              ? "Drag the tee on the tee view onto the ball."
-              : "Click the tee view where the ball was hit from."}
+            hint={ballAtRest ? null : "not set — click the tee view"}
+            info={"Where the ball was hit from, on the tee view. Click "
+                  + "the picture to put it down, then drag it onto the "
+                  + "ball. The tracer starts here."}
           >
             {!ballAtRest && (
               <button type="button"
@@ -6247,11 +6248,15 @@ export function ClickToPlotModal({
             label="Flight time" icon="⏱"
             value={`${(flightParts ? flightParts.total : flightUsed).toFixed(2)}s`}
             accent={flightParts ? "#3ee37a" : undefined}
+            info={"How long the ball was in the air. When it is counted "
+                  + "off the two chains there is nothing here to nudge: "
+                  + "drawing or redrawing the flight arc does not change "
+                  + "it, because the arc is a picture of the gap and not "
+                  + "a measurement of it. It paces the arc, it is sent "
+                  + "with the produce, and the cut to the green is "
+                  + "reckoned from it."}
             hint={flightParts
-              ? "Counted off the two chains, so there is nothing here to "
-                + "nudge. Drawing or redrawing the flight arc does not "
-                + "change it — the arc is a picture of the gap, not a "
-                + "measurement of it."
+              ? "counted off the two chains"
               : (arcFlightFrom === "you"
                 ? "Set here. The arc is paced by it, and the clip cuts "
                   + "to the green 1.5s before the ball lands."
@@ -6269,8 +6274,20 @@ export function ClickToPlotModal({
                 ± a quarter second against a counted number invites an
                 operator to overwrite a measurement with an impression,
                 and the drawn arc cannot reach it either. */}
+            {/* ── THE DERIVATION, ON REQUEST ────────────────────────
+                Six lines of where the number came from, every swing,
+                every time. It is worth having when a flight time looks
+                wrong and is noise on the hundred that do not -- so it
+                folds away like the explanations do. `<details>` rather
+                than the field's ⓘ because this is about THIS swing and
+                that is about the feature, and running them together
+                would mean asking "what is flight time" to find out how
+                this one was counted. */}
             {flightParts ? (
-              <div className="tiny muted" style={{ lineHeight: 1.6 }}>
+              <details className="tiny muted" style={{ lineHeight: 1.6 }}>
+                <summary style={{ cursor: "pointer", opacity: 0.75 }}>
+                  how this was counted
+                </summary>
                 <div>
                   ascent <b>{flightParts.ascent.toFixed(2)}s</b>
                   {" + "}between <b>{flightParts.between.toFixed(2)}s</b>
@@ -6341,7 +6358,7 @@ export function ClickToPlotModal({
                     the green view settles which.
                   </div>
                 )}
-              </div>
+              </details>
             ) : (
             <div style={{ display: "flex", gap: 6, alignItems: "center",
                           justifyContent: "space-between" }}>
@@ -6371,6 +6388,12 @@ export function ClickToPlotModal({
 
           <PlotField
             label="Tee↔green sync" icon="⇄"
+            info={"How far apart the two cameras' clocks are, which is "
+                  + "what lets a tee frame and a green frame be talked "
+                  + "about as the same moment. Taken from the clips' own "
+                  + "stamps when it can be; marking the STRIKE on the "
+                  + "green — the same instant as the tee impact, not the "
+                  + "arrival — measures it directly."}
             accent={measuredDelta == null ? undefined
               : (measuredFlight != null && measuredFlight <= 0)
                 ? "#f87171" : "#3ee37a"}
@@ -6406,12 +6429,16 @@ export function ClickToPlotModal({
                 : `from the cameras' clocks (${rawDelta?.source || "?"})`
                   + (rawDelta?.err != null
                     ? `, good to ±${rawDelta.err.toFixed(2)}s. `
+                      // THE REASSURANCE IS THE NOISE. "Accurate enough
+                      // to leave this empty" is three lines telling the
+                      // operator to do nothing, on the common case, every
+                      // time. The warning stays, because that one asks
+                      // for something.
                       + (rawDelta.err > 0.25
-                        ? "That is too loose to pace a flight — mark the "
-                          + "strike on the green view to measure it instead."
-                        : "Accurate enough to leave this empty.")
-                    : ". Mark the strike on the green view to measure it "
-                      + "instead."))}
+                        ? "Too loose to pace a flight — mark the strike "
+                          + "on the green view to measure it instead."
+                        : "")
+                    : ""))}
           >
             <button type="button" className="ghost small"
                     style={{ width: "100%" }}
@@ -6818,6 +6845,18 @@ export function ClickToPlotModal({
           <GreenCalibrationModal
             adminPassword={adminPassword}
             cam={calCam}
+            // THE FRAME ON SCREEN, not a live grab. The camera does not
+            // have to be online, which is the state it is in whenever
+            // nobody is at the course -- and this is the picture the
+            // measurement is actually taken from, so the fit is made in
+            // the coordinates it gets used in.
+            frameSrc={green.image_url || null}
+            frameNote={green.image_url
+              ? `Calibrating on the recorded frame f${
+                greenViewFrame ?? green.frame ?? 0} of this clip — the `
+                + "camera does not need to be online, and this is the "
+                + "picture the distances are measured from."
+              : null}
             onClose={() => { setCalOpen(false); loadCalInfo(); }}
           />
         )}

@@ -222,6 +222,45 @@ check("...and it is the one the Cameras page uses",
 check("...with the state re-read on close, which is why it was opened",
       "setCalOpen(false); loadCalInfo();" in WIZ)
 
+print("the calibrator does not need the camera to be awake")
+CAMS = (ROOT / "frontend/src/pages/AdminCamerasOld.jsx").read_text()
+# "IT HAS TO BE ONLINE AND DELIVERING VIDEO" is a true sentence and a
+# dead end: the times you most want to calibrate are the times it is
+# not -- a camera off for the winter, a course nobody is at.
+check("the modal takes a frame instead of grabbing one",
+      "frameSrc = null," in CAMS)
+check("...and skips the live grab when it has one",
+      "if (frameSrc) {" in CAMS)
+# WAKING A CAMERA FOR A PICTURE NOBODY LOOKS AT is the bug the early
+# return avoids; the watch is also what has to be stopped afterwards.
+_supplied = CAMS[CAMS.index("if (frameSrc) {"):][:400]
+check("...without starting a watch it would have to stop",
+      "startWatchingCamera" not in _supplied)
+check("the plot view hands it the recorded frame",
+      "frameSrc={green.image_url || null}" in WIZ)
+# AND IT IS THE RIGHT FRAME, not merely an available one: the
+# homography is applied to pixels from the recording, so fitting it on
+# the recording fits it in the coordinates it gets used in.
+check("...and says which frame it is fitting on",
+      "Calibrating on the recorded frame f" in WIZ)
+
+print("a four-point fit is called what it is")
+# Eight equations, eight unknowns: the residual is zero whatever the
+# points were, so a mis-clicked corner passes silently and shows up
+# only as a distance nobody believes -- 343 ft for a ball a few paces
+# from the flag.
+check("the modal asks for five or more", "<b>5 or more</b>" in CAMS)
+check("...and says why four cannot be checked",
+      "cannot be checked" in CAMS and "passes through them exactly" in CAMS)
+
+print("the long derivation folds away")
+check("the flight breakdown is a disclosure now",
+      "how this was counted" in WIZ)
+check("...and the reassurance on a good clock is gone",
+      "Accurate enough to leave this empty" not in WIZ)
+check("the tee-side fields explain on request too",
+      WIZ.count("info={") >= 6)
+
 print("the operator is told to click the ground, not the ball's middle")
 # A systematic error, not a slip: the homography maps the ground plane,
 # so a pixel up the side of the ball reads as a point further away.

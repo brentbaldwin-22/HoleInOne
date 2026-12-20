@@ -374,7 +374,7 @@ export function SkyLineModal({ cam, adminPassword, onClose, onSaved }) {
       }
     })();
     return () => { live = false; };
-  }, [adminPassword, cam.id]);
+  }, [adminPassword, cam.id, frameSrc]);
 
   // Drag anywhere on the picture: the line follows the pointer. There
   // is only one thing to set here, so there is nothing to miss and no
@@ -1005,7 +1005,25 @@ const DEFAULT_MARKS = [
   { label: "Right extreme", hint: "widest point on the right" },
 ];
 
-export function GreenCalibrationModal({ adminPassword, cam, onClose }) {
+export function GreenCalibrationModal({
+  adminPassword, cam, onClose,
+  // ── A FRAME THAT IS ALREADY ON DISK ───────────────────────────────
+  //
+  // THE LIVE GRAB IS NOT ALWAYS AVAILABLE, and the times you most want
+  // to calibrate are the times it is not: a camera off for the winter,
+  // a rig nobody can reach, a course nobody is at. "It has to be
+  // online and delivering video" is a true sentence and a dead end.
+  //
+  // IT IS ALSO THE WRONG FRAME. The homography is applied to pixels
+  // from the RECORDING -- that is where the ball and the flag are
+  // clicked -- so fitting it on a frame of the same recording is
+  // fitting it in the coordinates it will be used in, rather than in
+  // a picture the camera happens to be showing today. If the camera
+  // has been nudged since the shot, a live fit is wrong about the
+  // shot and a recorded fit is not.
+  frameSrc = null,
+  frameNote = null,
+}) {
   const [frameUrl, setFrameUrl] = useState(null);
   const [marks, setMarks] = useState([]);     // {x,y,X,Y,label}
   const [pinIdx, setPinIdx] = useState(null); // index of the pin mark
@@ -1021,6 +1039,16 @@ export function GreenCalibrationModal({ adminPassword, cam, onClose }) {
   useEffect(() => {
     let cancelled = false;
     let url = null;
+    // SUPPLIED: nothing to grab, nothing to watch, nothing to stop.
+    // Starting the watch anyway would wake a camera for a picture
+    // this is not going to look at.
+    if (frameSrc) {
+      setFrameUrl(frameSrc);
+      api.getGreenCalibration(adminPassword, cam.id)
+        .then((r) => !cancelled && setExisting(r?.calibration || null))
+        .catch(() => {});
+      return () => { cancelled = true; };
+    }
     async function grab() {
       try {
         // Marking the camera watched is what makes the Pi start pushing
@@ -1141,16 +1169,35 @@ export function GreenCalibrationModal({ adminPassword, cam, onClose }) {
         </div>
 
         <p className="small muted">
-          Click <b>4 or more</b> points you can also locate on the yardage
+          Click <b>5 or more</b> points you can also locate on the yardage
           book, then type where each one is in <b>feet</b>. X runs across
           the green, Y from front to back. Origin is yours to pick — the
           front-left of the putting surface is a reasonable one.
           {" "}Mark the <b>pin</b> too and distances read out directly.
         </p>
+        {/* FOUR IS A FIT WITH NO OPINION OF ITSELF. Eight equations,
+            eight unknowns: the residual is zero whatever the points
+            were, so a mis-clicked corner or a mis-read yardage passes
+            silently and the error only shows up as a distance nobody
+            believes. The fifth point is what buys an error to look at.
+            Spread matters as much as count: a fit is exact where its
+            points are and drifts away from them, so points bunched at
+            the front of the green say nothing about the back. */}
+        <p className="small muted">
+          Four points will be accepted and cannot be checked — the fit
+          passes through them exactly however wrong they are. Use five
+          or more, spread to the corners of the putting surface, and the
+          fit can report its own error.
+        </p>
+        {frameNote && (
+          <p className="small" style={{ color: "#3ee37a" }}>{frameNote}</p>
+        )}
 
         {err && <div className="card err-text small">{err}</div>}
 
-        {!frameUrl && <div className="card muted small">Getting a frame…</div>}
+        {!frameUrl && (
+          <div className="card muted small">Getting a frame…</div>
+        )}
         {frameUrl && (
           <div style={{ position: "relative", display: "inline-block", maxWidth: "100%" }}>
             <img
