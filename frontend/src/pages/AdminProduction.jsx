@@ -26,6 +26,10 @@ import { Link } from "react-router-dom";
 // the place you find out a fit is wrong is the place you are
 // reading a distance off it -- not three pages away.
 import { GreenCalibrationModal } from "./AdminCamerasOld.jsx";
+// AND THE SAME JOB DONE OFF A YARDAGE BOOK: click the feature on
+// the drawing, click it on the frame, and the book's own scale
+// supplies the feet that were previously typed from memory.
+import GreenBookCalibrator from "../components/GreenBookCalibrator.jsx";
 import { VideoLightbox } from "../components/VideoLightbox.jsx";
 import { api } from "../api.js";
 import { Brand } from "../components/Brand.jsx";
@@ -3155,6 +3159,7 @@ export function ClickToPlotModal({
   const [calInfo, setCalInfo] = useState(null);
   const [calCam, setCalCam] = useState(null);
   const [calOpen, setCalOpen] = useState(false);
+  const [bookOpen, setBookOpen] = useState(false);
   // A GREEN FRAME FETCHED FOR THE CALIBRATOR. The green view keeps one
   // in `green`; the tee view has never loaded one, and the camera
   // being calibrated is the green camera either way.
@@ -6795,6 +6800,42 @@ export function ClickToPlotModal({
                 ? "⟐ check / redo the calibration"
                 : "⟐ calibrate the green"}
             </button>
+            {/* THE SAME FIT, FROM A DRAWING INSTEAD OF FROM MEMORY.
+                Typing a yardage is where the error gets in: a
+                mis-read number is invisible afterwards, and on a
+                four-point fit it is invisible for ever. */}
+            <button type="button" className="ghost small"
+                    style={{ width: "100%", marginTop: 3 }}
+                    disabled={!calInfo?.green_camera_id}
+                    onClick={async () => {
+                      try {
+                        const cams = await api.listCameras(adminPassword);
+                        const list = cams?.cameras || cams || [];
+                        const c = list.find(
+                          (q) => q.id === calInfo.green_camera_id);
+                        if (!c) {
+                          setRestNote("could not load the green camera");
+                          return;
+                        }
+                        if (!green?.image_url) {
+                          const f = restGreenFrame ?? landing?.frame ?? 0;
+                          const u = await loadGreenFrame(f);
+                          if (!u) {
+                            setRestNote("could not read a green frame");
+                            return;
+                          }
+                          setCalFrame(u);
+                          setCalFrameNo(f);
+                        }
+                        setCalCam(c);
+                        setBookOpen(true);
+                      } catch (e) {
+                        setRestNote(e?.message || String(e));
+                      }
+                    }}
+                    title="Click the same features on a screenshot of the yardage book and on this frame; the book's scale supplies the feet.">
+              ⟐ calibrate from the yardage book
+            </button>
           </PlotField>
         </div>
         </div>
@@ -6866,6 +6907,16 @@ export function ClickToPlotModal({
             teach a green its distances and not two that can disagree.
             Re-reads the state on close, because the whole reason to
             open it from here is that the feet beside it looked wrong. */}
+        {bookOpen && calCam && (
+          <GreenBookCalibrator
+            adminPassword={adminPassword}
+            cam={calCam}
+            frameSrc={calFrame || green?.image_url || null}
+            onSaved={() => loadCalInfo()}
+            onClose={() => { setBookOpen(false); loadCalInfo(); }}
+          />
+        )}
+
         {calOpen && calCam && (
           <GreenCalibrationModal
             adminPassword={adminPassword}
