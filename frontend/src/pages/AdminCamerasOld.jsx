@@ -1032,6 +1032,19 @@ export function GreenCalibrationModal({
   const [result, setResult] = useState(null);
   const [existing, setExisting] = useState(null);
   const [probe, setProbe] = useState(null);
+  // ── CHECKING AND REPLACING ARE DIFFERENT JOBS ─────────────────────
+  //
+  // THE DEAD END THIS REPLACES: the click handler was
+  // `calibrated && marks.length === 0 ? probeAt : addMark`, so on a
+  // calibrated camera every click PROBED -- and probing never adds a
+  // mark, so `marks.length` could not leave 0, so no click could ever
+  // reach `addMark`. "Start clicking to re-do it" described something
+  // the page would not let you do. The only way to re-calibrate was to
+  // not be calibrated.
+  //
+  // A mode says which job is being done instead of inferring it from a
+  // count that cannot change.
+  const [mode, setMode] = useState("check");
   const imgRef = useRef(null);
 
   // Grab a still. The live-frame path renews the watch TTL, so opening
@@ -1142,9 +1155,10 @@ export function GreenCalibrationModal({
     const x = Math.round(((e.clientX - r.left) / r.width) * img.naturalWidth);
     const y = Math.round(((e.clientY - r.top) / r.height) * img.naturalHeight);
     try {
-      setProbe(await api.measureGreenPoint(adminPassword, cam.id, x, y));
+      const r2 = await api.measureGreenPoint(adminPassword, cam.id, x, y);
+      setProbe({ ...(r2 || {}), at: [x, y] });
     } catch (e2) {
-      setProbe({ error: e2.message });
+      setProbe({ error: e2.message, at: [x, y] });
     }
   }
 
@@ -1202,9 +1216,51 @@ export function GreenCalibrationModal({
           <div style={{ position: "relative", display: "inline-block", maxWidth: "100%" }}>
             <img
               ref={imgRef} src={frameUrl} alt="green camera still"
-              onClick={calibrated && marks.length === 0 ? probeAt : addMark}
+              onClick={calibrated && mode === "check" ? probeAt : addMark}
               style={{ maxWidth: "100%", cursor: "crosshair", display: "block" }}
             />
+            {/* ── THE FIT'S OWN POINTS ──────────────────────────────
+                They are stored with it (`image_points`/`world_points`)
+                and were never drawn, so "already calibrated" was a
+                sentence with nothing behind it: no way to see WHICH
+                four points the camera was taught, and therefore no way
+                to find the mis-clicked one that is making every
+                distance wrong. Shown while checking, hidden the moment
+                new points start going down so the two cannot be
+                confused for each other. */}
+            {calibrated && mode === "check" && marks.length === 0
+              && (existing?.image_points || []).map((ip, i) => {
+                const w = (existing?.world_points || [])[i];
+                return (
+                  <span key={`old-${i}`} style={{
+                    position: "absolute",
+                    left: `${(ip[0] / (imgRef.current?.naturalWidth || 1)) * 100}%`,
+                    top: `${(ip[1] / (imgRef.current?.naturalHeight || 1)) * 100}%`,
+                    transform: "translate(-50%,-50%)",
+                    padding: "1px 5px", borderRadius: 9,
+                    background: "rgba(14,165,233,0.85)", color: "#fff",
+                    fontSize: 11, fontWeight: 700, whiteSpace: "nowrap",
+                    border: "2px solid #fff", pointerEvents: "none",
+                  }}>
+                    {w ? `${w[0]}, ${w[1]} ft` : `#${i + 1}`}
+                  </span>
+                );
+              })}
+            {/* WHERE THE PROBE WAS TAKEN. The answer appeared in a box
+                below the picture with nothing to say which pixel it
+                was about, so two probes in a row were two numbers and
+                no way to tell them apart. */}
+            {probe?.at && (
+              <span style={{
+                position: "absolute",
+                left: `${(probe.at[0] / (imgRef.current?.naturalWidth || 1)) * 100}%`,
+                top: `${(probe.at[1] / (imgRef.current?.naturalHeight || 1)) * 100}%`,
+                transform: "translate(-50%,-50%)",
+                width: 14, height: 14, borderRadius: "50%",
+                background: "rgba(250,204,21,0.9)", border: "2px solid #111",
+                pointerEvents: "none",
+              }} />
+            )}
             {marks.map((m, i) => (
               <span key={i} style={{
                 position: "absolute", left: `${(m.x / (imgRef.current?.naturalWidth || 1)) * 100}%`,
@@ -1225,8 +1281,31 @@ export function GreenCalibrationModal({
             <b>Already calibrated.</b>{" "}
             {existing?.rms_error_ft != null
               ? `Fit residual ${existing.rms_error_ft} ft.`
-              : "Fitted from 4 points (exact fit — no self-check available)."}
-            {" "}Click the image to check a spot, or start clicking to re-do it.
+              : `Fitted from ${existing?.n_points ?? 4} points (exact fit `
+                + "— no self-check available)."}
+            <div className="row" style={{ gap: 6, marginTop: 6,
+                                          flexWrap: "wrap" }}>
+              <button type="button"
+                      className={mode === "check" ? "small" : "ghost small"}
+                      style={{ width: "auto" }}
+                      onClick={() => setMode("check")}>
+                Check a spot
+              </button>
+              <button type="button"
+                      className={mode === "place" ? "small" : "ghost small"}
+                      style={{ width: "auto" }}
+                      onClick={() => { setMode("place"); setProbe(null); }}
+                      title="Start placing new points. Nothing is replaced until you save.">
+                Re-do the calibration
+              </button>
+            </div>
+            <div className="tiny muted" style={{ marginTop: 4 }}>
+              {mode === "check"
+                ? "Click the picture and it says where that pixel lands. "
+                  + "The blue labels are the points this fit was taught."
+                : "Click the points you can locate on the yardage book. "
+                  + "The old fit stays until you save a new one."}
+            </div>
             {probe && (
               <div className="card" style={{ marginTop: 6, padding: 8 }}>
                 {probe.error ? <span className="err-text">{probe.error}</span> : (

@@ -261,6 +261,43 @@ check("...and the reassurance on a good clock is gone",
 check("the tee-side fields explain on request too",
       WIZ.count("info={") >= 6)
 
+print("a calibrated camera can actually be re-calibrated")
+# THE DEAD END. The handler was
+# `calibrated && marks.length === 0 ? probeAt : addMark`, so on a
+# calibrated camera every click PROBED -- and probing never adds a
+# mark, so `marks.length` could not leave 0, so no click could ever
+# reach `addMark`. "Start clicking to re-do it" described something
+# the page would not let you do: the only way to re-calibrate was to
+# not be calibrated.
+# AND THIS CHECK, WRITTEN FOUR TIMES THE SAME WRONG WAY. Searching the
+# file for the old condition matched the COMMENT above quoting it. The
+# question is what the handler is wired to, so read the handler.
+_onclick = re.search(r"onClick=\{([^}]*probeAt[^}]*)\}", CAMS)
+check("the click handler exists to be read", bool(_onclick))
+check("...and no longer decides by a count that cannot change",
+      bool(_onclick) and "marks.length" not in _onclick.group(1))
+check("...replaced by a mode that can be chosen",
+      'calibrated && mode === "check" ? probeAt : addMark' in CAMS)
+check("...with a control that sets it", 'setMode("place")' in CAMS)
+# AND THE MODE MUST BE REACHABLE FROM BOTH SIDES, or it is the same
+# trap wearing a different condition.
+check("...and one that sets it back", 'setMode("check")' in CAMS)
+
+print("the fit shows its own points, so a bad one can be found")
+# `image_points`/`world_points` are stored with every point-based fit
+# and were never drawn: "already calibrated" was a sentence with
+# nothing behind it, and no way to see WHICH points the camera was
+# taught -- which is the only way to find the mis-clicked one that is
+# making every distance wrong.
+check("the stored points are drawn",
+      "existing?.image_points || []" in CAMS)
+check("...labelled with what they were told they were",
+      "${w[0]}, ${w[1]} ft" in CAMS)
+check("...and hidden once new points go down, so the two are not "
+      "confused", 'mode === "check" && marks.length === 0' in CAMS)
+check("a probe shows WHERE it was taken, not just a number",
+      "probe?.at &&" in CAMS and "at: [x, y]" in CAMS)
+
 print("the operator is told to click the ground, not the ball's middle")
 # A systematic error, not a slip: the homography maps the ground plane,
 # so a pixel up the side of the ball reads as a point further away.
