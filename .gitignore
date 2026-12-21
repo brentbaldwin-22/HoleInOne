@@ -35,3 +35,7 @@ backend/uploads/
 # Local ledger for scripts/mirror_prod_to_dev.py (never commit)
 .mirrored_events.txt
 scripts/.mirrored_events.txt
+
+# local test timing cache
+tools/.test_timings.json
+tools/.flaky/

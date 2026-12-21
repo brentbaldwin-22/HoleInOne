@@ -1,0 +1,37 @@
+{
+ "dwell_yield": {
+  "reason": "a zone named in replaces_dwell does not stand down",
+  "fail_lines": 7,
+  "rc": 1,
+  "since": "2026-12-21",
+  "expires": "2027-02-04"
+ },
+ "ears_state": {
+  "reason": "page does not read the ears state yet",
+  "fail_lines": 11,
+  "rc": 1,
+  "since": "2026-12-21",
+  "expires": "2027-02-04"
+ },
+ "flowcut_mirror": {
+  "reason": "mirrored-folder check fails",
+  "fail_lines": 1,
+  "rc": 1,
+  "since": "2026-12-21",
+  "expires": "2027-02-04"
+ },
+ "swing_select": {
+  "reason": "multi-swing session cut sends 0 clips",
+  "fail_lines": 5,
+  "rc": 1,
+  "since": "2026-12-21",
+  "expires": "2027-02-04"
+ },
+ "trigger_queue": {
+  "reason": "orphaned-upload recovery path not retried",
+  "fail_lines": 2,
+  "rc": 1,
+  "since": "2026-12-21",
+  "expires": "2027-02-04"
+ }
+}
