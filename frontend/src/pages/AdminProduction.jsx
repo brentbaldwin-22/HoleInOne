@@ -6746,7 +6746,19 @@ export function ClickToPlotModal({
               ? (calInfo.calibrated ? "ready" : "not set")
               : "…"}
             accent={calInfo?.calibrated ? "#3ee37a" : "#ef4444"}
-            hint={calInfo?.blocker || null}
+            // A STORED FIT MEASURES EVERY SWING ON THIS HOLE until
+            // somebody changes it, so the useful thing to show beside
+            // "ready" is how old it is -- the first question anyone
+            // asks of a distance that looks wrong.
+            hint={calInfo?.blocker
+              || (calInfo?.calibrated && calInfo?.calibrated_at
+                  ? `set ${String(calInfo.calibrated_at).slice(0, 10)}`
+                    + (calInfo.calibration_points
+                       ? ` from ${calInfo.calibration_points} points` : "")
+                    + (calInfo.calibration_has_book ? ", book page on file"
+                       : "")
+                    + " — stands for every swing until changed"
+                  : null)}
             info={"Distances come from a homography: known points on "
                   + "this green, measured on the ground, taught to the "
                   + "camera once. It is exact where those points are "

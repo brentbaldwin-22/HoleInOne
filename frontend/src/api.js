@@ -331,6 +331,10 @@ export const api = {
   myRoundClips: (participantId) =>
     request(`/api/auth/me/rounds/${participantId}/clips`),
   selfieUrl: (path) => `${API_BASE}/uploads/${path}`,
+  // A server-side path (one that already starts with a slash) made
+  // fetchable from wherever the SPA is running. Empty base in a
+  // production build, where the API is the same origin.
+  mediaUrl: (path) => (path ? `${API_BASE}${path}` : null),
 
   gallery: (token) => request(`/api/gallery/${token}`),
   // Picking your own shots. The candidate list is one group, cut on the
@@ -961,11 +965,39 @@ export const api = {
     request(`/api/admin/cameras/${cameraId}/calibration-source`, {
       adminPassword: key,
     }),
-  calibrateGreenCamera: (key, cameraId, { imagePoints, worldPoints, pin }) =>
+  calibrateGreenCamera: (key, cameraId, { imagePoints, worldPoints, pin, book }) =>
     request(`/api/admin/cameras/${cameraId}/calibrate`, {
       method: "POST",
       adminPassword: key,
-      body: { image_points: imagePoints, world_points: worldPoints, pin: pin || null },
+      body: {
+        image_points: imagePoints, world_points: worldPoints,
+        pin: pin || null,
+        // The corners and the measured grid scale that produced this
+        // fit, so it can be adjusted later instead of re-done.
+        book: book || null,
+      },
+    }),
+  // What this camera is calibrated to, and the yardage-book page it
+  // was set up from. Both persist on the camera until changed, which
+  // is why the calibrator can open on the overlay rather than on a
+  // file picker.
+  getGreenCalibration: (key, cameraId) =>
+    request(`/api/admin/cameras/${cameraId}/calibration`, {
+      adminPassword: key,
+    }),
+  uploadGreenBook: (key, cameraId, file) => {
+    const fd = new FormData();
+    fd.append("image", file);
+    return request(`/api/admin/cameras/${cameraId}/green-book`, {
+      method: "POST",
+      adminPassword: key,
+      body: fd,
+    });
+  },
+  clearGreenBook: (key, cameraId) =>
+    request(`/api/admin/cameras/${cameraId}/green-book`, {
+      method: "DELETE",
+      adminPassword: key,
     }),
   measureGreenPoint: (key, cameraId, x, y) =>
     request(`/api/admin/cameras/${cameraId}/measure`, {

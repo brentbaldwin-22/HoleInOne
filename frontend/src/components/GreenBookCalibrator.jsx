@@ -26,10 +26,19 @@
  * green is a judgement about every point on the surface at once, which
  * five agreeing clicks never were.
  *
- * THE BOOK IS A RULER, NOT A RECORD. It is read in the browser and
- * never uploaded: only the derived feet are saved, by the same
- * endpoint the typed flow uses. Nothing here can disagree with that
- * flow about what a calibration is, because it does not have its own.
+ * THE PAGE IS KEPT, AND THAT IS A CHANGE. It used to be read in the
+ * browser and never uploaded -- a ruler, not a record -- which was
+ * right until the calibration had to stand for every swing until
+ * changed. Standing means being able to come back, see the outline
+ * where you left it and move one corner; that needs the page, so it is
+ * stored against the camera along with where its corners were dropped.
+ *
+ * THE CALIBRATION ITSELF IS STILL THE SAME ONE. It goes to the same
+ * endpoint the typed flow uses and lives in the same column, so
+ * nothing here can disagree with that flow about what a calibration
+ * is. The page and the corners are the WORKING beside the answer,
+ * stamped with the fit they produced, so a camera re-done another way
+ * keeps its page while the screen stops calling those corners live.
  *
  * WHAT IT CANNOT DO. It does not place the corners itself. Matching a
  * smooth green across a sixty-degree change of viewpoint is fragile,
@@ -239,6 +248,11 @@ export default function GreenBookCalibrator({
   adminPassword, cam, frameSrc, onClose, onSaved,
 }) {
   const [bookUrl, setBookUrl] = useState(null);
+  // The page the operator has just picked, not yet uploaded. Null when
+  // the page on screen is the one already stored for this camera.
+  const [bookFile, setBookFile] = useState(null);
+  const [stored, setStored] = useState(null);
+  const [loadingStored, setLoadingStored] = useState(true);
   const [grid, setGrid] = useState(null);
   const [manualPitch, setManualPitch] = useState("");
   // ── THE TWO PICTURES DISAGREE ABOUT WHICH WAY IS UP ──────────────
@@ -277,6 +291,47 @@ export default function GreenBookCalibrator({
   // slides off the green when the pane is resized.
   const [disp, setDisp] = useState(null);
 
+  // ── WHAT THIS CAMERA IS ALREADY SET UP WITH ──────────────────────
+  //
+  // THE CALIBRATION PERSISTS AND ALWAYS DID: it lives on the camera row
+  // and every swing measures through it until somebody changes it. What
+  // did not persist was the WORKING -- the page and where its corners
+  // were dropped -- so checking a distance meant finding the screenshot
+  // again and dragging an untouched rectangle onto the green from
+  // scratch. Now it opens on the outline that was left.
+  //
+  // THE PAGE IS FETCHED AS A BLOB rather than pointed at by URL,
+  // because the grid is measured by reading the pixels back off a
+  // canvas and a cross-origin image taints the canvas. In a production
+  // build it is the same origin and this costs nothing; in dev it is
+  // the difference between the detector working and silently failing.
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      try {
+        const r = await api.getGreenCalibration(adminPassword, cam.id);
+        if (dead) return;
+        setStored(r || null);
+        const b = r?.book;
+        if (b?.url) {
+          const res = await fetch(api.mediaUrl(b.url));
+          const blob = await res.blob();
+          if (dead) return;
+          setBookUrl(URL.createObjectURL(blob));
+        }
+        if (typeof b?.turned === "boolean") setTurned(b.turned);
+        if (Array.isArray(b?.corners) && b.corners.length === 4) {
+          setQuad(b.corners.map(([x, y]) => ({ x, y })));
+        }
+      } catch {
+        if (!dead) setStored(null);
+      } finally {
+        if (!dead) setLoadingStored(false);
+      }
+    })();
+    return () => { dead = true; };
+  }, [adminPassword, cam.id]);
+
   useEffect(() => {
     function measure() {
       const img = frameRef.current;
@@ -288,8 +343,14 @@ export default function GreenBookCalibrator({
   }, [frameSrc]);
 
   const _mp = parseFloat(manualPitch);
+  // THE SCALE THAT WAS USED LAST TIME, when the detector finds no grid
+  // in a page it measured before. Without this an operator who typed a
+  // pitch once would be asked to type it again on every visit, and the
+  // second typing is a second chance to type it wrong.
+  const _storedFpp = Number(stored?.book?.feet_per_px);
   const feetPerPx = grid ? grid.feetPerPx
-    : (Number.isFinite(_mp) && _mp > 0 ? 3 / _mp : NaN);
+    : (Number.isFinite(_mp) && _mp > 0 ? 3 / _mp
+       : (Number.isFinite(_storedFpp) && _storedFpp > 0 ? _storedFpp : NaN));
   const scaleReady = Number.isFinite(feetPerPx) && feetPerPx > 0;
 
   const bookDims = bookRef.current?.naturalWidth
@@ -395,10 +456,28 @@ export default function GreenBookCalibrator({
           }
         }
       }
+      // THE PAGE GOES UP FIRST, because the corners about to be stored
+      // are pixel positions IN IT: saving them against a page the
+      // server does not have would reopen on an outline nobody can
+      // check. A failed upload therefore stops the save rather than
+      // half-finishing it.
+      if (bookFile) {
+        await api.uploadGreenBook(adminPassword, cam.id, bookFile);
+        setBookFile(null);
+      }
       const r = await api.calibrateGreenCamera(adminPassword, cam.id, {
         imagePoints: image, worldPoints: world, pin: pinOut,
+        book: {
+          corners: image,
+          turned,
+          feet_per_px: feetPerPx,
+          pitch_px: grid ? grid.pitchPx : null,
+          dims: bookDims ? [bookDims.w, bookDims.h] : null,
+        },
       });
       setResult(r);
+      setStored(await api.getGreenCalibration(adminPassword, cam.id)
+        .catch(() => stored));
       onSaved?.(r);
     } catch (e) {
       setErr(e?.message || String(e));
@@ -407,6 +486,7 @@ export default function GreenBookCalibrator({
     }
   }
 
+  const restored = Array.isArray(stored?.book?.corners) && !bookFile;
   const CORNER = ["front L", "front R", "back R", "back L"];
   const pct = (v, n) => `${(v / n) * 100}%`;
   const scale = (disp && frameDims) ? disp.w / frameDims.w : 1;
@@ -426,20 +506,57 @@ export default function GreenBookCalibrator({
 
         <p className="small muted" style={{ marginTop: 6 }}>
           {!bookUrl
-            ? "Load a screenshot of the green's page. It is read here and "
-              + "never uploaded — only the feet it gives are saved."
-            : "Drag the four corner handles until the book's outline lies "
-              + "on the real green. Tilt, turn and stretch are one movement "
-              + "to it: get the outline right and everything inside it is "
-              + "right too."}
+            ? "Load a screenshot of the green's page. It is kept with this "
+              + "camera, so you only pick it once."
+            : (restored
+               ? "This is where you left the outline. Nudge a corner if a "
+                 + "distance has been reading long or short, then save."
+               : "Drag the four corner handles until the book's outline lies "
+                 + "on the real green. Tilt, turn and stretch are one "
+                 + "movement to it: get the outline right and everything "
+                 + "inside it is right too.")}
         </p>
 
-        {!bookUrl && (
+        {/* ── WHAT IS STORED, SAID PLAINLY ──────────────────────────
+            The operator's question was "have that persist for every
+            swing until it's changed", and the honest answer is that
+            the calibration always did -- it is a column on the camera
+            and every swing measures through it. What was missing was
+            any way to SEE that from here, so a stored fit looked
+            exactly like no fit at all. */}
+        {stored?.calibration && (
+          <p className="tiny" style={{ margin: "0 0 6px",
+                                       color: "#3ee37a" }}>
+            ⟐ this camera is calibrated
+            {stored.calibration.calibrated_at
+              ? ` (${String(stored.calibration.calibrated_at).slice(0, 16)
+                  .replace("T", " ")})`
+              : ""}
+            {" — it measures every swing on this hole until you change it."}
+          </p>
+        )}
+        {/* CORNERS THAT NO LONGER DESCRIBE THE LIVE FIT. The camera was
+            re-done by the typed flow since these were dropped, so the
+            outline is a record of an older mapping. Drawn anyway --
+            it is still the best place to start -- but never passed off
+            as the one in force. */}
+        {stored?.book?.corners && stored?.book?.fit_is_this_one === false && (
+          <p className="tiny" style={{ margin: "0 0 6px",
+                                       color: "#fbbf24" }}>
+            ⚠ these corners are where you left them, but the camera has
+            been calibrated another way since — saving here replaces that.
+          </p>
+        )}
+
+        {!bookUrl && !loadingStored && (
           <input type="file" accept="image/*" className="small"
                  onChange={(e) => {
                    const f = e.target.files?.[0];
-                   if (f) setBookUrl(URL.createObjectURL(f));
+                   if (f) { setBookFile(f); setBookUrl(URL.createObjectURL(f)); }
                  }} />
+        )}
+        {loadingStored && (
+          <p className="small muted">Looking for this camera's page…</p>
         )}
 
         {bookUrl && (
@@ -571,6 +688,20 @@ export default function GreenBookCalibrator({
             </label>
             <button className="ghost small" style={{ width: "auto" }}
                     onClick={resetQuad}>start the corners again</button>
+            {/* A NEW PAGE MEANS NEW PIXELS, so the server drops the
+                stored corners when the dimensions change rather than
+                leaving an outline pinned to features that have moved. */}
+            <label className="tiny muted" style={{ cursor: "pointer" }}>
+              replace the page{" "}
+              <input type="file" accept="image/*" style={{ display: "none" }}
+                     onChange={(e) => {
+                       const f = e.target.files?.[0];
+                       if (!f) return;
+                       setBookFile(f);
+                       setGrid(null);
+                       setBookUrl(URL.createObjectURL(f));
+                     }} />
+            </label>
             <button type="button"
                     className={markPin ? "small" : "ghost small"}
                     style={{ width: "auto" }}
@@ -585,9 +716,12 @@ export default function GreenBookCalibrator({
                      style={{ marginTop: 8 }}>{err}</div>}
         {result && (
           <div className="card small" style={{ marginTop: 8 }}>
-            Saved. Four corners is an exact fit, so there is no residual to
-            judge it by — the outline lying on the green is the check, and
-            it checks the whole surface rather than four points.
+            Saved, and it stays saved: every swing on this hole measures
+            through this fit until somebody changes it, and the page and
+            these corners come back next time you open this. Four corners
+            is an exact fit, so there is no residual to judge it by — the
+            outline lying on the green is the check, and it checks the
+            whole surface rather than four points.
           </div>
         )}
 

@@ -214,10 +214,45 @@ check("...with image points from the frame and world points from the "
       "book", "imagePoints: image, worldPoints: world" in SRC)
 check("...and the flag, when marked, as its own pair",
       "pin: pinOut" in SRC)
-# THE BOOK IS A RULER, NOT A RECORD: read in the browser, never sent.
-check("the book image is never uploaded",
-      "URL.createObjectURL" in SRC and "book" not in SRC.split(
-          "api.calibrateGreenCamera(")[1][:200])
+# THE PAGE IS NOW KEPT, AND THAT IS A DELIBERATE REVERSAL. It was a
+# ruler read in the browser and never sent, which was right until the
+# fit had to stand for every swing until changed: standing means
+# coming back, seeing the outline where you left it and moving one
+# corner, and that needs the page. It goes to its own endpoint, not
+# into the calibration body, so the drawing and the mapping stay
+# separable -- see tools/green_book_persists_test.py for what the
+# server then guarantees about them.
+check("the page is uploaded to be kept, once",
+      "api.uploadGreenBook(adminPassword, cam.id, bookFile)" in SRC)
+# AND IT GOES FIRST. The corners about to be saved are pixel positions
+# IN that page; stored against a page the server has not got, they
+# reopen as an outline nobody can check.
+_save = SRC[SRC.index("  async function save()"):]
+_save = _save[:_save.index("\n  }")]
+check("...before the corners that are measured against it",
+      _save.index("uploadGreenBook") < _save.index("calibrateGreenCamera"))
+check("...and the corners travel with the fit they produced",
+      "book: {" in _save and "corners: image," in _save)
+
+print("it opens on what is already stored, not on a file picker")
+# THE OPERATOR'S ASK: "if i set that calibration (also upload the green
+# graphic), have that persist for every swing until it's changed."
+check("the camera's stored page and corners are fetched on open",
+      "api.getGreenCalibration(adminPassword, cam.id)" in SRC)
+check("...the corners restored as the quad",
+      "setQuad(b.corners.map(([x, y]) => ({ x, y })));" in SRC)
+check("...and the turn with them", "setTurned(b.turned)" in SRC)
+# FETCHED AS A BLOB, NOT POINTED AT. The grid is measured by reading
+# pixels back off a canvas, and a cross-origin image taints the canvas
+# -- which in dev is the difference between the detector working and
+# failing with no reason given.
+check("the page is read as a blob so the grid can still be measured",
+      "const blob = await res.blob();" in SRC)
+# AND THE SCALE SURVIVES TOO, so an operator who had to type a pitch
+# once is not asked to type it again -- the second typing being a
+# second chance to type it wrong.
+check("a typed scale is not asked for twice",
+      "stored?.book?.feet_per_px" in SRC)
 
 print("four corners cannot be checked by arithmetic, and it says so")
 # EIGHT EQUATIONS, EIGHT UNKNOWNS: a four-point fit passes through its
@@ -434,6 +469,14 @@ check("...on the frame being measured, not a live grab",
       "frameSrc={calFrame || green?.image_url || null}" in WIZ)
 check("...and re-reads the calibration state after saving",
       "onSaved={() => loadCalInfo()}" in WIZ)
+# "READY" DOES NOT SAY HOW OLD. A fit stands until changed, so its age
+# is the whole of its provenance -- and the age is the first thing
+# anybody wants when a distance looks wrong.
+check("the rail says when the fit was set, and that it stands",
+      "stands for every swing until changed" in WIZ)
+check("...from a field the server actually sends",
+      '"calibrated_at": (cam.green_homography or {}).get("calibrated_at")'
+      in (ROOT / "backend/app/routers/admin.py").read_text())
 
 print()
 if FAILED:

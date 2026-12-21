@@ -572,6 +572,26 @@ class Camera(Base):
     # yards and the scale changes across the frame, so nothing downstream
     # may guess a conversion without this.
     green_homography: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # GREEN cameras only. THE YARDAGE BOOK PAGE THIS CAMERA WAS SET UP
+    # FROM, and where its corners were dropped on the frame:
+    # {"url", "dims": [w, h], "corners": [[x, y] x4], "turned": bool,
+    #  "feet_per_px", "pitch_px", "fit_at", "saved_at"}.
+    #
+    # WHY IT IS KEPT AT ALL, when the page is only a ruler. Because the
+    # job is never finished the first time. The outline goes on, the
+    # distances come out a few feet long, and the fix is to nudge one
+    # corner -- which means having the page and the corners back, not
+    # finding the screenshot again and starting from an untouched
+    # rectangle. Without this the operator re-did the whole setup on
+    # every swing they wanted to check.
+    #
+    # IT IS NOT THE CALIBRATION. green_homography is, and it is what
+    # every swing measures through. This is the working that produced
+    # it, so `fit_at` records which fit these corners made: a camera
+    # re-done by the typed flow keeps its page but the corners then
+    # describe an older mapping, and the screen says so rather than
+    # drawing a stale outline as if it were live.
+    green_book: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     # GREEN cameras only. The putting surface, as a polygon clicked on a
     # still: {"points": [[x,y], ...], "frame": {"w":..., "h":...}}.
     #

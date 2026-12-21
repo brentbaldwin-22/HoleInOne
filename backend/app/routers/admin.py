@@ -14751,6 +14751,18 @@ def get_distance_state(upload_id: int, db: Session = Depends(get_db)):
         "green_camera_id": cam.id if cam else None,
         "calibrated": bool((cam.green_homography or {}).get("homography"))
         if cam else False,
+        # WHEN, AND FROM HOW MANY POINTS. "ready" on its own does not
+        # say whether the fit is from this morning or from a camera
+        # that has been knocked since, and the one question an operator
+        # asks of a distance that looks wrong is how old the mapping
+        # behind it is. It stands until changed, so its age is the whole
+        # of its provenance.
+        "calibrated_at": (cam.green_homography or {}).get("calibrated_at")
+        if cam else None,
+        "calibration_points": (cam.green_homography or {}).get("n_points")
+        if cam else None,
+        "calibration_has_book": bool((cam.green_book or {}).get("url"))
+        if cam else False,
         "blocker": _distance_blocker(cam),
         # No frame dimensions here on purpose: green_width/green_height
         # are keys the LIST endpoint builds out of ffprobe metadata, not
@@ -23890,6 +23902,25 @@ def calibrate_green_camera(
         "role": _role,
         "calibrated_at": _utcnow_naive().isoformat(),
     }
+    # ── THE WORKING, KEPT BESIDE THE ANSWER ────────────────────────
+    #
+    # When the fit came from dragging the yardage book onto the frame,
+    # the corners and the measured grid scale are how it was arrived
+    # at, and they are what somebody needs to ADJUST it later. Stamped
+    # with this fit's own time so a later calibration by another route
+    # cannot leave the corners looking live.
+    #
+    # THE PAGE IMAGE IS NOT TOUCHED HERE. It is uploaded separately and
+    # survives a re-calibration by any route, because the page is the
+    # green and the green does not change when the camera is re-done.
+    _book_in = payload.get("book") or None
+    if isinstance(_book_in, dict):
+        _kept = dict(cam.green_book or {})
+        for _k in ("corners", "turned", "feet_per_px", "pitch_px", "dims"):
+            if _k in _book_in:
+                _kept[_k] = _book_in[_k]
+        _kept["fit_at"] = cam.green_homography["calibrated_at"]
+        cam.green_book = _kept
     db.add(AuditLog(
         actor="admin", action="calibrate_green_camera",
         target=f"camera:{camera_id}",
@@ -24260,7 +24291,109 @@ def get_green_calibration(camera_id: int, db: Session = Depends(get_db)):
     cam = db.get(Camera, camera_id)
     if not cam:
         raise HTTPException(404, "camera not found")
-    return {"camera_id": camera_id, "calibration": cam.green_homography}
+    # THE PAGE AND THE CORNERS COME BACK WITH IT, so the calibrator can
+    # open on the overlay the operator left rather than on a file
+    # picker. Whether those corners still describe the stored fit is
+    # the caller's to judge, so both timestamps go over.
+    _book = dict(cam.green_book or {})
+    if _book:
+        _book["fit_is_this_one"] = bool(
+            _book.get("fit_at")
+            and _book["fit_at"] == (cam.green_homography or {}).get(
+                "calibrated_at"))
+    return {"camera_id": camera_id, "calibration": cam.green_homography,
+            "book": _book or None}
+
+
+GREEN_BOOKS_DIR = (Path(__file__).resolve().parents[2]
+                   / settings.upload_dir / "green_books")
+GREEN_BOOKS_DIR.mkdir(parents=True, exist_ok=True)
+# A yardage-book page is a screenshot, not footage. Bounded so a
+# mis-picked file cannot fill the disk the clips live on.
+GREEN_BOOK_MAX_BYTES = 12_000_000
+
+
+@router.post("/cameras/{camera_id}/green-book")
+async def upload_green_book(
+    camera_id: int,
+    image: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """Keep this camera's yardage-book page.
+
+    ONE PAGE PER CAMERA, overwritten in place, because a green camera
+    looks at one green. Stored under uploads/green_books, which the
+    retention sweeper does not touch -- it drops clips and reels, and a
+    400 KB drawing that the calibration screen needs to open is not
+    footage.
+
+    WHY IT IS STORED AT ALL. The page was a ruler read in the browser
+    and never uploaded, which was right until the operator asked for
+    the calibration to stand for every swing: standing means being able
+    to come back, see the outline where you left it and nudge a corner.
+    That needs the page.
+    """
+    cam = db.get(Camera, camera_id)
+    if not cam:
+        raise HTTPException(404, "camera not found")
+    data = await image.read()
+    if not data:
+        raise HTTPException(400, "no image in the upload")
+    if len(data) > GREEN_BOOK_MAX_BYTES:
+        raise HTTPException(
+            413, f"that file is {len(data) // 1_000_000} MB — a page of a "
+                 f"yardage book should be well under "
+                 f"{GREEN_BOOK_MAX_BYTES // 1_000_000} MB; screenshot the "
+                 f"one green rather than the whole book")
+    # DECODED, NOT TRUSTED. The dimensions are what every stored corner
+    # is measured against, so they are read off the real file rather
+    # than taken from the browser -- and a file that will not decode is
+    # refused here instead of becoming an overlay that never appears.
+    import cv2  # local import: admin.py stays importable without OpenCV
+    import numpy as _np
+
+    img = cv2.imdecode(_np.frombuffer(data, _np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise HTTPException(400, "that file is not an image we can read")
+    h, w = img.shape[:2]
+    _name = f"cam_{camera_id}.jpg"
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+    if not ok:
+        raise HTTPException(500, "could not store that page")
+    (GREEN_BOOKS_DIR / _name).write_bytes(bytes(buf))
+    _kept = dict(cam.green_book or {})
+    # A NEW PAGE INVALIDATES THE OLD CORNERS. They are pixel positions
+    # in a picture that has just been replaced; carried over they would
+    # put the outline somewhere arbitrary and look like a stored fit.
+    if _kept.get("dims") != [int(w), int(h)]:
+        _kept.pop("corners", None)
+        _kept.pop("fit_at", None)
+    _kept["url"] = f"/uploads/green_books/{_name}"
+    _kept["dims"] = [int(w), int(h)]
+    _kept["saved_at"] = _utcnow_naive().isoformat()
+    cam.green_book = _kept
+    db.add(AuditLog(
+        actor="admin", action="green_book_upload",
+        target=f"camera:{camera_id}", detail=f"{w}x{h} {len(data)}B",
+    ))
+    db.commit()
+    return {"ok": True, "book": cam.green_book}
+
+
+@router.delete("/cameras/{camera_id}/green-book")
+def clear_green_book(camera_id: int, db: Session = Depends(get_db)):
+    """Forget the page. The CALIBRATION is untouched and still measures
+    every swing -- this only removes the drawing it was set up from."""
+    cam = db.get(Camera, camera_id)
+    if not cam:
+        raise HTTPException(404, "camera not found")
+    try:
+        (GREEN_BOOKS_DIR / f"cam_{camera_id}.jpg").unlink(missing_ok=True)
+    except OSError:
+        pass
+    cam.green_book = None
+    db.commit()
+    return {"ok": True, "calibration_kept": bool(cam.green_homography)}
 
 
 @router.post("/cameras/{camera_id}/measure")
