@@ -8,10 +8,22 @@
  * homography needs -- so laying the book's outline over the real green
  * is a correspondence in the strict sense, not an approximation of one.
  *
- * YOU DRAG THE BOOK ONTO THE GREEN. That is the whole interaction:
- * four handles, moved until the printed outline sits on the real
- * surface. Tilt, rotation, size and perspective are one thing to a
- * homography, so there is nothing else to pick, pair, click or type.
+ * YOU PLACE THE BOOK ON THE GREEN. Move it, size it, rotate it, tilt
+ * it, until its printed outline sits on the real surface. Those four
+ * are every way a real camera can see a real page and they are the
+ * only ways, which is the point: the printed proportions cannot be
+ * lost, only placed. There is nothing to pick, pair, click or type.
+ *
+ * FOUR LOOSE CORNERS WERE TOO MUCH FREEDOM. They were the first
+ * version of this, and they can be dragged into quadrilaterals no
+ * camera could produce -- a page wider at one end than perspective
+ * allows, a page squashed out of its printed shape -- and every one
+ * of those is a way to be subtly, confidently wrong. The handles are
+ * still there for the last bit of fit that five freedoms cannot
+ * reach: a camera off to one side sees the page turned about its
+ * upright as well as tilted. Moving one is a deliberate departure,
+ * and the screen says so rather than letting the guarantee lapse
+ * quietly.
  *
  * WHAT IT REPLACES, TWICE OVER. First, "click a point, then type where
  * it is in feet" -- typing is where the error came from, and on a
@@ -244,6 +256,98 @@ function gridFeetPerPx(img) {
 }
 
 
+// ── THE PAGE AS A RIGID THING, NOT FOUR LOOSE CORNERS ───────────────
+//
+// Four free corners can be dragged into any quadrilateral at all,
+// including ones no camera could produce: a page stretched wider at
+// one end than a perspective view allows, or squashed out of its
+// printed proportions. That is more freedom than the job has, and
+// every bit of it is a way to be subtly wrong.
+//
+// A real page seen by a real camera has five freedoms and no more:
+// where it is (two), how big it looks (one), how it is spun in the
+// picture (one), and how far it is tilted away from square-on (one).
+// Those are exactly the controls -- move, size, rotate, tilt -- and
+// parameterising the outline by them is what keeps the proportions:
+// the printed shape can no longer be distorted, only placed.
+//
+// The page lies in its own plane with half-width 1 and half-height
+// equal to its aspect, centred on the origin, y up.
+const VIEW_D = 3;
+
+function quadFrom(p, aspect) {
+  const a = 1, b = aspect;
+  const sf = Math.sin(p.tilt), cf = Math.cos(p.tilt);
+  const ct = Math.cos(p.rot), st = Math.sin(p.rot);
+  // Display order: top-left, top-right, bottom-right, bottom-left.
+  const pts = [[-a, b], [a, b], [a, -b], [-a, -b]];
+  return pts.map(([u, v]) => {
+    // TILT IS A REAL PERSPECTIVE, not a trapezoid drawn by eye: the
+    // page is rotated about its own horizontal axis and projected, so
+    // the far edge shortens by exactly as much as distance says it
+    // should. A linear "squash the top" fake would put the middle
+    // gridlines in the wrong place while the corners looked right.
+    const vz = v * sf, vy = v * cf;
+    const k = VIEW_D / (VIEW_D + vz);
+    const X = u * k, Y = vy * k;
+    // Screen y runs down, so the rotated Y is subtracted.
+    return { x: p.cx + p.s * (X * ct - Y * st),
+             y: p.cy - p.s * (X * st + Y * ct) };
+  });
+}
+
+// The controls that best reproduce an outline somebody dragged corner
+// by corner -- for a calibration saved before the controls existed,
+// and for going back to them after a hand nudge. It is an ESTIMATE and
+// says so: the caller compares the quad it implies against the real
+// one and only adopts it when they agree.
+function paramsFromQuad(q, aspect) {
+  if (!q || q.length !== 4) return null;
+  const d = (i, j) => Math.hypot(q[j].x - q[i].x, q[j].y - q[i].y);
+  const Lb = d(3, 2), Lt = d(0, 1);
+  if (!(Lb > 1) || !(Lt > 0)) return null;
+  // Spin comes off the near (bottom) edge, which perspective leaves
+  // longest and therefore measures most accurately.
+  const rot = Math.atan2(-(q[2].y - q[3].y), q[2].x - q[3].x);
+  // r = top/bottom = (D - b sinφ)/(D + b sinφ)
+  const r = Math.max(0.05, Math.min(1 / 0.05, Lt / Lb));
+  let sf = (VIEW_D * (1 - r)) / (aspect * (1 + r));
+  sf = Math.max(-0.95, Math.min(0.95, sf));
+  const tilt = Math.asin(sf);
+  const kb = VIEW_D / (VIEW_D - aspect * sf);
+  const s = Lb / (2 * kb);
+  // Translation last, as the shift that best lines the two outlines
+  // up -- a least-squares fit once everything else is fixed.
+  const base = quadFrom({ cx: 0, cy: 0, s, rot, tilt }, aspect);
+  let dx = 0, dy = 0;
+  for (let i = 0; i < 4; i++) { dx += q[i].x - base[i].x; dy += q[i].y - base[i].y; }
+  return { cx: dx / 4, cy: dy / 4, s, rot, tilt };
+}
+
+
+// One control: a name, a nudge either way, and a slider for the rest.
+// The nudges matter more than the slider -- the last of this job is
+// moving something a pixel, and a slider cannot be trusted to.
+function Ctl({ label, value, min, max, step, onChange, onLess, onMore,
+               lessTip, moreTip, extra }) {
+  return (
+    <>
+      <span className="tiny upper muted">{label}</span>
+      <button type="button" className="ghost small" title={lessTip}
+              style={{ width: 28, padding: "1px 0" }}
+              onClick={onLess}>−</button>
+      <input type="range" min={min} max={max} step={step} value={value}
+             style={{ width: "100%" }}
+             onChange={(e) => onChange(parseFloat(e.target.value))} />
+      <button type="button" className="ghost small" title={moreTip}
+              style={{ width: 28, padding: "1px 0" }}
+              onClick={onMore}>+</button>
+      {extra || <span />}
+    </>
+  );
+}
+
+
 export default function GreenBookCalibrator({
   adminPassword, cam, frameSrc, onClose, onSaved,
 }) {
@@ -275,8 +379,16 @@ export default function GreenBookCalibrator({
   // backwards: the overlay only appeared once four pairs had been
   // clicked, so the thing meant to make the job easy was something you
   // had to finish the job to see.
-  const [quad, setQuad] = useState(null);     // 4 pts, frame pixels
-  const [drag, setDrag] = useState(null);     // index being moved
+  // MOVE, SIZE, ROTATE, TILT -- and nothing else, so the printed
+  // proportions cannot be lost. The outline is computed from these.
+  const [params, setParams] = useState(null);
+  // A corner moved by hand. It buys the last bit of fit that five
+  // freedoms cannot reach -- a camera off to one side sees the page
+  // turned about its upright as well as tilted -- at the price of the
+  // guarantee, so it is a deliberate departure and the screen says so.
+  const [freeQuad, setFreeQuad] = useState(null);
+  const [drag, setDrag] = useState(null);     // corner index, or "move"
+  const [moveFrom, setMoveFrom] = useState(null);
   const [overlay, setOverlay] = useState(0.6);
   const [pin, setPin] = useState(null);       // frame px of the flag
   const [markPin, setMarkPin] = useState(false);
@@ -320,8 +432,14 @@ export default function GreenBookCalibrator({
           setBookUrl(URL.createObjectURL(blob));
         }
         if (typeof b?.turned === "boolean") setTurned(b.turned);
-        if (Array.isArray(b?.corners) && b.corners.length === 4) {
-          setQuad(b.corners.map(([x, y]) => ({ x, y })));
+        // THE CONTROLS ARE WHAT WAS SAVED, so they come back exactly.
+        // A calibration stored before the controls existed has only
+        // corners; those are restored as a hand-placed outline and the
+        // screen offers to fit the controls to them.
+        if (b?.params && Number.isFinite(b.params.s)) {
+          setParams(b.params);
+        } else if (Array.isArray(b?.corners) && b.corners.length === 4) {
+          setFreeQuad(b.corners.map(([x, y]) => ({ x, y })));
         }
       } catch {
         if (!dead) setStored(null);
@@ -387,15 +505,38 @@ export default function GreenBookCalibrator({
     return turned ? [br, bl, tl, tr] : [tl, tr, br, bl];
   }
 
+  // The page's printed shape, which every control preserves.
+  const aspect = bookDims ? bookDims.h / bookDims.w : 1;
+  const quad = freeQuad
+    || (params && bookDims ? quadFrom(params, aspect) : null);
+
   // Lay the book down in the middle of the frame to start with. Not a
   // guess at the answer -- somewhere to take hold of it.
-  function resetQuad() {
+  function resetParams() {
     const d = frameRef.current;
     if (!d?.naturalWidth) return;
-    const w = d.naturalWidth, h = d.naturalHeight;
-    const mx = w * 0.18, my = h * 0.22;
-    setQuad([{ x: mx, y: my }, { x: w - mx, y: my },
-             { x: w - mx, y: h - my }, { x: mx, y: h - my }]);
+    setFreeQuad(null);
+    setParams({ cx: d.naturalWidth / 2, cy: d.naturalHeight / 2,
+                s: d.naturalWidth * 0.3, rot: 0, tilt: 0 });
+  }
+
+  // Back to the controls from a hand-moved corner. The estimate is
+  // adopted only when it REPRODUCES the outline on screen -- within a
+  // few pixels -- because a quad no camera could have made is not
+  // something five honest controls can represent, and quietly
+  // replacing it with the nearest thing they can would move the
+  // calibration without saying so.
+  function backToControls() {
+    if (!freeQuad || !bookDims) return false;
+    const est = paramsFromQuad(freeQuad, aspect);
+    if (!est) return false;
+    const got = quadFrom(est, aspect);
+    const off = Math.max(...freeQuad.map(
+      (q, i) => Math.hypot(q.x - got[i].x, q.y - got[i].y)));
+    if (off > Math.max(4, (frameDims?.w || 1000) * 0.006)) return false;
+    setParams(est);
+    setFreeQuad(null);
+    return true;
   }
 
   const H = (quad && bookDims)
@@ -421,8 +562,30 @@ export default function GreenBookCalibrator({
     const pt = frameXY(e);
     if (!pt) return;
     e.preventDefault();
-    setQuad((q) => q.map((v, i) => (i === drag ? pt : v)));
+    if (drag === "move") {
+      // MOVE KEEPS EVERYTHING ELSE. Sliding the page across the frame
+      // is the one adjustment that cannot change its shape, so it is
+      // a change of anchor and not of outline.
+      if (!moveFrom) return;
+      setParams((v) => (v ? { ...v, cx: moveFrom.cx + (pt.x - moveFrom.x),
+                              cy: moveFrom.cy + (pt.y - moveFrom.y) } : v));
+      return;
+    }
+    const base = quad;
+    if (!base) return;
+    setFreeQuad(base.map((v, i) => (i === drag ? pt : v)));
   }
+
+  function startMove(e) {
+    if (markPin || !params || freeQuad) return;
+    const pt = frameXY(e);
+    if (!pt) return;
+    setMoveFrom({ x: pt.x, y: pt.y, cx: params.cx, cy: params.cy });
+    setDrag("move");
+  }
+
+  const bump = (k, by, lo, hi) => setParams(
+    (v) => (v ? { ...v, [k]: Math.max(lo, Math.min(hi, v[k] + by)) } : v));
 
   function onFrameClick(e) {
     if (!markPin) return;
@@ -469,6 +632,13 @@ export default function GreenBookCalibrator({
         imagePoints: image, worldPoints: world, pin: pinOut,
         book: {
           corners: image,
+          // THE CONTROLS THEMSELVES, so reopening restores the page
+          // exactly where it was placed rather than re-deriving it
+          // from four rounded corners. Null when a corner was moved by
+          // hand, because then the controls genuinely do not describe
+          // what is on screen and storing a near-miss would reopen on
+          // a different outline from the one that was saved.
+          params: freeQuad ? null : params,
           turned,
           feet_per_px: feetPerPx,
           pitch_px: grid ? grid.pitchPx : null,
@@ -509,12 +679,14 @@ export default function GreenBookCalibrator({
             ? "Load a screenshot of the green's page. It is kept with this "
               + "camera, so you only pick it once."
             : (restored
-               ? "This is where you left the outline. Nudge a corner if a "
-                 + "distance has been reading long or short, then save."
-               : "Drag the four corner handles until the book's outline lies "
-                 + "on the real green. Tilt, turn and stretch are one "
-                 + "movement to it: get the outline right and everything "
-                 + "inside it is right too.")}
+               ? "This is where you left the page. Nudge it with the "
+                 + "controls if a distance has been reading long or short, "
+                 + "then save."
+               : "Move, size, rotate and tilt the page until its outline "
+                 + "lies on the real green. The printed shape never "
+                 + "changes — you are placing it, not stretching it — so "
+                 + "get the outline right and everything inside it is "
+                 + "right too.")}
         </p>
 
         {/* ── WHAT IS STORED, SAID PLAINLY ──────────────────────────
@@ -566,7 +738,7 @@ export default function GreenBookCalibrator({
                 reference to glance at, not half the work. */}
             <div style={{ flex: "3 1 640px", minWidth: 380 }}>
               <div className="tiny upper muted">
-                Camera frame — drag the corners
+                Camera frame — drag the page, or a corner to fine-tune
               </div>
               <div style={{ position: "relative", display: "inline-block",
                             maxWidth: "100%", padding: 46, margin: -46 }}
@@ -575,13 +747,16 @@ export default function GreenBookCalibrator({
                    onPointerLeave={() => setDrag(null)}>
                 <img ref={frameRef} src={frameSrc} alt="green camera frame"
                      onClick={onFrameClick}
+                     onPointerDown={startMove}
                      onLoad={(e) => {
                        setDisp({ w: e.currentTarget.clientWidth,
                                  h: e.currentTarget.clientHeight });
-                       if (!quad) resetQuad();
+                       if (!params && !freeQuad) resetParams();
                      }}
                      style={{ maxWidth: "100%", display: "block",
-                              cursor: markPin ? "crosshair" : "default" }} />
+                              touchAction: "none",
+                              cursor: markPin ? "crosshair"
+                                : (freeQuad ? "default" : "grab") }} />
                 {/* Clipped to the picture: the book may hang over the
                     edge mid-drag and the pane must not grow. */}
                 <div style={{ position: "absolute", inset: 46,
@@ -654,6 +829,84 @@ export default function GreenBookCalibrator({
           </div>
         )}
 
+        {/* ── THE FOUR CONTROLS ────────────────────────────────────
+            Move, size, rotate, tilt. Between them they are every way a
+            real camera can see a real page, and they are the only ways
+            -- which is the point: the printed proportions cannot be
+            lost, only placed. */}
+        {bookUrl && params && !freeQuad && (
+          <div style={{
+            display: "grid", gap: "4px 10px", marginTop: 10,
+            gridTemplateColumns: "auto auto 1fr auto auto",
+            alignItems: "center", maxWidth: 640,
+          }}>
+            <Ctl label="across" onLess={() => bump("cx", -8, -1e5, 1e5)}
+                 onMore={() => bump("cx", 8, -1e5, 1e5)}
+                 lessTip="left" moreTip="right"
+                 value={params.cx} min={0} max={frameDims?.w || 1920}
+                 step={1} onChange={(v) => setParams((q) => ({ ...q, cx: v }))}
+                 extra={
+                   <span className="tiny muted">
+                     or just drag the picture
+                   </span>} />
+            <Ctl label="up/down" onLess={() => bump("cy", -8, -1e5, 1e5)}
+                 onMore={() => bump("cy", 8, -1e5, 1e5)}
+                 lessTip="up" moreTip="down"
+                 value={params.cy} min={0} max={frameDims?.h || 1080}
+                 step={1} onChange={(v) => setParams((q) => ({ ...q, cy: v }))} />
+            <Ctl label="size" onLess={() => bump("s", -8, 10, 1e5)}
+                 onMore={() => bump("s", 8, 10, 1e5)}
+                 lessTip="smaller" moreTip="bigger"
+                 value={params.s} min={20} max={(frameDims?.w || 1920) * 1.5}
+                 step={1} onChange={(v) => setParams((q) => ({ ...q, s: v }))} />
+            <Ctl label="rotate" onLess={() => bump("rot", -0.0087, -3.2, 3.2)}
+                 onMore={() => bump("rot", 0.0087, -3.2, 3.2)}
+                 lessTip="anticlockwise" moreTip="clockwise"
+                 value={params.rot} min={-3.14159} max={3.14159} step={0.002}
+                 onChange={(v) => setParams((q) => ({ ...q, rot: v }))}
+                 extra={<span className="tiny muted">
+                   {(params.rot * 180 / Math.PI).toFixed(1)}°</span>} />
+            {/* TILT IS A REAL PERSPECTIVE, not a trapezoid: the page is
+                turned about its own horizontal axis and projected, so
+                the gridlines bunch up toward the far edge the way the
+                real ones do. Square-on is 0; the far edge shortens as
+                it goes up. */}
+            <Ctl label="tilt" onLess={() => bump("tilt", -0.0087, -1.2, 1.2)}
+                 onMore={() => bump("tilt", 0.0087, -1.2, 1.2)}
+                 lessTip="lay it flatter" moreTip="tip it away"
+                 value={params.tilt} min={-1.2} max={1.2} step={0.002}
+                 onChange={(v) => setParams((q) => ({ ...q, tilt: v }))}
+                 extra={<span className="tiny muted">
+                   {(params.tilt * 180 / Math.PI).toFixed(1)}°</span>} />
+          </div>
+        )}
+
+        {/* A CORNER HAS BEEN MOVED BY HAND, so the outline is no longer
+            something the four controls can describe. Said plainly, with
+            the way back -- and the way back refuses itself rather than
+            silently moving the calibration to the nearest shape it can
+            represent. */}
+        {bookUrl && freeQuad && (
+          <div className="row" style={{ gap: 8, marginTop: 10,
+                                        alignItems: "center",
+                                        flexWrap: "wrap" }}>
+            <span className="tiny" style={{ color: "#fbbf24" }}>
+              ⚑ a corner has been moved by hand — the outline is free-form
+              now, so the controls are off
+            </span>
+            <button className="ghost small" style={{ width: "auto" }}
+                    onClick={() => {
+                      if (!backToControls()) {
+                        setErr("The controls cannot reproduce that outline "
+                               + "— its corners are further out of shape "
+                               + "than a camera could make them. Press "
+                               + "'start again' to go back to a placed "
+                               + "page, or keep the hand-moved corners.");
+                      } else { setErr(null); }
+                    }}>use the controls again</button>
+          </div>
+        )}
+
         {bookUrl && (
           <div className="row" style={{ gap: 12, marginTop: 10,
                                         alignItems: "center",
@@ -687,7 +940,7 @@ export default function GreenBookCalibrator({
               {" "}turned to match the camera
             </label>
             <button className="ghost small" style={{ width: "auto" }}
-                    onClick={resetQuad}>start the corners again</button>
+                    onClick={resetParams}>start again</button>
             {/* A NEW PAGE MEANS NEW PIXELS, so the server drops the
                 stored corners when the dimensions change rather than
                 leaving an outline pinned to features that have moved. */}

@@ -82,6 +82,10 @@ def fresh():
 # A square of green, seen square-on: four corners, no perspective. The
 # point of this file is what gets KEPT, not what gets fitted.
 CORNERS = [[100, 100], [900, 100], [900, 700], [100, 700]]
+# Where the four controls -- move, size, rotate, tilt -- were left. It
+# is these that reopen the page exactly where it was placed; the
+# corners are what the fit is computed from.
+PARAMS = {"cx": 500.0, "cy": 400.0, "s": 400.0, "rot": 0.0, "tilt": 0.0}
 WORLD = [[-30.0, 30.0], [30.0, 30.0], [30.0, -30.0], [-30.0, -30.0]]
 
 
@@ -113,7 +117,7 @@ print("the fit and its working are saved together")
 db = fresh()
 r = calibrate_green_camera(8, payload={
     "image_points": CORNERS, "world_points": WORLD,
-    "book": {"corners": CORNERS, "turned": True,
+    "book": {"corners": CORNERS, "params": PARAMS, "turned": True,
              "feet_per_px": 0.0484, "pitch_px": 61.9, "dims": [1986, 1889]},
 }, db=db)
 cam = db.get(Camera, 8)
@@ -126,6 +130,11 @@ check("the corners are kept", book(db).get("corners"), CORNERS)
 check("...with the turn", book(db).get("turned"), True)
 check("...and the scale that was measured off the grid",
       book(db).get("feet_per_px"), 0.0484)
+# WITHOUT THESE the page reopens re-derived from four rounded corners
+# instead of exactly where it was put, and every visit walks the
+# calibration a little.
+check("...and the control positions themselves",
+      book(db).get("params"), PARAMS)
 # THE STAMP IS THE WHOLE POINT OF STORING THEM SEPARATELY: it says
 # which fit these corners produced.
 check("...stamped with the fit they produced",
@@ -165,8 +174,8 @@ check("...with the dimensions read off the real file",
 print("replacing the page does not leave the corners behind")
 calibrate_green_camera(8, payload={
     "image_points": CORNERS, "world_points": WORLD,
-    "book": {"corners": CORNERS, "turned": True, "feet_per_px": 0.0484,
-             "pitch_px": 61.9, "dims": [1986, 1889]},
+    "book": {"corners": CORNERS, "params": PARAMS, "turned": True,
+             "feet_per_px": 0.0484, "pitch_px": 61.9, "dims": [1986, 1889]},
 }, db=db)
 check("the corners are there to begin with",
       bool(book(db).get("corners")))
@@ -181,6 +190,7 @@ _upload(db, _png(1200, 900))
 cam = db.get(Camera, 8)
 check("a different-sized page drops them",
       "corners" in book(db), False)
+check("...and the control positions with them", "params" in book(db), False)
 check("...and drops the claim with them", "fit_at" in book(db), False)
 check("...while the calibration itself is untouched",
       bool(db.get(Camera, 8).green_homography.get("homography")))

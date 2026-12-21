@@ -239,8 +239,14 @@ print("it opens on what is already stored, not on a file picker")
 # graphic), have that persist for every swing until it's changed."
 check("the camera's stored page and corners are fetched on open",
       "api.getGreenCalibration(adminPassword, cam.id)" in SRC)
-check("...the corners restored as the quad",
-      "setQuad(b.corners.map(([x, y]) => ({ x, y })));" in SRC)
+check("...the controls restored exactly where they were left",
+      "if (b?.params && Number.isFinite(b.params.s)) {" in SRC
+      and "setParams(b.params);" in SRC)
+# A CALIBRATION SAVED BEFORE THE CONTROLS EXISTED has only corners.
+# They come back as a hand-placed outline rather than being thrown
+# away or re-read as controls that might not describe them.
+check("...and an older save comes back as its corners",
+      "setFreeQuad(b.corners.map(([x, y]) => ({ x, y })));" in SRC)
 check("...and the turn with them", "setTurned(b.turned)" in SRC)
 # FETCHED AS A BLOB, NOT POINTED AT. The grid is measured by reading
 # pixels back off a canvas, and a cross-origin image taints the canvas
@@ -341,6 +347,120 @@ check("...which are the corners that get saved",
       "const image = quad.map((p) => [Math.round(p.x), Math.round(p.y)]);"
       in SRC)
 
+print("move, size, rotate and tilt — and nothing that distorts the page")
+# WHAT THE OPERATOR ASKED FOR: "can i have a rotate button on the image
+# and also a tilt and also an enlarge/shrink and also a move button.
+# those functions will all keep the same proportions."
+#
+# WHY IT IS A REAL CONSTRAINT AND NOT A CONVENIENCE. Four free corners
+# can be dragged into any quadrilateral at all, including ones no
+# camera could produce -- a page wider at one end than perspective
+# allows, a page squashed out of its printed shape. Every one of those
+# is a mapping that measures confidently and wrongly, and none of them
+# looks wrong on screen, because the outline can be made to follow the
+# green's edge while the grid inside it is nonsense. Parameterising
+# the placement by the five freedoms a real camera has is what removes
+# that whole class of error.
+#
+# LIFTED AND RUN, NOT RESTATED. Three restatements have already been
+# caught in this file by backing the real code out and watching
+# nothing fail.
+def _place(calls):
+    import json
+    import subprocess
+    import tempfile
+    _src = SRC[SRC.index("const VIEW_D = 3;"):
+               SRC.index("// One control: a name")]
+    with tempfile.TemporaryDirectory() as _td:
+        _m = Path(_td) / "p.mjs"
+        _m.write_text(_src + "\nexport { quadFrom, paramsFromQuad };\n")
+        _r = Path(_td) / "r.mjs"
+        _r.write_text(f"""
+import {{ quadFrom, paramsFromQuad }} from "{_m}";
+const out = {json.dumps(calls)}.map(([fn, p, a]) =>
+  fn === "quad" ? quadFrom(p, a) : paramsFromQuad(p, a));
+console.log(JSON.stringify(out));
+""")
+        return json.loads(subprocess.run(["node", str(_r)], check=True,
+                                         capture_output=True,
+                                         text=True).stdout)
+
+
+ASPECT = 1889 / 1986          # the real page's printed shape
+def _edge(q, i, j):
+    return math.dist((q[i]["x"], q[i]["y"]), (q[j]["x"], q[j]["y"]))
+
+
+_flat = {"cx": 500, "cy": 400, "s": 300, "rot": 0.4, "tilt": 0}
+_big = {**_flat, "s": 600}
+_spun = {**_flat, "rot": -1.1}
+_q, _qb, _qs = _place([["quad", _flat, ASPECT], ["quad", _big, ASPECT],
+                       ["quad", _spun, ASPECT]])
+# UNTILTED IT IS A RECTANGLE OF THE PAGE'S OWN SHAPE. If this is wrong
+# the page is being stretched before anybody has touched a control.
+near("square-on, both widths are the same",
+     _edge(_q, 0, 1) - _edge(_q, 3, 2), 0.0, 1e-9)
+near("...and the shape on screen is the page's printed shape",
+     _edge(_q, 0, 3) / _edge(_q, 0, 1), ASPECT, 1e-9)
+near("sizing scales every edge by the same amount",
+     _edge(_qb, 0, 1) / _edge(_q, 0, 1), 2.0, 1e-9)
+near("...and leaves the shape alone",
+     _edge(_qb, 0, 3) / _edge(_qb, 0, 1), ASPECT, 1e-9)
+near("rotating leaves the shape alone too",
+     _edge(_qs, 0, 3) / _edge(_qs, 0, 1), ASPECT, 1e-9)
+near("...and its size", _edge(_qs, 0, 1) - _edge(_q, 0, 1), 0.0, 1e-9)
+
+# TILT IS THE ONE CONTROL THAT CHANGES THE OUTLINE, and it changes it
+# the way distance does: the far edge shortens. A linear "squash the
+# top" would put the corners right and the gridlines between them
+# wrong, which is the error you cannot see.
+_t = _place([["quad", {"cx": 500, "cy": 400, "s": 300, "rot": 0,
+                       "tilt": 0.5}, ASPECT]])[0]
+check("tilting shortens the far edge", _edge(_t, 0, 1) < _edge(_t, 3, 2))
+check("...and leaves the near edge where it was",
+      abs(_edge(_t, 3, 2) - _edge(_q, 3, 2)) < 1e-9, False)
+# The near edge grows, because tilting brings it toward the viewer --
+# that IS perspective, and a model that held it fixed would be the
+# squash.
+check("...by bringing it closer, not by holding it still",
+      _edge(_t, 3, 2) > _edge(_q, 0, 1))
+
+print("going back to the controls does not move the calibration")
+# AN OUTLINE DRAGGED CORNER BY CORNER may be one the controls can
+# describe exactly, or one they cannot. Adopting the nearest thing
+# they can would move the mapping without saying so, so the estimate
+# is checked against the outline it claims to reproduce.
+for _p in ({"cx": 500, "cy": 400, "s": 300, "rot": 0, "tilt": 0},
+           {"cx": 640, "cy": 360, "s": 420, "rot": 0.33, "tilt": 0.6},
+           {"cx": 200, "cy": 700, "s": 150, "rot": -1.1, "tilt": -0.4}):
+    _target = _place([["quad", _p, ASPECT]])[0]
+    _est = _place([["params", _target, ASPECT]])[0]
+    _got = _place([["quad", _est, ASPECT]])[0]
+    near("  a placed page is recovered from its own outline",
+         max(math.dist((a["x"], a["y"]), (b["x"], b["y"]))
+             for a, b in zip(_target, _got)), 0.0, 1e-6)
+# AND A QUAD NO CAMERA COULD MAKE is not quietly claimed. The number
+# here is the gap the component measures before deciding; it refuses
+# anything over a few pixels.
+_bogus = [{"x": 100, "y": 100}, {"x": 900, "y": 140},
+          {"x": 700, "y": 700}, {"x": 150, "y": 500}]
+_be = _place([["params", _bogus, ASPECT]])[0]
+_bg = _place([["quad", _be, ASPECT]])[0]
+check("a hand-mangled outline is visibly not reproduced",
+      max(math.dist((a["x"], a["y"]), (b["x"], b["y"]))
+          for a, b in zip(_bogus, _bg)) > 20)
+check("...and the component refuses it rather than adopting it",
+      "if (off > Math.max(4, (frameDims?.w || 1000) * 0.006)) return false;"
+      in SRC)
+# THE DEPARTURE IS NAMED. A hand-moved corner is a real option -- a
+# camera off to one side sees the page turned about its upright, which
+# five freedoms cannot reach -- but it gives up the guarantee, and
+# giving one up quietly is the thing to avoid.
+check("a hand-moved corner is announced, not silent",
+      "a corner has been moved by hand" in SRC)
+check("...and is not saved as though the controls described it",
+      "params: freeQuad ? null : params," in SRC)
+
 print("the two pictures are turned to agree with each other")
 # ALWAYS, AND BY CONSTRUCTION. The book is overhead with the front of
 # the green at the bottom; the camera sits behind the green, so its
@@ -377,8 +497,8 @@ _CODE = "\n".join(ln for ln in _BODY.splitlines()
                   if not ln.strip().startswith("//"))
 check("there is nothing to pair, anywhere in the component",
       "pair" not in _CODE)
-check("the corners are laid out the moment the frame loads",
-      "if (!quad) resetQuad();" in _BODY)
+check("the page is laid out the moment the frame loads",
+      "if (!params && !freeQuad) resetParams();" in _BODY)
 check("...so the book is over the green before anything is touched",
       "const H = (quad && bookDims)" in _BODY)
 # A GREEN SEEN FROM BEHIND puts its far corners near the horizon and

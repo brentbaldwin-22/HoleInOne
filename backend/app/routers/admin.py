@@ -23904,9 +23904,11 @@ def calibrate_green_camera(
     }
     # ── THE WORKING, KEPT BESIDE THE ANSWER ────────────────────────
     #
-    # When the fit came from dragging the yardage book onto the frame,
-    # the corners and the measured grid scale are how it was arrived
-    # at, and they are what somebody needs to ADJUST it later. Stamped
+    # When the fit came from placing the yardage book on the frame, the
+    # control positions, the corners they produced and the measured
+    # grid scale are how it was arrived at, and they are what somebody
+    # needs to ADJUST it later -- reopening on the controls where they
+    # were left, not on four rounded corners re-read backwards. Stamped
     # with this fit's own time so a later calibration by another route
     # cannot leave the corners looking live.
     #
@@ -23916,7 +23918,8 @@ def calibrate_green_camera(
     _book_in = payload.get("book") or None
     if isinstance(_book_in, dict):
         _kept = dict(cam.green_book or {})
-        for _k in ("corners", "turned", "feet_per_px", "pitch_px", "dims"):
+        for _k in ("corners", "params", "turned", "feet_per_px",
+                   "pitch_px", "dims"):
             if _k in _book_in:
                 _kept[_k] = _book_in[_k]
         _kept["fit_at"] = cam.green_homography["calibrated_at"]
@@ -24367,6 +24370,7 @@ async def upload_green_book(
     # put the outline somewhere arbitrary and look like a stored fit.
     if _kept.get("dims") != [int(w), int(h)]:
         _kept.pop("corners", None)
+        _kept.pop("params", None)
         _kept.pop("fit_at", None)
     _kept["url"] = f"/uploads/green_books/{_name}"
     _kept["dims"] = [int(w), int(h)]
