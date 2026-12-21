@@ -52,7 +52,8 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
                panels_dir=None, panel_spec=None,
                audio_src=None, audio_start=0.0,
                clean_dir=None, upload_id=0, slot=0,
-               cache_extra=None, timing=None, force=False) -> dict:
+               cache_extra=None, timing=None, force=False,
+               replay_start=None, replay_dur=None) -> dict:
     """Produce one clip in a single ffmpeg invocation.
 
     `tracer` is what `render_tracer_video(..., layers_only=True)`
@@ -102,7 +103,14 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
     _tee_f0 = int(round(float(tee_start) * float(fps)))
     _green_frames = (int(round(float(green_dur) * float(fps)))
                      if green_dur else 0)
-    _n = _tee_frames + _green_frames
+    # THE GREEN-VIEW REPLAY: the same recording again, from earlier,
+    # after the original clip. Only with a green half and a comet.
+    _replay_frames = (int(round(float(replay_dur) * float(fps)))
+                      if (replay_dur and replay_start is not None
+                          and green_src and _green_frames
+                          and comet_points) else 0)
+    _n_main = _tee_frames + _green_frames
+    _n = _n_main + _replay_frames
     if _n <= 0:
         rep["why"] = "the clip has no frames"
         return rep
@@ -115,7 +123,9 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         # the picture here as on the other produce path. Without it
         # this one fell back to a 1080p assumption and the sign sat at
         # a different height on anything else.
-        _plan = plan_overlays(panels_dir, clip_seconds=_n / float(fps),
+        # The plate is timed against the original clip; it stays up
+        # through the replay because overlays run to the end.
+        _plan = plan_overlays(panels_dir, clip_seconds=_n_main / float(fps),
                               frame_h=int(height), **panel_spec)
         if _plan.get("ok"):
             _panels = _plan["panels"]
@@ -203,6 +213,29 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
             rep["comet_box"] = [_cm["x"], _cm["y"], _cm["w"], _cm["h"]]
         else:
             rep["comet_why"] = _cm.get("why")
+        if _replay_frames and _cm.get("ok"):
+            # Its own window: the comet's frame numbers are the
+            # recording's, and the replay starts earlier in it.
+            _rf0 = int(round(float(replay_start) * float(fps)))
+            _rc = comet_layer_frames(comet_points, _rf0, (width, height),
+                                     _replay_frames,
+                                     style=(tracer or {}).get("style"))
+            if _rc.get("ok"):
+                _zr = _zero(_rc["w"] * _rc["h"] * 4)
+                _r0 = _n_main
+
+                def _replay_comet(i, _m=_rc["make"], _z=_zr, _s=_r0,
+                                  _c=_replay_frames):
+                    j = i - _s
+                    return _m(j) if 0 <= j < _c else _z
+
+                layers.append(onepass.Layer("over", _rc["x"], _rc["y"],
+                                            _rc["w"], _rc["h"],
+                                            _replay_comet))
+                rep["replay_box"] = [_rc["x"], _rc["y"], _rc["w"], _rc["h"]]
+            else:
+                rep["replay_why"] = _rc.get("why")
+    rep["replay_frames"] = _replay_frames
     rep["layers"] = len(layers)
     rep["layer_plan_sec"] = round(time.perf_counter() - t0, 3)
 
@@ -211,7 +244,10 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         tee_src=tee_src, green_src=green_src, t0=tee_start,
         tee_dur=tee_dur, g0=green_start, green_dur=green_dur,
         height=height, fps=fps,
-        extra={**(cache_extra or {}), "tail": round(_tail, 3)})
+        extra={**(cache_extra or {}), "tail": round(_tail, 3),
+               "replay": ([round(float(replay_start), 3),
+                           round(float(replay_dur), 3)]
+                          if _replay_frames else None)})
     rep["cache_key"] = _key
     _clean = (onepass.clean_path(clean_dir, upload_id, slot, _key)
               if clean_dir else None)
@@ -242,6 +278,9 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
             srcs = [{"path": tee_src, "args": ["-ss", "%.3f" % tee_start]},
                     {"path": Path(green_src),
                      "args": ["-ss", "%.3f" % float(green_start or 0.0)]}]
+            if _replay_frames:
+                srcs.append({"path": Path(green_src),
+                             "args": ["-ss", "%.3f" % float(replay_start)]})
         else:
             srcs = [{"path": tee_src, "args": ["-ss", "%.3f" % tee_start]}]
         res = onepass.run(
@@ -251,7 +290,8 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
                    if audio_src else None),
             duration=_total, height=height, fps=fps, from_cache=False,
             tee_dur=tee_dur, green_dur=(green_dur if _green_frames else None),
-            tail_sec=_tail, clean_out=_clean)
+            tail_sec=_tail, clean_out=_clean,
+            replay_dur=(replay_dur if _replay_frames else None))
         rep["encoder_outputs"] = 2 if _clean is not None else 1
     rep["ffmpeg_invocations"] = 1
     rep["encode_sec"] = round(time.perf_counter() - t0, 3)

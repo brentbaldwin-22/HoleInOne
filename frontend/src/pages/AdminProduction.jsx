@@ -3041,6 +3041,8 @@ export function ClickToPlotModal({
   // The frames are not stored here and do not need to be: the saved
   // descent already flags its drawn points, because the backend's
   // stray-point budget has to tell them apart. One source, read twice.
+  // Cut to a second look from the green camera after the clip.
+  const [greenReplay, setGreenReplay] = useState(!!swing.green_replay);
   const [gArcApex, setGArcApex] = useState(() => {
     const a = swing.green_arc?.apex;
     return Array.isArray(a)
@@ -4817,6 +4819,8 @@ export function ClickToPlotModal({
               // save merges key by key and keeps whatever it is not
               // told about, so an absent key means "unchanged" and
               // not "cleared".
+              // Explicit false when off: the save merges key by key.
+              green_replay: greenReplay,
               tracer_arc: (arcEnd && arcApex && arcFrames.length
                 ? { end: [arcEnd.x, arcEnd.y],
                     apex: [arcApex.x, arcApex.y],
@@ -6572,6 +6576,15 @@ export function ClickToPlotModal({
                   </button>
                 ))}
             </div>
+            <label className="tiny"
+                   style={{ display: "flex", gap: 6, alignItems: "center",
+                            marginTop: 6, cursor: "pointer" }}
+                   title="After the clip, cut to a replay of the shot from the green camera with the tracer drawn on it. Needs a plotted descent.">
+              <input type="checkbox" checked={greenReplay}
+                     style={{ width: "auto", margin: 0 }}
+                     onChange={(e) => setGreenReplay(e.target.checked)} />
+              add green view replay
+            </label>
             {/* ── A PREVIEW MUST NOT LOOK LIKE A DECISION ──────
                 The faint curve appears as soon as there is a tee spot
                 and a descent to join, which is what makes it useful

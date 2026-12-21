@@ -12367,6 +12367,37 @@ D3_MAX_COMET_SEC = 3.0
 D3_MAX_DRAWN_COMET_SEC = 15.0
 
 
+def _green_replay_window(row, slot: int, comet, gfps: float,
+                         green_have: float | None = None):
+    """(start_sec, dur_sec) in the green recording, or None.
+
+    The operator's "add green view replay" box, saved on the swing. The
+    window is the descent itself: a second of lead before the comet's
+    first point to a couple of seconds after its last, so the ball is
+    seen falling and settling. Needs a comet to draw; without one there
+    is nothing to replay.
+    """
+    try:
+        if not comet or not gfps or gfps <= 0:
+            return None
+        _hits = [_s for _s in ((row.edit_metrics or {}).get("swings") or [])
+                 if isinstance(_s, dict) and int(_s.get("idx", -1)) == int(slot)]
+        if not _hits or not _hits[-1].get("green_replay"):
+            return None
+        _fr = [int(p["frame"]) for p in comet if p.get("frame") is not None]
+        if not _fr:
+            return None
+        _a = max(0.0, min(_fr) / gfps - 1.0)
+        _b = max(_fr) / gfps + 2.5
+        if green_have:
+            _b = min(_b, float(green_have))
+        _d = min(_b - _a, 12.0)
+        return (_a, _d) if _d >= 1.0 else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning("green replay window for swing %s: %s", slot, exc)
+        return None
+
+
 def _saved_green_track(row, slot: int, fps: float | None = None):
     """The descent this swing's operator plotted by hand, or None.
 
@@ -12870,7 +12901,11 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
                          else placeholder_player_name(final.name)),
             plate_text=_plate.get("text"),
             plate_rest_at=_plate.get("rest_at_sec"),
-            tail_dir=CLIPS_DIR / "_panels" / ("%d-%d" % (row.id, slot)))
+            tail_dir=CLIPS_DIR / "_panels" / ("%d-%d" % (row.id, slot)),
+            replay=_green_replay_window(
+                row, slot, _comet, _gfps,
+                float((probe_video_info(green_path) or {}).get("duration")
+                      or 0.0) if green_path else None))
         out_rep.update({k: v for k, v in _res.items() if k != "requested"})
         out_rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
         # ── INTO THE PRODUCE'S OWN CLOCK ──────────────────────────
@@ -12944,7 +12979,8 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
                  target_xy, target_frame, apex_lift, apex_at,
                  comet_points, comet_first_frame, final, audio_at,
                  hole, course_name, par, yardage, player_name,
-                 plate_text, plate_rest_at, tail_dir, timing=None):
+                 plate_text, plate_rest_at, tail_dir, timing=None,
+                 replay=None):
     """Produce one clip in a single ffmpeg invocation, or say why not.
 
     THE CUTOVER'S ONE CALL SITE. Everything this needs is a local the
@@ -13040,7 +13076,9 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
             clean_dir=CLIPS_DIR, upload_id=row.id, slot=slot,
             cache_extra={"delta": round(float(
                 _d3_green_delta_sec(db, row)[0] or 0.0), 3)},
-            timing=timing)
+            timing=timing,
+            replay_start=(replay[0] if replay else None),
+            replay_dur=(replay[1] if replay else None))
         rep.update(_r)
         rep["requested"] = True
         rep["used"] = "one-pass" if _r.get("ok") else None

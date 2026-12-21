@@ -343,7 +343,8 @@ def _feed(fobj, layer, n_frames, stats):
 
 
 def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
-                height=1080, fps=60.0, want_clean=False, tail_sec=0.0):
+                height=1080, fps=60.0, want_clean=False, tail_sec=0.0,
+                replay_dur=None):
     """The filtergraph, and which input index each thing is.
 
     Returns (filter_complex, order) where `order` lists the inputs in
@@ -367,8 +368,18 @@ def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
             parts.append(
                 "[1:v]trim=end=%.3f,setpts=PTS-STARTPTS,scale=-2:%d,fps=%s,"
                 "setsar=1[v1]" % (float(green_dur), int(height), fps))
-            parts.append("[v0][v1]concat=n=2:v=1:a=0[cat]")
-            base, idx = "cat", 2
+            if replay_dur:
+                # The green view again, from its own input so it can
+                # start earlier in the same recording.
+                parts.append(
+                    "[2:v]trim=end=%.3f,setpts=PTS-STARTPTS,scale=-2:%d,"
+                    "fps=%s,setsar=1[v2]" % (float(replay_dur), int(height),
+                                             fps))
+                parts.append("[v0][v1][v2]concat=n=3:v=1:a=0[cat]")
+                base, idx = "cat", 3
+            else:
+                parts.append("[v0][v1]concat=n=2:v=1:a=0[cat]")
+                base, idx = "cat", 2
         else:
             base, idx = "v0", 1
     # ── THE PLATE'S TAIL, HELD BEFORE ANYTHING IS DRAWN ───────────
@@ -445,7 +456,8 @@ def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
 
 def run(*, out_path, sources, layers, panels, audio=None, duration=None,
         height=1080, fps=60.0, from_cache=False, tee_dur=None,
-        green_dur=None, clean_out=None, tail_sec=0.0, timeout=900) -> dict:
+        green_dur=None, clean_out=None, tail_sec=0.0, timeout=900,
+        replay_dur=None) -> dict:
     """One ffmpeg: everything on, one encode, optionally a clean tap.
 
     `sources` are the video inputs in graph order -- a cached clean
@@ -474,7 +486,7 @@ def run(*, out_path, sources, layers, panels, audio=None, duration=None,
     fc, order = build_graph(
         layers=layers, panels=panels, from_cache=from_cache,
         tee_dur=tee_dur, green_dur=green_dur, height=height, fps=fps,
-        want_clean=bool(clean_out), tail_sec=tail_sec)
+        want_clean=bool(clean_out), tail_sec=tail_sec, replay_dur=replay_dur)
     # THE LAYERS COVER THE PICTURE, NOT THE TAIL. The tracer has
     # finished by the time the plate drops; the held frame carries no
     # new tracer, so the pipes stop at the clip's own length and
