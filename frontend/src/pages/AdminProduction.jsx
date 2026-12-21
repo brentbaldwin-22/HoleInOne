@@ -6122,6 +6122,18 @@ export function ClickToPlotModal({
             hint={impactF != null
               ? `motion points f${winLo}–f${winHi}`
               : "Set this and the motion points appear."}
+            info={arcEnd
+              ? ("Arc from "
+                 + (arcStart?.from === "plot"
+                   ? `the last plotted point (f${arcStart.frame})`
+                   : "the tee")
+                 + (arcFrames.length ? ` over ${arcFrames.length} frames` : "")
+                 + (arcApex && arcApex.y < 0
+                   ? ` · apex ${Math.abs(Math.round(arcApex.y))}px above the frame`
+                   : "")
+                 + ". Drag the gold point to move the landing and the blue "
+                 + "one to change the height.")
+              : null}
           >
             <button type="button" className="ghost small"
                     style={{ width: "100%" }}
@@ -6188,20 +6200,7 @@ export function ClickToPlotModal({
                 : (arcEnd ? "◠ move the landing" : "◠ draw a flight arc")}
             </button>
             {arcEnd && (
-              <div className="tiny muted" style={{ marginTop: 4 }}>
-                arc from {arcStart?.from === "plot"
-                  ? `the last plotted point (f${arcStart.frame})`
-                  : "the tee"}
-                {arcFrames.length
-                  ? ` over ${arcFrames.length} frames`
-                  : ""}
-                {arcApex && arcApex.y < 0
-                  ? ` · apex ${Math.abs(Math.round(arcApex.y))}px above the `
-                    + "frame"
-                  : ""}
-                {". "}
-                Drag the gold point to move the landing and the blue one
-                to change the height.
+              <div style={{ marginTop: 4 }}>
                 <button type="button" className="ghost small"
                         style={{ width: "100%", marginTop: 3,
                                  color: "var(--danger)" }}
@@ -6264,7 +6263,12 @@ export function ClickToPlotModal({
                   + "it, because the arc is a picture of the gap and not "
                   + "a measurement of it. It paces the arc, it is sent "
                   + "with the produce, and the cut to the green is "
-                  + "reckoned from it."}
+                  + "reckoned from it."
+                  + (!flightParts && !arcFlightFrom && arcSec == null
+                    ? " Nothing has measured this shot, so the figure shown "
+                      + "is the default. Plot an ascent and a descent chain "
+                      + "and it is measured instead of guessed."
+                    : "")}
             hint={flightParts
               ? "counted off the two chains"
               : (arcFlightFrom === "you"
@@ -6273,9 +6277,7 @@ export function ClickToPlotModal({
                 : (arcFlightFrom
                   ? `From ${arcFlightFrom}.`
                   : (arcSec == null
-                    ? "Nothing has measured this shot, so this is the "
-                      + "default. Plot an ascent and a descent chain and "
-                      + "it is measured instead of guessed."
+                    ? null
                     : "Measured for this swing.")))}
           >
             {/* ── NOTHING TO ADJUST WHEN NOTHING IS GUESSED ────────
@@ -6403,7 +6405,13 @@ export function ClickToPlotModal({
                   + "about as the same moment. Taken from the clips' own "
                   + "stamps when it can be; marking the STRIKE on the "
                   + "green — the same instant as the tee impact, not the "
-                  + "arrival — measures it directly."}
+                  + "arrival — measures it directly."
+                  + (measuredDelta == null && greenImpactFrame == null
+                    ? ` Currently from the cameras' clocks (${
+                      rawDelta?.source || "?"})`
+                      + (rawDelta?.err != null
+                        ? `, good to ±${rawDelta.err.toFixed(2)}s.` : ".")
+                    : "")}
             accent={measuredDelta == null ? undefined
               : (measuredFlight != null && measuredFlight <= 0)
                 ? "#f87171" : "#3ee37a"}
@@ -6436,9 +6444,8 @@ export function ClickToPlotModal({
               : (greenImpactFrame != null
                 ? `the strike is marked at green f${greenImpactFrame} — `
                   + "set the tee impact too and these two measure the offset"
-                : `from the cameras' clocks (${rawDelta?.source || "?"})`
-                  + (rawDelta?.err != null
-                    ? `, good to ±${rawDelta.err.toFixed(2)}s. `
+                : ((rawDelta?.err != null
+                    ? ``
                       // THE REASSURANCE IS THE NOISE. "Accurate enough
                       // to leave this empty" is three lines telling the
                       // operator to do nothing, on the common case, every
@@ -6448,7 +6455,7 @@ export function ClickToPlotModal({
                         ? "Too loose to pace a flight — mark the strike "
                           + "on the green view to measure it instead."
                         : "")
-                    : ""))}
+                    : "")))}
           >
             <button type="button" className="ghost small"
                     style={{ width: "100%" }}
