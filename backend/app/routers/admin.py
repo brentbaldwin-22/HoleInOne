@@ -12368,14 +12368,16 @@ D3_MAX_DRAWN_COMET_SEC = 15.0
 
 
 def _green_replay_window(row, slot: int, comet, gfps: float,
-                         green_have: float | None = None):
+                         green_have: float | None = None,
+                         green_impact_sec: float | None = None):
     """(start_sec, dur_sec) in the green recording, or None.
 
     The operator's "add green view replay" box, saved on the swing. The
-    window is the descent itself: a second of lead before the comet's
-    first point to a couple of seconds after its last, so the ball is
-    seen falling and settling. Needs a comet to draw; without one there
-    is nothing to replay.
+    window runs from just before the swing (the impact, on the green
+    clock) to a couple of seconds after the comet's last point, so the
+    whole flight is seen with the comet on its mapped arc. Without an
+    impact it falls back to a second before the comet's first point.
+    Needs a comet to draw; without one there is nothing to replay.
     """
     try:
         if not comet or not gfps or gfps <= 0:
@@ -12388,10 +12390,12 @@ def _green_replay_window(row, slot: int, comet, gfps: float,
         if not _fr:
             return None
         _a = max(0.0, min(_fr) / gfps - 1.0)
+        if green_impact_sec is not None:
+            _a = max(0.0, min(_a, float(green_impact_sec) - 1.5))
         _b = max(_fr) / gfps + 2.5
         if green_have:
             _b = min(_b, float(green_have))
-        _d = min(_b - _a, 12.0)
+        _d = min(_b - _a, 15.0)
         return (_a, _d) if _d >= 1.0 else None
     except Exception as exc:  # noqa: BLE001
         log.warning("green replay window for swing %s: %s", slot, exc)
@@ -12905,7 +12909,10 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
             replay=_green_replay_window(
                 row, slot, _comet, _gfps,
                 float((probe_video_info(green_path) or {}).get("duration")
-                      or 0.0) if green_path else None))
+                      or 0.0) if green_path else None,
+                green_impact_sec=(
+                    _d3_tee_to_green(db, row, float(rest_f) / float(fps))[0]
+                    if rest_f is not None and fps else None)))
         out_rep.update({k: v for k, v in _res.items() if k != "requested"})
         out_rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
         # ── INTO THE PRODUCE'S OWN CLOCK ──────────────────────────
