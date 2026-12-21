@@ -111,8 +111,12 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
     t0 = time.perf_counter()
     _panels, _tail = [], 0.0
     if panel_spec is not None and panels_dir is not None:
+        # THE FRAME'S HEIGHT, so the stake's pole is the same share of
+        # the picture here as on the other produce path. Without it
+        # this one fell back to a 1080p assumption and the sign sat at
+        # a different height on anything else.
         _plan = plan_overlays(panels_dir, clip_seconds=_n / float(fps),
-                              **panel_spec)
+                              frame_h=int(height), **panel_spec)
         if _plan.get("ok"):
             _panels = _plan["panels"]
             _tail = float(_plan.get("tail_sec") or 0.0)

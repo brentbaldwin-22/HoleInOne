@@ -443,6 +443,90 @@ def render_target_sign(yardage: int | None, pole_height: int = 130) -> Image.Ima
     return img
 
 
+# ── HOW TALL THE STAKE STANDS ──────────────────────────────────────
+#
+# The pole's TIP is the meaningful end: it plants on the pixel the
+# operator marked as the flag in the tee view, and that is what makes
+# the sign a label for the hole rather than a caption floating over
+# the picture. The pole's LENGTH is how far above the flag the sign
+# body sits, and it was 40 px -- which on a tee shot put the sign
+# down among the green and the bunkers, reading over exactly the part
+# of the picture the viewer is trying to look at.
+#
+# A ninth of the frame lifts it clear, to about the treeline on a
+# typical par 3 from the tee, with the pole still coming down to the
+# flag. Proportional and not a pixel count, because the same clip
+# gets produced at more than one size.
+TARGET_POLE_FRAC = 0.12
+TARGET_POLE_MIN = 40
+TARGET_POLE_MAX = 260
+
+
+def place_target_sign(yardage, target_xy, frame_h=None):
+    """The 'TO HOLE' stake, and where to put it: (image, x, y) or None.
+
+    ONE PLACEMENT, USED BY BOTH PATHS. The one-pass produce and the
+    older apply-an-overlay produce each worked this out for
+    themselves, with their own pole length, so the sign sat at two
+    different heights depending on which path made the clip -- and
+    which path made a clip is not something anybody watching can see.
+    """
+    if target_xy is None:
+        return None
+    try:
+        tx, ty = int(target_xy[0]), int(target_xy[1])
+    except (TypeError, ValueError):
+        return None
+    _h = int(frame_h) if frame_h else 1080
+    pole = max(TARGET_POLE_MIN,
+               min(TARGET_POLE_MAX, int(round(_h * TARGET_POLE_FRAC))))
+    sign = render_target_sign(yardage, pole_height=pole)
+    if sign is None:
+        return None
+    # ROOM ABOVE, OR A SHORTER POLE. A flag high in the frame leaves
+    # no room for a tall stake, and the old code clamped the whole
+    # image to y=0 -- which lifts the TIP off the flag and leaves the
+    # sign pointing at nothing in particular. Shortening the pole
+    # keeps the tip where it belongs and gives up only the height.
+    #
+    # IT CANNOT ALWAYS. The sign body is 70 px and the pole will not
+    # go below 20, so a flag in the top 90 px of the frame still ends
+    # with the tip clamped below it -- there is nowhere else for the
+    # sign to be. On a tee view that means the green at the very top
+    # edge of the picture, which is not a shot anybody is filming;
+    # said here rather than left as a quiet off-by-a-sign-height.
+    if ty - sign.height < 0:
+        pole = max(20, ty - (sign.height - pole))
+        sign = render_target_sign(yardage, pole_height=pole)
+        if sign is None:
+            return None
+    return sign, tx - sign.width // 2, max(0, ty - sign.height)
+
+
+def _probe_height(path: "Path") -> "int | None":
+    """The video's pixel height. ffprobe first, cv2 second, as
+    `_probe_seconds` does and for the same reason."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=height", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=20)
+        v = int((out.stdout or "").strip().splitlines()[0])
+        if v > 0:
+            return v
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import cv2  # type: ignore
+
+        cap = cv2.VideoCapture(str(path))
+        v = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        cap.release()
+        return v or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _x_expr_left(panel_w: int, video_w: int, anchor_x: int) -> str:
     """ffmpeg overlay x= expression for the left panel.
 
@@ -558,17 +642,9 @@ def apply_intro_overlay(
     target_sign = None
     target_anchor_x: int | None = None
     target_anchor_y: int | None = None
-    if target_xy is not None:
-        tx, ty = int(target_xy[0]), int(target_xy[1])
-        short_pole = 40
-        sign_img = render_target_sign(yardage, pole_height=short_pole)
-        if sign_img is not None:
-            target_sign = sign_img
-            # Anchor: image bottom (= pole tip) at ty, image center at tx.
-            target_anchor_x = tx - sign_img.width // 2
-            target_anchor_y = ty - sign_img.height
-            if target_anchor_y < 0:
-                target_anchor_y = 0
+    _placed = place_target_sign(yardage, target_xy, _probe_height(input_video))
+    if _placed is not None:
+        target_sign, target_anchor_x, target_anchor_y = _placed
 
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
@@ -1027,6 +1103,7 @@ def plan_overlays(
     plate_rest_at_sec: float | None = None,
     plate_tail_sec: float | None = None,
     clip_seconds: float | None = None,
+    frame_h: int | None = None,
 ) -> dict:
     """The panels as files plus where each one goes, without encoding.
 
@@ -1077,14 +1154,12 @@ def plan_overlays(
                                                          pad), pad)},
     ]
     # The target sign, when the operator dropped a flag on the green.
-    if target_xy is not None:
-        tx, ty = int(target_xy[0]), int(target_xy[1])
-        sign = render_target_sign(yardage, pole_height=40)
-        if sign is not None:
+    _placed = place_target_sign(yardage, target_xy, frame_h)
+    if _placed is not None:
+        sign, _ax, _ay = _placed
+        if True:
             _t = out_dir / "intro_target.png"
             sign.save(_t)
-            _ax = tx - sign.width // 2
-            _ay = max(0, ty - sign.height)
             out["panels"].append(
                 {"path": _t,
                  "xy": "x=%d:y='%s':eval=frame"
