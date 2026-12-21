@@ -58,17 +58,16 @@ def near(label, got, want, tol=0.05):
 # code changes is pinning the test.
 _FN = SRC[SRC.index("function toFeet("):]
 _FN = _FN[:_FN.index("\n  }")]
-_X_EXPR = re.search(r"X: \+\(\((.+?)\)\)\.toFixed", _FN).group(1)
-_Y_EXPR = re.search(r"Y: \+\(\((.+?)\)\)\.toFixed", _FN).group(1)
+_X_EXPR = re.search(r"X: \+\((.+?)\)\.toFixed", _FN).group(1)
+_Y_EXPR = re.search(r"Y: \+\((.+?)\)\.toFixed", _FN).group(1)
 
 
 def to_feet(feet_per_px, dims, p):
     """`toFeet` from the component, over these numbers."""
     env = {"feetPerPx": feet_per_px,
-           "dims": type("D", (), {"w": dims[0], "h": dims[1]})(),
+           "bookDims": type("D", (), {"w": dims[0], "h": dims[1]})(),
            "p": type("P", (), {"x": p[0], "y": p[1]})()}
-    x = eval(_X_EXPR.replace("dims.w", "dims.w").replace("p.x", "p.x"),
-             {}, env)                                        # noqa: S307
+    x = eval(_X_EXPR, {}, env)                                # noqa: S307
     y = eval(_Y_EXPR, {}, env)                                # noqa: S307
     return (round(x, 1), round(y, 1))
 
@@ -109,15 +108,15 @@ near("...and 300 px down is the same 15 ft", math.dist(p1, p3), 15.0, 0.05)
 
 print("the component does that arithmetic and not another")
 check("+Y is measured up from the middle of the page",
-      "dims.h / 2 - p.y" in _FN)
+      "bookDims.h / 2 - p.y" in _FN)
 check("+X is measured right from the middle",
-      "p.x - dims.w / 2" in _FN)
+      "p.x - bookDims.w / 2" in _FN)
 check("...both scaled by the grid's feet per pixel",
       _FN.count("feetPerPx") == 2)
 # AN UNREADABLE PAGE MUST NOT SILENTLY BECOME A FIT. Without the
 # guard, NaN feet-per-pixel would put NaN into every world point.
 check("no scale means no coordinates",
-      "if (!scaleReady || !dims) return null;" in _FN)
+      "if (!scaleReady || !bookDims) return null;" in _FN)
 
 print("the grid is measured off the real book, not asked for")
 # THE OPERATOR SHOULD NOT RESTATE WHAT IS PRINTED IN FRONT OF THEM.
@@ -213,19 +212,25 @@ print("it saves the same kind of calibration as the typed flow")
 check("through the one endpoint", "api.calibrateGreenCamera(" in SRC)
 check("...with image points from the frame and world points from the "
       "book", "imagePoints: image, worldPoints: world" in SRC)
-check("...and the pin as one of the pairs, if named",
-      "{ image: image[pinPair], world: world[pinPair] }" in SRC)
+check("...and the flag, when marked, as its own pair",
+      "pin: pinOut" in SRC)
 # THE BOOK IS A RULER, NOT A RECORD: read in the browser, never sent.
 check("the book image is never uploaded",
       "URL.createObjectURL" in SRC and "book" not in SRC.split(
           "api.calibrateGreenCamera(")[1][:200])
 
-print("four points cannot be checked, and it says so")
-check("saving is refused below four", "pairs.length < 4 || busy" in SRC)
-check("...and four is called out as unverifiable",
-      "cannot be checked" in SRC)
-check("...with the residual reported when there is one",
-      "rms_error_ft" in SRC)
+print("four corners cannot be checked by arithmetic, and it says so")
+# EIGHT EQUATIONS, EIGHT UNKNOWNS: a four-point fit passes through its
+# points exactly however wrong they are, so the backend's residual is
+# None and there is nothing numerical left to doubt it with. Saying
+# "no residual" where the old flow said "rms 0.4 ft" is the honest
+# report, and the outline lying along the real green -- which is every
+# point on the surface, not four of them -- is the check that replaces
+# it.
+check("saving is refused until there is a matrix",
+      "!scaleReady || !H || busy" in SRC)
+check("...and the exact fit is called out as unverifiable",
+      "exact fit, so there is no residual" in SRC)
 
 print("the overlay is warped by the matrix that gets saved")
 # FIVE CLICKED POINTS AGREEING SAYS NOTHING ABOUT THE REST OF THE
@@ -292,14 +297,14 @@ check("four points on a line are refused, not solved", _bad["H"], None)
 # and never need it. A check that passed only because the case was
 # easy would be worse than this sentence.
 check("the overlay is drawn with that matrix", "cssMatrix(H)" in SRC)
-check("...and H comes from the pairs themselves",
-      "homographyFrom(pairs.map(" in SRC)
+check("...and H comes from the corners themselves",
+      "homographyFrom(bookCorners().map((c, i) => ({ from: c, to: quad[i] })))"
+      in SRC)
 # THE PICTURE MUST NOT BE OF A MATRIX NOBODY KEEPS: the same pairs go
 # to the backend, which fits them again.
-check("...which are the pairs that get saved",
-      "imagePoints: image, worldPoints: world" in SRC)
-check("either end of a pair can be dragged",
-      'side: "frame"' in SRC and 'side: "book"' in SRC)
+check("...which are the corners that get saved",
+      "const image = quad.map((p) => [Math.round(p.x), Math.round(p.y)]);"
+      in SRC)
 
 print("the two pictures are turned to agree with each other")
 # ALWAYS, AND BY CONSTRUCTION. The book is overhead with the front of
@@ -316,20 +321,112 @@ check("the book is turned by default", "useState(true)" in
       SRC[SRC.index("const [turned"):SRC.index("const [turned") + 120])
 check("...with the turn shown on the picture",
       'transform: turned ? "rotate(180deg)"' in SRC)
-# A CLICK ON A TURNED PICTURE IS A CLICK ON THE OTHER CORNER, so the
-# click has to make the journey back or every point is recorded in the
-# wrong place -- a 180° error that the fit would absorb into a
-# plausible-looking matrix.
-check("...and clicks mapped back to true book pixels",
-      "img.naturalWidth - p.x" in SRC and "img.naturalHeight - p.y" in SRC)
-# AND THE MARKS DRAWN BACK ONTO IT, or every dot lands in the opposite
-# corner from the feature it marks -- which reads as the clicks being
-# recorded wrongly when they are perfectly correct.
-check("...and the marks drawn where the feature is",
-      "const onPage = (pt) =>" in SRC
-      and "const at = onPage(p.book);" in SRC)
 check("the relationship is stated, not left to be noticed",
-      "the camera is behind the green" in SRC)
+      "FRONT of the green at the bottom. The green camera sits BEHIND"
+      in SRC)
+
+print("the corners ARE the interaction, with nothing to click first")
+# WHAT WENT WRONG THE FIRST TIME, in the operator's words: "it doesn't
+# look like anything changed? how do i use the overlay?" The overlay
+# was computed from four CLICKED pairs, so with none clicked there was
+# nothing to see -- the thing meant to make the job easy was something
+# you had to finish the job to see. Nothing about the arithmetic was
+# wrong; the order of the work was.
+_BODY = SRC[SRC.index("export default function GreenBookCalibrator("):]
+# COMMENTS ARE NOT CODE, and this check is about the code: the comment
+# that explains why there are no pairs says the word "pairs". Five
+# checks in this session matched prose instead of code, two of them
+# prose that had just been written to describe the thing being
+# searched for.
+_CODE = "\n".join(ln for ln in _BODY.splitlines()
+                  if not ln.strip().startswith("//"))
+check("there is nothing to pair, anywhere in the component",
+      "pair" not in _CODE)
+check("the corners are laid out the moment the frame loads",
+      "if (!quad) resetQuad();" in _BODY)
+check("...so the book is over the green before anything is touched",
+      "const H = (quad && bookDims)" in _BODY)
+# A GREEN SEEN FROM BEHIND puts its far corners near the horizon and
+# sometimes past the edge of the picture, so a handle must be
+# draggable off the frame. That means measuring the pointer against
+# the FRAME's own box rather than whatever element it is over.
+check("a handle can be taken past the edge of the frame",
+      "const img = frameRef.current;" in
+      _BODY[_BODY.index("function frameXY("):])
+check("...and the overlay does not swallow the pointer",
+      'overflow: "hidden", pointerEvents: "none"' in _BODY)
+
+# ── THE CORNER ORDER, RUN ────────────────────────────────────────────
+#
+# THE ONE PLACE A 180° ERROR CAN STILL HIDE. The handles are labelled
+# by where they sit ON SCREEN, and the book on screen is turned, so
+# handle one must be the book pixel that the turn puts at the top
+# left. Get that mapping wrong and the fit is end-for-end: it measures
+# beautifully and reports every distance from the wrong end of the
+# green. Lifted and run, not restated.
+def _corners(turned, w, h):
+    import json
+    import subprocess
+    import tempfile
+    _b = SRC[SRC.index("  function bookCorners() {"):]
+    _b = _b[_b.index("{") + 1:_b.index("\n  }")]
+    with tempfile.TemporaryDirectory() as _td:
+        _m = Path(_td) / "c.mjs"
+        _m.write_text("export function bookCorners(turned, bookDims) {"
+                      + _b + "\n}\n")
+        _r = Path(_td) / "r.mjs"
+        _r.write_text(f"""
+import {{ bookCorners }} from "{_m}";
+console.log(JSON.stringify(bookCorners({json.dumps(bool(turned))},
+  {{ w: {w}, h: {h} }})));
+""")
+        return json.loads(subprocess.run(["node", str(_r)], check=True,
+                                         capture_output=True,
+                                         text=True).stdout)
+
+
+_W, _H = 1000.0, 800.0
+_turned = _corners(True, _W, _H)
+check("turned, the first handle is the page's far corner",
+      [(c["x"], c["y"]) for c in _turned],
+      [(_W, _H), (0.0, _H), (0.0, 0.0), (_W, 0.0)])
+# WHICH IS WHAT A 180° TURN DOES: the pixel drawn at the display's top
+# left is the one at the page's bottom right.
+_plain = _corners(False, _W, _H)
+check("unturned, it is the page's own top left",
+      [(c["x"], c["y"]) for c in _plain],
+      [(0.0, 0.0), (_W, 0.0), (_W, _H), (0.0, _H)])
+# AND IN FEET, which is what actually gets saved: the handle the
+# operator puts at the FRONT of the green must carry a front-of-green
+# coordinate. Front is -Y, because the page is drawn front-at-bottom.
+_f0 = to_feet(FPP, (_W, _H), (_turned[0]["x"], _turned[0]["y"]))
+check("...and that handle is at the front of the green in feet",
+      _f0[1] < 0)
+check("...on the right-hand side of it as the book is drawn",
+      _f0[0] > 0)
+_f3 = to_feet(FPP, (_W, _H), (_turned[3]["x"], _turned[3]["y"]))
+check("the handle opposite it is at the back",
+      _f3[1] > 0)
+
+print("the flag comes back through the same matrix")
+# NOT A SECOND MEASUREMENT. The operator clicks the flag on the frame
+# and the fit itself says where that is on the green, so the pin
+# cannot disagree with the calibration it is stored beside -- and if
+# the fit is wrong, the pin is wrong in exactly the same way, which is
+# visible, rather than wrong differently, which is not.
+check("the inverse is fitted from the same four correspondences",
+      "homographyFrom(corners.map((c, i) =>" in _BODY
+      and "({ from: quad[i], to: c })" in _BODY)
+_fwd = _homo([{"from": {"x": a, "y": b},
+               "to": {"x": _at(_TRUE, (a, b))[0], "y": _at(_TRUE, (a, b))[1]}}
+              for a, b in _src4], [{"x": 400, "y": 300}])
+_back = _homo([{"from": {"x": _at(_TRUE, (a, b))[0],
+                         "y": _at(_TRUE, (a, b))[1]},
+                "to": {"x": a, "y": b}} for a, b in _src4],
+              [_fwd["out"][0]])
+near("a frame point inverts to the book pixel it came from (x)",
+     _back["out"][0]["x"], 400.0, 1e-4)
+near("...and (y)", _back["out"][0]["y"], 300.0, 1e-4)
 
 print("it is reachable from where the distance is read")
 check("the rail opens it", "<GreenBookCalibrator" in WIZ)

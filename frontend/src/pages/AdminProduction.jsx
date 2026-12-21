@@ -26,9 +26,9 @@ import { Link } from "react-router-dom";
 // the place you find out a fit is wrong is the place you are
 // reading a distance off it -- not three pages away.
 import { GreenCalibrationModal } from "./AdminCamerasOld.jsx";
-// AND THE SAME JOB DONE OFF A YARDAGE BOOK: click the feature on
-// the drawing, click it on the frame, and the book's own scale
-// supplies the feet that were previously typed from memory.
+// AND THE SAME JOB DONE OFF A YARDAGE BOOK: drag the drawing of the
+// green onto the real one until the outlines agree, and the book's
+// own grid supplies the feet that were previously typed from memory.
 import GreenBookCalibrator from "../components/GreenBookCalibrator.jsx";
 import { VideoLightbox } from "../components/VideoLightbox.jsx";
 import { api } from "../api.js";
@@ -6833,7 +6833,7 @@ export function ClickToPlotModal({
                         setRestNote(e?.message || String(e));
                       }
                     }}
-                    title="Click the same features on a screenshot of the yardage book and on this frame; the book's scale supplies the feet.">
+                    title="Drag a screenshot of the yardage book onto this frame until its outline sits on the real green; the book's grid supplies the feet.">
               ⟐ calibrate from the yardage book
             </button>
           </PlotField>

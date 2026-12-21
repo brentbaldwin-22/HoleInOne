@@ -4,29 +4,39 @@
  * WHY THIS IS EXACT AND NOT A TRICK. A putting surface is a plane. The
  * book is an orthographic view of that plane with a printed scale; the
  * camera is an oblique view of the same plane. Two views of one plane
- * are related by a homography, so clicking the same feature in both
- * pictures is a correspondence in the strict sense -- the same thing
- * the old flow asked for, with the yardages read off a drawing instead
- * of remembered or paced.
+ * are related by a homography, and four corners are exactly what a
+ * homography needs -- so laying the book's outline over the real green
+ * is a correspondence in the strict sense, not an approximation of one.
  *
- * WHAT IT REPLACES. "Click a point, then type where it is in feet."
- * Typing is where the error came from: a mis-read yardage is invisible
- * afterwards, and on a four-point fit it is invisible for ever, since
- * the residual is zero whatever the numbers were. Clicking the book
- * puts the number and the picture in the same gesture.
+ * YOU DRAG THE BOOK ONTO THE GREEN. That is the whole interaction:
+ * four handles, moved until the printed outline sits on the real
+ * surface. Tilt, rotation, size and perspective are one thing to a
+ * homography, so there is nothing else to pick, pair, click or type.
+ *
+ * WHAT IT REPLACES, TWICE OVER. First, "click a point, then type where
+ * it is in feet" -- typing is where the error came from, and on a
+ * four-point fit a mis-read yardage is invisible for ever, since the
+ * residual is zero whatever the numbers were. Then, a version of this
+ * file that asked for four clicked PAIRS and only drew the overlay
+ * once it had them: the thing meant to make the job easy was something
+ * you had to finish the job to see.
+ *
+ * AND IT IS ITS OWN CHECK. Four points is an exact fit, so there is no
+ * residual to judge it by -- but the outline lying along the real
+ * green is a judgement about every point on the surface at once, which
+ * five agreeing clicks never were.
  *
  * THE BOOK IS A RULER, NOT A RECORD. It is read in the browser and
  * never uploaded: only the derived feet are saved, by the same
  * endpoint the typed flow uses. Nothing here can disagree with that
  * flow about what a calibration is, because it does not have its own.
  *
- * WHAT IT CANNOT DO. It does not find the correspondences itself.
- * Matching a smooth green across a sixty-degree change of viewpoint is
- * fragile, and when it fails it fails the way a bad fit fails --
- * confidently. A person deciding which bunker lip is which is slower
- * and right.
+ * WHAT IT CANNOT DO. It does not place the corners itself. Matching a
+ * smooth green across a sixty-degree change of viewpoint is fragile,
+ * and when it fails it fails the way a bad fit fails -- confidently. A
+ * person dragging an outline until it looks right is slower and right.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 
 // ── READING THE SCALE OFF THE GRID ──────────────────────────────────
@@ -224,188 +234,169 @@ function gridFeetPerPx(img) {
   };
 }
 
-// Where a click landed, in the NATIVE pixels of the image it landed
-// on. The homography is fitted in the camera's own coordinate space,
-// so a browser-scaled click would bake the display scale into the
-// matrix -- the same reason the typed flow does this.
-function nativeXY(e) {
-  const img = e.currentTarget;
-  const r = img.getBoundingClientRect();
-  return {
-    x: ((e.clientX - r.left) / r.width) * img.naturalWidth,
-    y: ((e.clientY - r.top) / r.height) * img.naturalHeight,
-  };
-}
-
-const Dot = ({ at, img, colour, label }) => (
-  <span style={{
-    position: "absolute",
-    left: `${(at.x / (img?.naturalWidth || 1)) * 100}%`,
-    top: `${(at.y / (img?.naturalHeight || 1)) * 100}%`,
-    transform: "translate(-50%,-50%)",
-    minWidth: 18, height: 18, padding: "0 4px", borderRadius: 9,
-    background: colour, color: "#fff", fontSize: 11, fontWeight: 700,
-    display: "flex", alignItems: "center", justifyContent: "center",
-    border: "2px solid #fff", pointerEvents: "none", whiteSpace: "nowrap",
-  }}>{label}</span>
-);
 
 export default function GreenBookCalibrator({
   adminPassword, cam, frameSrc, onClose, onSaved,
 }) {
   const [bookUrl, setBookUrl] = useState(null);
-  // THE SCALE, AS TWO CLICKS AND ONE NUMBER. Asking for feet-per-pixel
-  // would be asking the operator to do arithmetic on a drawing; asking
-  // which two marks they are pointing at, and how far apart those are,
-  // is reading a label off the page.
-  // WHAT THE GRID SAID, and the typed way out when it says nothing.
   const [grid, setGrid] = useState(null);
   const [manualPitch, setManualPitch] = useState("");
   // ── THE TWO PICTURES DISAGREE ABOUT WHICH WAY IS UP ──────────────
   //
   // ALWAYS, AND BY CONSTRUCTION. The book is drawn overhead with the
   // FRONT of the green at the bottom. The green camera sits BEHIND the
-  // green looking back down the hole, so the front of the green is at
-  // the TOP of its frame — and left and right are swapped with it.
-  // That is a 180° turn, every hole, every time.
-  //
-  // IT DOES NOT AFFECT THE FIT: a homography does not care how either
-  // picture was oriented, only that the pairs are the same points. It
-  // affects the OPERATOR, who has to find the same bunker lip in two
-  // pictures that are upside down to each other, and who will one day
-  // match the book's front edge to the frame's back edge and save a
-  // fit that measures beautifully and is wrong end to end. So the book
-  // is turned to agree with the camera by default, and the clicks are
-  // mapped back.
+  // green looking back down the hole, so the front is at the TOP of
+  // its frame and left and right go with it: a 180° turn, every hole.
+  // Turned, the same bunker is in the same corner of both pictures.
   const [turned, setTurned] = useState(true);
-  const [pairs, setPairs] = useState([]);      // {book:{x,y}, frame:{x,y}}
-  const [pending, setPending] = useState(null); // a book click awaiting its frame click
-  const [pinPair, setPinPair] = useState(null); // index of the pair that is the pin
-  // ── THE OVERLAY IS THE CHECK ─────────────────────────────────────
+  // ── WHERE THE BOOK'S FOUR CORNERS SIT ON THE FRAME ───────────────
   //
-  // Five clicked points agreeing says nothing about the rest of the
-  // green; the book's own outline lying along the real one says it
-  // everywhere at once. So once there are four pairs the book is
-  // warped onto the frame by the very matrix those pairs give, and
-  // the operator drags either end of any pair until the two outlines
-  // sit together.
+  // THIS IS THE WHOLE INTERACTION, and it is the only one. Four
+  // handles, dragged until the printed outline lies on the real green.
+  // Tilt, rotation, size and perspective are one thing to a
+  // homography, and four corners are exactly what a homography needs,
+  // so there is nothing else to pick, click, pair or type.
   //
-  // IT IS THE SAME TRANSFORM THAT GETS SAVED, not a preview of it.
-  // The pairs go to the backend and the backend fits them, so a
-  // picture that looks right cannot be a picture of a matrix nobody
-  // keeps.
-  const [overlay, setOverlay] = useState(0.55);
-  const [drag, setDrag] = useState(null);     // {i, side}
+  // IT REPLACES CLICKING PAIRS, which was the first version and had it
+  // backwards: the overlay only appeared once four pairs had been
+  // clicked, so the thing meant to make the job easy was something you
+  // had to finish the job to see.
+  const [quad, setQuad] = useState(null);     // 4 pts, frame pixels
+  const [drag, setDrag] = useState(null);     // index being moved
+  const [overlay, setOverlay] = useState(0.6);
+  const [pin, setPin] = useState(null);       // frame px of the flag
+  const [markPin, setMarkPin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [result, setResult] = useState(null);
   const bookRef = useRef(null);
   const frameRef = useRef(null);
+  // The frame's size ON SCREEN, which is not its size in pixels and
+  // changes with the window. The overlay is warped in frame pixels and
+  // then scaled by the ratio, so the ratio has to be live or the book
+  // slides off the green when the pane is resized.
+  const [disp, setDisp] = useState(null);
+
+  useEffect(() => {
+    function measure() {
+      const img = frameRef.current;
+      if (img?.clientWidth) setDisp({ w: img.clientWidth, h: img.clientHeight });
+    }
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [frameSrc]);
 
   const _mp = parseFloat(manualPitch);
-  // Feet per book pixel: the grid's, or a pitch typed in yards-per-
-  // square-side when there is no grid to read.
   const feetPerPx = grid ? grid.feetPerPx
     : (Number.isFinite(_mp) && _mp > 0 ? 3 / _mp : NaN);
   const scaleReady = Number.isFinite(feetPerPx) && feetPerPx > 0;
+
+  const bookDims = bookRef.current?.naturalWidth
+    ? { w: bookRef.current.naturalWidth, h: bookRef.current.naturalHeight }
+    : null;
+  const frameDims = frameRef.current?.naturalWidth
+    ? { w: frameRef.current.naturalWidth, h: frameRef.current.naturalHeight }
+    : null;
 
   // ── BOOK PIXELS TO FEET ──────────────────────────────────────────
   //
   // The grid is square with the page and the page is drawn overhead
   // with the front of the green at the bottom, so the book's own axes
-  // ARE the green's: +X to the right across it, +Y up the page from
-  // front to back. Nothing is clicked to establish that, because
-  // nothing about it varies.
-  //
-  // THE ORIGIN IS THE MIDDLE OF THE PAGE and is arbitrary on purpose.
-  // A homography needs the world points consistent with each other,
-  // not referred to any particular datum, and inventing a ceremony to
-  // choose one would be a click that changes no answer.
-  function toFeet(p, dims) {
-    if (!scaleReady || !dims) return null;
+  // ARE the green's: +X right across it, +Y up the page from front to
+  // back. The origin is the middle of the page and is arbitrary on
+  // purpose -- a homography needs its world points consistent with one
+  // another, not referred to any particular datum.
+  function toFeet(p) {
+    if (!scaleReady || !bookDims) return null;
     return {
-      X: +(((p.x - dims.w / 2) * feetPerPx)).toFixed(1),
-      Y: +(((dims.h / 2 - p.y) * feetPerPx)).toFixed(1),
+      X: +((p.x - bookDims.w / 2) * feetPerPx).toFixed(1),
+      Y: +((bookDims.h / 2 - p.y) * feetPerPx).toFixed(1),
     };
   }
 
-  // A CLICK ON A TURNED PICTURE IS A CLICK ON THE OTHER CORNER. The
-  // image is turned with CSS, so the browser hands back display
-  // coordinates; everything downstream works in true book pixels.
-  function bookXY(e) {
-    const p = nativeXY(e);
-    const img = e.currentTarget;
-    return turned
-      ? { x: img.naturalWidth - p.x, y: img.naturalHeight - p.y }
-      : p;
+  // The book's four corners in TRUE book pixels, in the order the
+  // handles are drawn -- which is the order AFTER the turn, so handle
+  // one is always the top left of what the operator is looking at.
+  function bookCorners() {
+    if (!bookDims) return [];
+    const { w, h } = bookDims;
+    const tl = { x: 0, y: 0 }, tr = { x: w, y: 0 };
+    const br = { x: w, y: h }, bl = { x: 0, y: h };
+    return turned ? [br, bl, tl, tr] : [tl, tr, br, bl];
   }
 
-  function onBookClick(e) {
-    if (drag) return;
-    setPending(bookXY(e));
+  // Lay the book down in the middle of the frame to start with. Not a
+  // guess at the answer -- somewhere to take hold of it.
+  function resetQuad() {
+    const d = frameRef.current;
+    if (!d?.naturalWidth) return;
+    const w = d.naturalWidth, h = d.naturalHeight;
+    const mx = w * 0.18, my = h * 0.22;
+    setQuad([{ x: mx, y: my }, { x: w - mx, y: my },
+             { x: w - mx, y: h - my }, { x: mx, y: h - my }]);
   }
 
-  // DRAGGING AN END MOVES THAT CORRESPONDENCE, and the overlay
-  // re-warps under the hand — which is the whole point of showing it:
-  // the operator is not aiming at a dot, they are sliding the printed
-  // outline onto the real one.
-  function onFrameDragMove(e) {
-    if (!drag || drag.side !== "frame") return;
-    e.preventDefault();
-    const pt = nativeXY(e);
-    setPairs((ps) => ps.map((q, j) => (j === drag.i ? { ...q, frame: pt } : q)));
-  }
-
-  function onBookDragMove(e) {
-    if (!drag || drag.side !== "book") return;
-    e.preventDefault();
-    const pt = bookXY(e);
-    setPairs((ps) => ps.map((q, j) => (j === drag.i ? { ...q, book: pt } : q)));
-  }
-
-  // Book pixels to frame pixels, from the pairs as they stand.
-  const H = pairs.length >= 4
-    ? homographyFrom(pairs.map((q) => ({ from: q.book, to: q.frame })))
+  const H = (quad && bookDims)
+    ? homographyFrom(bookCorners().map((c, i) => ({ from: c, to: quad[i] })))
     : null;
 
-  // The book's own size, for the origin. Read off the element rather
-  // than stored, because it is only ever needed once the image has
-  // loaded and that is the moment the ref has it.
-  const bookDims = bookRef.current
-    ? { w: bookRef.current.naturalWidth, h: bookRef.current.naturalHeight }
-    : null;
+  // A pointer anywhere in the pane, in FRAME pixels. Measured off the
+  // frame's own box, never off e.currentTarget, because a drag is
+  // handled on the pane and a handle can be dragged past the edge --
+  // off the frame is a real answer here, not a mistake.
+  function frameXY(e) {
+    const img = frameRef.current;
+    if (!img?.naturalWidth) return null;
+    const r = img.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) / r.width) * img.naturalWidth,
+      y: ((e.clientY - r.top) / r.height) * img.naturalHeight,
+    };
+  }
 
-  // A MARK IS KEPT IN TRUE BOOK PIXELS AND DRAWN ON A TURNED PICTURE,
-  // so it has to make the same journey the click made, backwards.
-  // Without this every dot lands in the opposite corner from the
-  // feature it marks -- which looks like the clicks being recorded
-  // wrongly, when they are perfectly correct and merely being shown
-  // upside down.
-  const onPage = (pt) => (turned && bookDims
-    ? { x: bookDims.w - pt.x, y: bookDims.h - pt.y }
-    : pt);
+  function onPaneMove(e) {
+    if (drag == null) return;
+    const pt = frameXY(e);
+    if (!pt) return;
+    e.preventDefault();
+    setQuad((q) => q.map((v, i) => (i === drag ? pt : v)));
+  }
 
   function onFrameClick(e) {
-    if (!pending) return;                 // the book is always clicked first
-    setPairs((ps) => [...ps, { book: pending, frame: nativeXY(e) }]);
-    setPending(null);
+    if (!markPin) return;
+    const pt = frameXY(e);
+    if (pt) { setPin(pt); setMarkPin(false); }
   }
 
   async function save() {
     setErr(null);
     setBusy(true);
     try {
-      const world = pairs.map((p) => {
-        const w = toFeet(p.book, bookDims);
+      const corners = bookCorners();
+      const world = corners.map((c) => {
+        const w = toFeet(c);
         return [w.X, w.Y];
       });
-      const image = pairs.map((p) => [Math.round(p.frame.x),
-                                      Math.round(p.frame.y)]);
-      const pin = pinPair != null
-        ? { image: image[pinPair], world: world[pinPair] }
-        : null;
+      const image = quad.map((p) => [Math.round(p.x), Math.round(p.y)]);
+      // THE FLAG COMES BACK THROUGH THE SAME MATRIX. The operator
+      // clicks it on the frame; where that lands on the green is the
+      // fit's own answer, so the pin cannot disagree with the
+      // calibration it is stored beside.
+      let pinOut = null;
+      if (pin) {
+        const Hi = homographyFrom(corners.map((c, i) =>
+          ({ from: quad[i], to: c })));
+        if (Hi) {
+          const w = toFeet(apply(Hi, pin));
+          if (w) {
+            pinOut = { image: [Math.round(pin.x), Math.round(pin.y)],
+                       world: [w.X, w.Y] };
+          }
+        }
+      }
       const r = await api.calibrateGreenCamera(adminPassword, cam.id, {
-        imagePoints: image, worldPoints: world, pin,
+        imagePoints: image, worldPoints: world, pin: pinOut,
       });
       setResult(r);
       onSaved?.(r);
@@ -416,9 +407,9 @@ export default function GreenBookCalibrator({
     }
   }
 
-  const step = !bookUrl ? "book"
-    : !scaleReady ? "scale"
-      : pending ? "frame" : "pairs";
+  const CORNER = ["front L", "front R", "back R", "back L"];
+  const pct = (v, n) => `${(v / n) * 100}%`;
+  const scale = (disp && frameDims) ? disp.w / frameDims.w : 1;
 
   return (
     <div style={{
@@ -426,26 +417,21 @@ export default function GreenBookCalibrator({
       display: "flex", alignItems: "flex-start", justifyContent: "center",
       padding: 20, overflow: "auto", zIndex: 90,
     }}>
-      <div className="card" style={{ maxWidth: 1400, width: "100%" }}>
+      <div className="card" style={{ maxWidth: 1500, width: "100%" }}>
         <div className="row" style={{ alignItems: "baseline", gap: 10 }}>
-          <b>⟐ Calibrate from the yardage book — green camera #{cam.id}</b>
+          <b>⟐ Lay the yardage book on the green — camera #{cam.id}</b>
           <button className="small ghost" style={{ marginLeft: "auto" }}
                   onClick={onClose}>Close</button>
         </div>
 
         <p className="small muted" style={{ marginTop: 6 }}>
-          {step === "book" && "Load a screenshot of the green's page. It "
-            + "is read here and never uploaded — only the feet it gives "
-            + "are saved."}
-          {step === "scale" && "No grid found in that picture, so the "
-            + "scale has to be typed: how many pixels is one square?"}
-          {step === "pairs" && "Click a feature on the BOOK, then the same "
-            + "feature on the CAMERA frame. Five or more, spread to the "
-            + "edges of the green."}
-          {step === "frame" && "Now the same feature on the camera frame."}
-          {step === "pairs" && pairs.length >= 4 && " The book is laid "
-            + "over the frame from here on — drag either end of any "
-            + "numbered pair until its outline sits on the real green."}
+          {!bookUrl
+            ? "Load a screenshot of the green's page. It is read here and "
+              + "never uploaded — only the feet it gives are saved."
+            : "Drag the four corner handles until the book's outline lies "
+              + "on the real green. Tilt, turn and stretch are one movement "
+              + "to it: get the outline right and everything inside it is "
+              + "right too."}
         </p>
 
         {!bookUrl && (
@@ -457,235 +443,164 @@ export default function GreenBookCalibrator({
         )}
 
         {bookUrl && (
-          <div className="row" style={{ gap: 12, alignItems: "flex-start",
+          <div className="row" style={{ gap: 14, alignItems: "flex-start",
                                         flexWrap: "wrap" }}>
-            <div style={{ flex: "1 1 420px", minWidth: 300 }}>
-              <div className="tiny upper muted">Yardage book</div>
-              <div style={{ position: "relative", display: "inline-block",
-                            maxWidth: "100%" }}>
-                <img ref={bookRef} src={bookUrl} alt="yardage book"
-                     onClick={onBookClick}
-                     onPointerMove={onBookDragMove}
-                     onPointerUp={() => setDrag(null)}
-                     onLoad={(e) => {
-                       try { setGrid(gridFeetPerPx(e.currentTarget)); }
-                       catch { setGrid(null); }
-                     }}
-                     style={{ maxWidth: "100%", cursor: "crosshair",
-                              display: "block",
-                              transform: turned ? "rotate(180deg)" : "none" }} />
-                {pairs.map((p, i) => {
-                  const at = onPage(p.book);
-                  return (
-                    <span key={`bp${i}`}
-                          onPointerDown={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDrag({ i, side: "book" });
-                          }}
-                          style={{
-                            position: "absolute",
-                            left: `${(at.x / (bookRef.current?.naturalWidth || 1)) * 100}%`,
-                            top: `${(at.y / (bookRef.current?.naturalHeight || 1)) * 100}%`,
-                            transform: "translate(-50%,-50%)",
-                            minWidth: 18, height: 18, padding: "0 4px",
-                            borderRadius: 9, cursor: "grab",
-                            background: i === pinPair ? "rgba(239,68,68,0.9)"
-                                                      : "rgba(34,197,94,0.9)",
-                            color: "#fff", fontSize: 11, fontWeight: 700,
-                            display: "flex", alignItems: "center",
-                            justifyContent: "center",
-                            border: "2px solid #fff", touchAction: "none",
-                          }}>{i + 1}</span>
-                  );
-                })}
-                {pending && (
-                  <Dot at={onPage(pending)} img={bookRef.current}
-                       colour="rgba(250,204,21,0.95)" label="?" />
-                )}
+            {/* THE FRAME IS THE WHOLE JOB NOW. The book beside it is a
+                reference to glance at, not half the work. */}
+            <div style={{ flex: "3 1 640px", minWidth: 380 }}>
+              <div className="tiny upper muted">
+                Camera frame — drag the corners
               </div>
-            </div>
-
-            <div style={{ flex: "1 1 420px", minWidth: 300 }}>
-              <div className="tiny upper muted">Camera frame</div>
               <div style={{ position: "relative", display: "inline-block",
-                            maxWidth: "100%" }}>
+                            maxWidth: "100%", padding: 46, margin: -46 }}
+                   onPointerMove={onPaneMove}
+                   onPointerUp={() => setDrag(null)}
+                   onPointerLeave={() => setDrag(null)}>
                 <img ref={frameRef} src={frameSrc} alt="green camera frame"
                      onClick={onFrameClick}
-                     onPointerMove={onFrameDragMove}
-                     onPointerUp={() => setDrag(null)}
+                     onLoad={(e) => {
+                       setDisp({ w: e.currentTarget.clientWidth,
+                                 h: e.currentTarget.clientHeight });
+                       if (!quad) resetQuad();
+                     }}
                      style={{ maxWidth: "100%", display: "block",
-                              cursor: pending ? "crosshair" : "default" }} />
-                {/* ── THE BOOK, LAID ON THE GREEN ──────────────────
-                    Warped by the pairs' own matrix, clipped to the
-                    frame, and under the handles so they stay
-                    grabbable. `transform-origin` at the top left
-                    because the matrix is in image pixels and any
-                    other origin would add a translation nobody asked
-                    for. Pointer events off: this is something to look
-                    through, not at. */}
-                {H && bookUrl && overlay > 0 && (
-                  <div style={{
-                    position: "absolute", inset: 0, overflow: "hidden",
-                    pointerEvents: "none",
-                  }}>
+                              cursor: markPin ? "crosshair" : "default" }} />
+                {/* Clipped to the picture: the book may hang over the
+                    edge mid-drag and the pane must not grow. */}
+                <div style={{ position: "absolute", inset: 46,
+                              overflow: "hidden", pointerEvents: "none" }}>
+                  {H && overlay > 0 && bookDims && (
                     <img src={bookUrl} alt=""
                          style={{
                            position: "absolute", left: 0, top: 0,
-                           width: `${bookDims?.w || 0}px`,
-                           height: `${bookDims?.h || 0}px`,
+                           width: `${bookDims.w}px`,
+                           height: `${bookDims.h}px`,
+                           maxWidth: "none",
                            transformOrigin: "0 0",
-                           transform: `scale(${
-                             (frameRef.current?.clientWidth || 1)
-                             / (frameRef.current?.naturalWidth || 1)
-                           }) ${cssMatrix(H)}`,
+                           transform: `scale(${scale}) ${cssMatrix(H)}`,
                            opacity: overlay,
                            mixBlendMode: "screen",
                          }} />
-                  </div>
-                )}
-                {pairs.map((p, i) => (
-                  <span key={`fp${i}`}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setDrag({ i, side: "frame" });
-                        }}
-                        style={{
-                          position: "absolute",
-                          left: `${(p.frame.x / (frameRef.current?.naturalWidth || 1)) * 100}%`,
-                          top: `${(p.frame.y / (frameRef.current?.naturalHeight || 1)) * 100}%`,
-                          transform: "translate(-50%,-50%)",
-                          minWidth: 18, height: 18, padding: "0 4px",
-                          borderRadius: 9, cursor: "grab",
-                          background: i === pinPair ? "rgba(239,68,68,0.9)"
-                                                    : "rgba(34,197,94,0.9)",
-                          color: "#fff", fontSize: 11, fontWeight: 700,
-                          display: "flex", alignItems: "center",
-                          justifyContent: "center", border: "2px solid #fff",
-                          touchAction: "none",
-                        }}>{i + 1}</span>
-                ))}
+                  )}
+                </div>
+                {/* Handles sit outside that clip so they can be taken
+                    past the edge of the frame, which is where a green
+                    seen from behind puts its far corners. */}
+                <div style={{ position: "absolute", inset: 46,
+                              pointerEvents: "none" }}>
+                  {quad && frameDims && quad.map((pt, i) => (
+                    <span key={i}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDrag(i);
+                          }}
+                          style={{
+                            position: "absolute",
+                            left: pct(pt.x, frameDims.w),
+                            top: pct(pt.y, frameDims.h),
+                            transform: "translate(-50%,-50%)",
+                            padding: "2px 7px", borderRadius: 11,
+                            background: drag === i ? "#2563eb"
+                                                   : "rgba(37,99,235,0.85)",
+                            color: "#fff", fontSize: 11, fontWeight: 700,
+                            border: "2px solid #fff", cursor: "grab",
+                            whiteSpace: "nowrap", touchAction: "none",
+                            pointerEvents: "auto", userSelect: "none",
+                            boxShadow: "0 0 6px rgba(0,0,0,0.6)",
+                          }}>{CORNER[i]}</span>
+                  ))}
+                  {pin && frameDims && (
+                    <span style={{
+                      position: "absolute",
+                      left: pct(pin.x, frameDims.w),
+                      top: pct(pin.y, frameDims.h),
+                      transform: "translate(-50%,-50%)",
+                      width: 14, height: 14, borderRadius: "50%",
+                      background: "#ef4444", border: "2px solid #fff",
+                    }} />
+                  )}
+                </div>
               </div>
+            </div>
+
+            <div style={{ flex: "1 1 230px", minWidth: 200 }}>
+              <div className="tiny upper muted">The book</div>
+              <img ref={bookRef} src={bookUrl} alt="yardage book"
+                   onLoad={(e) => {
+                     try { setGrid(gridFeetPerPx(e.currentTarget)); }
+                     catch { setGrid(null); }
+                   }}
+                   style={{ maxWidth: "100%", display: "block",
+                            transform: turned ? "rotate(180deg)" : "none" }} />
             </div>
           </div>
         )}
 
         {bookUrl && (
-          <div className="row" style={{ gap: 10, marginTop: 8,
-                                        alignItems: "baseline",
+          <div className="row" style={{ gap: 12, marginTop: 10,
+                                        alignItems: "center",
                                         flexWrap: "wrap" }}>
             {grid ? (
               <span className="small" style={{ color: "#3ee37a" }}>
                 ⊞ grid found: {grid.pitchPx} px per square = 1 yard
-                <span className="muted">
-                  {" "}— so {(1 / grid.feetPerPx).toFixed(1)} px per foot
-                </span>
               </span>
             ) : (
               <>
                 <span className="small" style={{ color: "#fbbf24" }}>
-                  no grid found in this picture
+                  no grid found
                 </span>
                 <span className="small">one square is</span>
                 <input className="small" style={{ width: 80 }}
                        inputMode="decimal" placeholder="px"
                        value={manualPitch}
                        onChange={(e) => setManualPitch(e.target.value)} />
-                <span className="small">px across</span>
+                <span className="small">px</span>
               </>
             )}
-            <label className="small" style={{ marginLeft: "auto" }}>
+            <label className="small">
+              overlay{" "}
+              <input type="range" min="0" max="0.95" step="0.05"
+                     value={overlay} style={{ verticalAlign: "middle" }}
+                     onChange={(e) => setOverlay(parseFloat(e.target.value))} />
+            </label>
+            <label className="small">
               <input type="checkbox" checked={turned}
                      onChange={(e) => setTurned(e.target.checked)} />
-              {" "}turn the book to match the camera
+              {" "}turned to match the camera
             </label>
-            {H && (
-              <label className="small">
-                overlay{" "}
-                <input type="range" min="0" max="0.95" step="0.05"
-                       value={overlay} style={{ verticalAlign: "middle" }}
-                       onChange={(e) => setOverlay(parseFloat(e.target.value))} />
-              </label>
-            )}
+            <button className="ghost small" style={{ width: "auto" }}
+                    onClick={resetQuad}>start the corners again</button>
+            <button type="button"
+                    className={markPin ? "small" : "ghost small"}
+                    style={{ width: "auto" }}
+                    onClick={() => setMarkPin((v) => !v)}>
+              {markPin ? "click the flag on the frame"
+                       : (pin ? "⚑ move the flag" : "⚑ mark the flag")}
+            </button>
           </div>
-        )}
-        {bookUrl && (
-          <div className="tiny muted" style={{ marginTop: 2 }}>
-            The book is drawn from above with the front of the green at
-            the bottom; the camera is behind the green, so its front is
-            at the top. Turned, the two agree — the same bunker is in
-            the same corner of both pictures.
-          </div>
-        )}
-
-        {pairs.length > 0 && (
-          <table className="small" style={{ width: "100%", marginTop: 10 }}>
-            <thead><tr>
-              <th>#</th><th>book → feet</th><th>frame px</th>
-              <th>pin</th><th /></tr></thead>
-            <tbody>
-              {pairs.map((p, i) => {
-                const w = toFeet(p.book, bookDims);
-                return (
-                  <tr key={i}>
-                    <td>{i + 1}</td>
-                    <td>{w ? `x ${w.X} · y ${w.Y}` : "—"}</td>
-                    <td>{Math.round(p.frame.x)}, {Math.round(p.frame.y)}</td>
-                    <td>
-                      <input type="radio" name="pinpair"
-                             checked={pinPair === i}
-                             onChange={() => setPinPair(i)} />
-                    </td>
-                    <td>
-                      <button className="ghost small" style={{ width: "auto" }}
-                              onClick={() => {
-                                setPairs((ps) => ps.filter((_, j) => j !== i));
-                                setPinPair((v) => (v === i ? null
-                                  : (v != null && v > i ? v - 1 : v)));
-                              }}>✕</button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
         )}
 
         {err && <div className="card err-text small"
                      style={{ marginTop: 8 }}>{err}</div>}
         {result && (
           <div className="card small" style={{ marginTop: 8 }}>
-            Saved.{" "}
-            {result?.calibration?.rms_error_ft != null
-              ? `Fit residual ${result.calibration.rms_error_ft} ft — `
-                + "under about 3 ft is what a green-side mount gives."
-              : "Four points: exact fit, so there is no residual to "
-                + "judge it by. Add a fifth and save again."}
+            Saved. Four corners is an exact fit, so there is no residual to
+            judge it by — the outline lying on the green is the check, and
+            it checks the whole surface rather than four points.
           </div>
         )}
 
         <div className="row" style={{ gap: 8, marginTop: 10 }}>
           <button style={{ width: "auto" }}
-                  disabled={!scaleReady || pairs.length < 4 || busy}
+                  disabled={!scaleReady || !H || busy}
                   onClick={save}>
-            {busy ? "Saving…" : `Save calibration (${pairs.length} points)`}
+            {busy ? "Saving…" : "Save this calibration"}
           </button>
-          {/* FIVE IS WHERE THE FIT GETS AN OPINION OF ITSELF. Four is
-              eight equations and eight unknowns: it passes through the
-              points exactly however wrong they are. */}
-          {pairs.length === 4 && (
+          {bookUrl && !scaleReady && (
             <span className="tiny" style={{ color: "#fbbf24" }}>
-              four points fit exactly and cannot be checked — one more
-              and the fit reports its own error
+              no scale yet — the grid was not found and none was typed
             </span>
-          )}
-          {pairs.length > 0 && (
-            <button className="ghost small" style={{ width: "auto" }}
-                    onClick={() => { setPairs([]); setPinPair(null);
-                                     setPending(null); }}>
-              clear points
-            </button>
           )}
         </div>
       </div>
