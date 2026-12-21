@@ -369,16 +369,19 @@ def _place(calls):
     import json
     import subprocess
     import tempfile
-    _src = SRC[SRC.index("const VIEW_D = 3;"):
+    _src = SRC[SRC.index("const TILT_D ="):
                SRC.index("// One control: a name")]
     with tempfile.TemporaryDirectory() as _td:
         _m = Path(_td) / "p.mjs"
-        _m.write_text(_src + "\nexport { quadFrom, paramsFromQuad };\n")
+        _m.write_text(_src
+                      + "\nexport { quadFrom, paramsFromQuad, foreshorten };\n")
         _r = Path(_td) / "r.mjs"
         _r.write_text(f"""
 import {{ quadFrom, paramsFromQuad }} from "{_m}";
+import {{ foreshorten }} from "{_m}";
 const out = {json.dumps(calls)}.map(([fn, p, a]) =>
-  fn === "quad" ? quadFrom(p, a) : paramsFromQuad(p, a));
+  fn === "quad" ? quadFrom(p, a)
+  : fn === "short" ? foreshorten(p, a) : paramsFromQuad(p, a));
 console.log(JSON.stringify(out));
 """)
         return json.loads(subprocess.run(["node", str(_r)], check=True,
@@ -417,13 +420,40 @@ near("...and its size", _edge(_qs, 0, 1) - _edge(_q, 0, 1), 0.0, 1e-9)
 _t = _place([["quad", {"cx": 500, "cy": 400, "s": 300, "rot": 0,
                        "tilt": 0.5}, ASPECT]])[0]
 check("tilting shortens the far edge", _edge(_t, 0, 1) < _edge(_t, 3, 2))
-check("...and leaves the near edge where it was",
-      abs(_edge(_t, 3, 2) - _edge(_q, 3, 2)) < 1e-9, False)
-# The near edge grows, because tilting brings it toward the viewer --
-# that IS perspective, and a model that held it fixed would be the
-# squash.
-check("...by bringing it closer, not by holding it still",
-      _edge(_t, 3, 2) > _edge(_q, 0, 1))
+# AND THE PAGE DOES NOT RUN AWAY WHILE YOU TILT IT. Perspective
+# makes the near edge grow as the page swings toward the eye;
+# unnormalised, winding the tilt up threw the page across the screen
+# and the operator chased it with the size control. The outline is
+# scaled back onto its near edge, so tilt changes the shape and
+# nothing else.
+_t0 = _place([["quad", {"cx": 500, "cy": 400, "s": 300, "rot": 0,
+                        "tilt": 0}, ASPECT]])[0]
+near("tilting does not also resize the page",
+     _edge(_t, 3, 2) - _edge(_t0, 3, 2), 0.0, 1e-9)
+
+print("the tilt reaches far enough to be useful")
+# "i need to be able to tilt even more than this." It could not: the
+# eye was fixed three page-widths away, which is nearly orthographic,
+# so at the end of the slider the far edge was still over half the
+# near one -- nothing like a camera on a post looking across a green.
+# Pinned to the page's own half-height instead, the far edge reaches
+# about a ninth.
+_r_end = _place([["short", 1.48, ASPECT]])[0]
+check("at the end of the travel the far edge is under a fifth",
+      _r_end < 0.2)
+check("...and square-on is still square-on",
+      _place([["short", 0.0, ASPECT]])[0], 1.0)
+# THE SLIDER IS NOT THE ANGLE. Most of the foreshortening arrives in
+# the first thirty degrees, so an angle slider wastes two thirds of
+# its travel and still does not reach. Sliding in the sine spreads it.
+_mid = _place([["short", math.asin(0.5), ASPECT]])[0]
+check("half-way along the bar is half-way through the effect",
+      0.3 < _mid < 0.55)
+check("...and the control really does run in the sine",
+      "value={Math.sin(params.tilt)}" in SRC
+      and "tilt: Math.asin(v)" in SRC)
+check("...reported as what it does, not as an angle",
+      "far edge {Math.round(foreshorten(params.tilt, aspect) * 100)}%" in SRC)
 
 print("going back to the controls does not move the calibration")
 # AN OUTLINE DRAGGED CORNER BY CORNER may be one the controls can
@@ -460,6 +490,38 @@ check("a hand-moved corner is announced, not silent",
       "a corner has been moved by hand" in SRC)
 check("...and is not saved as though the controls described it",
       "params: freeQuad ? null : params," in SRC)
+
+print("dragging the page moves it")
+# WHY IT DID NOT. An <img> starts a native HTML5 drag on pointerdown
+# -- the ghost-image kind, for dropping pictures into other windows --
+# and the browser cancels the pointer stream when it does. pointerdown
+# arrived; not one pointermove ever followed. Nothing in the handlers
+# was wrong, which is exactly why it read as the controls being dead,
+# and why the attribute that prevents it is worth a check of its own:
+# it looks like decoration and it is the whole mechanism.
+_IMG = SRC[SRC.index('<img ref={frameRef}'):]
+_IMG = _IMG[:_IMG.index("/>")]
+check("the frame image cannot start a native drag",
+      "draggable={false}" in _IMG)
+check("...and the page image cannot either",
+      'src={bookUrl} alt="" draggable={false}' in SRC)
+_START = SRC[SRC.index("  function startMove(e)"):]
+_START = _START[:_START.index("\n  }")]
+check("a drag that outruns the pointer keeps hold of it",
+      "setPointerCapture(e.pointerId)" in _START)
+check("...and the browser's own gesture is called off",
+      "e.preventDefault();" in _START)
+# AND THE SLIDERS REACH OFF THE PICTURE. The page's centre is not
+# always on screen -- a strongly tilted page hangs off the edge -- so
+# a range that stopped at the frame's own width could not place it.
+check("the move sliders reach beyond the frame",
+      "min={-(frameDims?.w || 1920) * 0.5}" in SRC
+      and "max={(frameDims?.w || 1920) * 1.5}" in SRC)
+# THE FAR CORNERS GO A LONG WAY OUT under a strong tilt, and drawn
+# where they really are they landed on top of the sliders halfway
+# down the dialog.
+check("off-picture corner chips are held at the edge",
+      "Math.max(-20, Math.min(frameDims.w + 20, pt.x))" in SRC)
 
 print("the two pictures are turned to agree with each other")
 # ALWAYS, AND BY CONSTRUCTION. The book is overhead with the front of

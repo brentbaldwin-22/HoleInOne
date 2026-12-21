@@ -273,11 +273,29 @@ function gridFeetPerPx(img) {
 //
 // The page lies in its own plane with half-width 1 and half-height
 // equal to its aspect, centred on the origin, y up.
-const VIEW_D = 3;
+//
+// ── HOW FAR AWAY THE EYE IS, and why it is not a round number ──────
+//
+// The viewing distance sets how much perspective a given tilt buys.
+// Fixed at three page-widths it was far too far away: at the slider's
+// end the far edge was still half the length of the near one, which
+// is nothing like a camera on a post looking across a green -- "i
+// need to be able to tilt even more than this." Pinned instead to
+// the page's own half-height, a touch beyond it, the whole range is
+// usable and the far edge can reach about a ninth of the near. A
+// touch BEYOND is what keeps it finite: at exactly the half-height
+// the near edge would pass through the eye.
+const TILT_D = 1.25;
 
 function quadFrom(p, aspect) {
   const a = 1, b = aspect;
   const sf = Math.sin(p.tilt), cf = Math.cos(p.tilt);
+  const D = TILT_D * b;
+  const kAt = (v) => D / (D + v * sf);
+  // NORMALISED ON THE NEAR EDGE, so tilting does not also resize.
+  // Without this, winding the tilt up blows the page across the
+  // screen and the operator chases it with the size control.
+  const kn = Math.max(kAt(b), kAt(-b));
   const ct = Math.cos(p.rot), st = Math.sin(p.rot);
   // Display order: top-left, top-right, bottom-right, bottom-left.
   const pts = [[-a, b], [a, b], [a, -b], [-a, -b]];
@@ -287,13 +305,22 @@ function quadFrom(p, aspect) {
     // the far edge shortens by exactly as much as distance says it
     // should. A linear "squash the top" fake would put the middle
     // gridlines in the wrong place while the corners looked right.
-    const vz = v * sf, vy = v * cf;
-    const k = VIEW_D / (VIEW_D + vz);
-    const X = u * k, Y = vy * k;
+    const k = kAt(v) / kn;
+    const X = u * k, Y = v * cf * k;
     // Screen y runs down, so the rotated Y is subtracted.
     return { x: p.cx + p.s * (X * ct - Y * st),
              y: p.cy - p.s * (X * st + Y * ct) };
   });
+}
+
+// How short the far edge is against the near one, which is the thing
+// the tilt control actually does and the only honest way to report
+// it: the angle depends on a viewing distance nobody chose.
+function foreshorten(tilt, aspect) {
+  const q = quadFrom({ cx: 0, cy: 0, s: 1, rot: 0, tilt }, aspect);
+  const e = (i, j) => Math.hypot(q[j].x - q[i].x, q[j].y - q[i].y);
+  const top = e(0, 1), bot = e(3, 2);
+  return top <= bot ? top / bot : bot / top;
 }
 
 // The controls that best reproduce an outline somebody dragged corner
@@ -306,16 +333,22 @@ function paramsFromQuad(q, aspect) {
   const d = (i, j) => Math.hypot(q[j].x - q[i].x, q[j].y - q[i].y);
   const Lb = d(3, 2), Lt = d(0, 1);
   if (!(Lb > 1) || !(Lt > 0)) return null;
-  // Spin comes off the near (bottom) edge, which perspective leaves
-  // longest and therefore measures most accurately.
+  // Spin comes off the bottom edge, which is the one the page's own
+  // orientation is defined against.
   const rot = Math.atan2(-(q[2].y - q[3].y), q[2].x - q[3].x);
-  // r = top/bottom = (D - b sinφ)/(D + b sinφ)
-  const r = Math.max(0.05, Math.min(1 / 0.05, Lt / Lb));
-  let sf = (VIEW_D * (1 - r)) / (aspect * (1 + r));
-  sf = Math.max(-0.95, Math.min(0.95, sf));
+  // r = top/bottom = (D - b sinφ)/(D + b sinφ), with D = TILT_D·b, so
+  // the half-height cancels and the tilt follows from the ratio alone.
+  const r = Math.max(1e-4, Lt / Lb);
+  let sf = (TILT_D * (1 - r)) / (1 + r);
+  sf = Math.max(-0.9999, Math.min(0.9999, sf));
   const tilt = Math.asin(sf);
-  const kb = VIEW_D / (VIEW_D - aspect * sf);
-  const s = Lb / (2 * kb);
+  // Size from the same outline at unit scale, rather than by
+  // re-deriving the projection by hand -- one definition of the
+  // placement, used forwards and backwards.
+  const unit = quadFrom({ cx: 0, cy: 0, s: 1, rot, tilt }, aspect);
+  const ub = Math.hypot(unit[2].x - unit[3].x, unit[2].y - unit[3].y);
+  if (!(ub > 1e-9)) return null;
+  const s = Lb / ub;
   // Translation last, as the shift that best lines the two outlines
   // up -- a least-squares fit once everything else is fixed.
   const base = quadFrom({ cx: 0, cy: 0, s, rot, tilt }, aspect);
@@ -580,12 +613,23 @@ export default function GreenBookCalibrator({
     if (markPin || !params || freeQuad) return;
     const pt = frameXY(e);
     if (!pt) return;
+    // Capture, so a quick drag that outruns the pointer and leaves
+    // the picture keeps moving the page instead of stopping dead at
+    // the edge.
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* old browser */ }
     setMoveFrom({ x: pt.x, y: pt.y, cx: params.cx, cy: params.cy });
     setDrag("move");
   }
 
   const bump = (k, by, lo, hi) => setParams(
     (v) => (v ? { ...v, [k]: Math.max(lo, Math.min(hi, v[k] + by)) } : v));
+  // Nudged in the same sine the slider runs in, so one press is the
+  // same amount of tilt wherever the slider happens to be.
+  const bumpTilt = (by) => setParams((v) => (v ? {
+    ...v,
+    tilt: Math.asin(Math.max(-0.9999, Math.min(0.9999, Math.sin(v.tilt) + by))),
+  } : v));
 
   function onFrameClick(e) {
     if (!markPin) return;
@@ -745,7 +789,16 @@ export default function GreenBookCalibrator({
                    onPointerMove={onPaneMove}
                    onPointerUp={() => setDrag(null)}
                    onPointerLeave={() => setDrag(null)}>
+                {/* draggable={false} IS THE WHOLE REASON DRAGGING
+                    WORKS. An <img> starts a native HTML5 drag on
+                    pointerdown -- the ghost-image kind, for dropping
+                    pictures into other windows -- and the browser
+                    cancels the pointer stream when it does, so
+                    pointerdown arrived and not one pointermove ever
+                    followed. Nothing in the handlers was wrong, which
+                    is why it read as the controls being dead. */}
                 <img ref={frameRef} src={frameSrc} alt="green camera frame"
+                     draggable={false}
                      onClick={onFrameClick}
                      onPointerDown={startMove}
                      onLoad={(e) => {
@@ -762,7 +815,7 @@ export default function GreenBookCalibrator({
                 <div style={{ position: "absolute", inset: 46,
                               overflow: "hidden", pointerEvents: "none" }}>
                   {H && overlay > 0 && bookDims && (
-                    <img src={bookUrl} alt=""
+                    <img src={bookUrl} alt="" draggable={false}
                          style={{
                            position: "absolute", left: 0, top: 0,
                            width: `${bookDims.w}px`,
@@ -771,7 +824,13 @@ export default function GreenBookCalibrator({
                            transformOrigin: "0 0",
                            transform: `scale(${scale}) ${cssMatrix(H)}`,
                            opacity: overlay,
-                           mixBlendMode: "screen",
+                           // PLAIN OPACITY, not a blend mode. "screen"
+                           // over a 2000 px page under a 3D matrix
+                           // left rectangular patches of the overlay
+                           // unpainted -- the compositor tiling a
+                           // layer it could not keep whole -- which
+                           // reads as a hole in the green.
+                           willChange: "transform",
                          }} />
                   )}
                 </div>
@@ -780,8 +839,24 @@ export default function GreenBookCalibrator({
                     seen from behind puts its far corners. */}
                 <div style={{ position: "absolute", inset: 46,
                               pointerEvents: "none" }}>
-                  {quad && frameDims && quad.map((pt, i) => (
+                  {quad && frameDims && quad.map((pt, i) => {
+                    // ── TETHERED TO THE PICTURE ───────────────────
+                    //
+                    // A strong tilt throws the far corners a long way
+                    // out -- that is what perspective does -- and
+                    // drawn where they really are they landed on top
+                    // of the sliders halfway down the dialog. Held
+                    // just outside the frame instead, and coloured
+                    // differently so it is plain the real corner is
+                    // further out than the chip.
+                    const out = pt.x < -20 || pt.y < -20
+                      || pt.x > frameDims.w + 20 || pt.y > frameDims.h + 20;
+                    const cx = Math.max(-20, Math.min(frameDims.w + 20, pt.x));
+                    const cy = Math.max(-20, Math.min(frameDims.h + 20, pt.y));
+                    return (
                     <span key={i}
+                          title={out ? "this corner is off the picture — "
+                                     + "the chip is held at the edge" : undefined}
                           onPointerDown={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -789,19 +864,20 @@ export default function GreenBookCalibrator({
                           }}
                           style={{
                             position: "absolute",
-                            left: pct(pt.x, frameDims.w),
-                            top: pct(pt.y, frameDims.h),
+                            left: pct(cx, frameDims.w),
+                            top: pct(cy, frameDims.h),
                             transform: "translate(-50%,-50%)",
                             padding: "2px 7px", borderRadius: 11,
                             background: drag === i ? "#2563eb"
-                                                   : "rgba(37,99,235,0.85)",
+                              : (out ? "rgba(100,116,139,0.85)"
+                                     : "rgba(37,99,235,0.85)"),
                             color: "#fff", fontSize: 11, fontWeight: 700,
                             border: "2px solid #fff", cursor: "grab",
                             whiteSpace: "nowrap", touchAction: "none",
                             pointerEvents: "auto", userSelect: "none",
                             boxShadow: "0 0 6px rgba(0,0,0,0.6)",
-                          }}>{CORNER[i]}</span>
-                  ))}
+                          }}>{CORNER[i]}</span>);
+                  })}
                   {pin && frameDims && (
                     <span style={{
                       position: "absolute",
@@ -843,7 +919,8 @@ export default function GreenBookCalibrator({
             <Ctl label="across" onLess={() => bump("cx", -8, -1e5, 1e5)}
                  onMore={() => bump("cx", 8, -1e5, 1e5)}
                  lessTip="left" moreTip="right"
-                 value={params.cx} min={0} max={frameDims?.w || 1920}
+                 value={params.cx} min={-(frameDims?.w || 1920) * 0.5}
+                 max={(frameDims?.w || 1920) * 1.5}
                  step={1} onChange={(v) => setParams((q) => ({ ...q, cx: v }))}
                  extra={
                    <span className="tiny muted">
@@ -852,7 +929,8 @@ export default function GreenBookCalibrator({
             <Ctl label="up/down" onLess={() => bump("cy", -8, -1e5, 1e5)}
                  onMore={() => bump("cy", 8, -1e5, 1e5)}
                  lessTip="up" moreTip="down"
-                 value={params.cy} min={0} max={frameDims?.h || 1080}
+                 value={params.cy} min={-(frameDims?.h || 1080) * 0.5}
+                 max={(frameDims?.h || 1080) * 1.5}
                  step={1} onChange={(v) => setParams((q) => ({ ...q, cy: v }))} />
             <Ctl label="size" onLess={() => bump("s", -8, 10, 1e5)}
                  onMore={() => bump("s", 8, 10, 1e5)}
@@ -871,13 +949,24 @@ export default function GreenBookCalibrator({
                 the gridlines bunch up toward the far edge the way the
                 real ones do. Square-on is 0; the far edge shortens as
                 it goes up. */}
-            <Ctl label="tilt" onLess={() => bump("tilt", -0.0087, -1.2, 1.2)}
-                 onMore={() => bump("tilt", 0.0087, -1.2, 1.2)}
-                 lessTip="lay it flatter" moreTip="tip it away"
-                 value={params.tilt} min={-1.2} max={1.2} step={0.002}
-                 onChange={(v) => setParams((q) => ({ ...q, tilt: v }))}
+            {/* ── THE SLIDER IS NOT THE ANGLE ───────────────────
+                Angle is the wrong handle to give somebody. Most of
+                the foreshortening arrives in the first thirty
+                degrees and the rest of the sweep does almost
+                nothing, so two thirds of the travel was wasted and
+                the end of it still was not enough. Sliding in the
+                SINE spreads the effect evenly across the bar, and
+                the readout says the thing being adjusted: how short
+                the far edge is against the near one. */}
+            <Ctl label="tilt" onLess={() => bumpTilt(-0.01)}
+                 onMore={() => bumpTilt(0.01)}
+                 lessTip="lay it flatter" moreTip="tip it further away"
+                 value={Math.sin(params.tilt)} min={-0.9999} max={0.9999}
+                 step={0.001}
+                 onChange={(v) => setParams((q) => ({ ...q, tilt: Math.asin(v) }))}
                  extra={<span className="tiny muted">
-                   {(params.tilt * 180 / Math.PI).toFixed(1)}°</span>} />
+                   far edge {Math.round(foreshorten(params.tilt, aspect) * 100)}%
+                   {" of near"}</span>} />
           </div>
         )}
 
