@@ -287,6 +287,14 @@ function gridFeetPerPx(img) {
 // the near edge would pass through the eye.
 const TILT_D = 1.25;
 
+// How small and how large the page may be drawn, as the half-width of
+// its near edge in camera pixels. The upper end is deliberately far
+// past the size of any frame: tilted hard, the page shows only a
+// sliver of itself across the picture, so matching a green can want
+// it several times wider than the picture is.
+const SIZE_MIN = 20;
+const SIZE_MAX = 200000;
+
 function quadFrom(p, aspect) {
   const a = 1, b = aspect;
   const sf = Math.sin(p.tilt), cf = Math.cos(p.tilt);
@@ -622,6 +630,8 @@ export default function GreenBookCalibrator({
     setDrag("move");
   }
 
+  const scaleBy = (f) => setParams((v) => (v ? {
+    ...v, s: Math.max(SIZE_MIN, Math.min(SIZE_MAX, v.s * f)) } : v));
   const bump = (k, by, lo, hi) => setParams(
     (v) => (v ? { ...v, [k]: Math.max(lo, Math.min(hi, v[k] + by)) } : v));
   // Nudged in the same sine the slider runs in, so one press is the
@@ -919,8 +929,8 @@ export default function GreenBookCalibrator({
             <Ctl label="across" onLess={() => bump("cx", -8, -1e5, 1e5)}
                  onMore={() => bump("cx", 8, -1e5, 1e5)}
                  lessTip="left" moreTip="right"
-                 value={params.cx} min={-(frameDims?.w || 1920) * 0.5}
-                 max={(frameDims?.w || 1920) * 1.5}
+                 value={params.cx} min={-(frameDims?.w || 1920) * 1.5}
+                 max={(frameDims?.w || 1920) * 2.5}
                  step={1} onChange={(v) => setParams((q) => ({ ...q, cx: v }))}
                  extra={
                    <span className="tiny muted">
@@ -929,14 +939,32 @@ export default function GreenBookCalibrator({
             <Ctl label="up/down" onLess={() => bump("cy", -8, -1e5, 1e5)}
                  onMore={() => bump("cy", 8, -1e5, 1e5)}
                  lessTip="up" moreTip="down"
-                 value={params.cy} min={-(frameDims?.h || 1080) * 0.5}
-                 max={(frameDims?.h || 1080) * 1.5}
+                 value={params.cy} min={-(frameDims?.h || 1080) * 1.5}
+                 max={(frameDims?.h || 1080) * 2.5}
                  step={1} onChange={(v) => setParams((q) => ({ ...q, cy: v }))} />
-            <Ctl label="size" onLess={() => bump("s", -8, 10, 1e5)}
-                 onMore={() => bump("s", 8, 10, 1e5)}
+            {/* ── SIZE RUNS IN RATIOS, NOT IN PIXELS ────────────
+                Two reasons, and the second is why the slider ran out.
+                A page tilted until its far edge is a tenth of its
+                near one shows only a sliver of itself across the
+                picture, so matching a green can want the page several
+                times wider than the frame -- a bar that stopped at
+                one and a half frame-widths simply could not get
+                there. And a fixed step in pixels is a huge jump when
+                the page is small and nothing at all when it is large;
+                a fixed step in RATIO is the same visible change
+                wherever you are on the bar. */}
+            <Ctl label="size" onLess={() => scaleBy(1 / 1.03)}
+                 onMore={() => scaleBy(1.03)}
                  lessTip="smaller" moreTip="bigger"
-                 value={params.s} min={20} max={(frameDims?.w || 1920) * 1.5}
-                 step={1} onChange={(v) => setParams((q) => ({ ...q, s: v }))} />
+                 value={Math.log(Math.max(SIZE_MIN, params.s))}
+                 min={Math.log(SIZE_MIN)}
+                 max={Math.log((frameDims?.w || 1920) * 25)}
+                 step={0.002}
+                 onChange={(v) => setParams((q) => ({ ...q, s: Math.exp(v) }))}
+                 extra={<span className="tiny muted">
+                   near edge {(frameDims?.w
+                     ? (2 * params.s / frameDims.w) : 0).toFixed(1)}× the
+                   {" picture"}</span>} />
             <Ctl label="rotate" onLess={() => bump("rot", -0.0087, -3.2, 3.2)}
                  onMore={() => bump("rot", 0.0087, -3.2, 3.2)}
                  lessTip="anticlockwise" moreTip="clockwise"

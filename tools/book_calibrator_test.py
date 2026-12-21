@@ -514,9 +514,34 @@ check("...and the browser's own gesture is called off",
 # AND THE SLIDERS REACH OFF THE PICTURE. The page's centre is not
 # always on screen -- a strongly tilted page hangs off the edge -- so
 # a range that stopped at the frame's own width could not place it.
-check("the move sliders reach beyond the frame",
-      "min={-(frameDims?.w || 1920) * 0.5}" in SRC
-      and "max={(frameDims?.w || 1920) * 1.5}" in SRC)
+check("the move sliders reach well beyond the frame",
+      "min={-(frameDims?.w || 1920) * 1.5}" in SRC
+      and "max={(frameDims?.w || 1920) * 2.5}" in SRC)
+
+print("the page can be made as big as the job needs")
+# "i need to be able make it bigger." The bar stopped at one and a
+# half frame-widths, and that is not enough: a page tilted until its
+# far edge is a tenth of its near one shows only a sliver of itself
+# across the picture, so matching a green can want the page several
+# times wider than the picture is.
+check("the size bar reaches many times the frame",
+      "max={Math.log((frameDims?.w || 1920) * 25)}" in SRC)
+# AND IT RUNS IN RATIOS. A fixed step in pixels is a huge jump when
+# the page is small and nothing at all when it is large; a fixed step
+# in ratio is the same visible change wherever you are on the bar.
+check("...logarithmically, so the step is a ratio not a pixel count",
+      "value={Math.log(Math.max(SIZE_MIN, params.s))}" in SRC
+      and "s: Math.exp(v)" in SRC)
+check("...and the nudges multiply rather than add",
+      "onLess={() => scaleBy(1 / 1.03)}" in SRC
+      and "s: Math.max(SIZE_MIN, Math.min(SIZE_MAX, v.s * f))" in SRC)
+# A RATIO SLIDER STILL HAS TO KEEP THE SHAPE. Scaling in log space is
+# the same uniform scale as before, so this is the proportion check
+# run at a size the old bar could not reach.
+_huge = _place([["quad", {"cx": 500, "cy": 400, "s": 9000, "rot": 0.4,
+                          "tilt": 0}, ASPECT]])[0]
+near("a page 30x the frame is still the page's own shape",
+     _edge(_huge, 0, 3) / _edge(_huge, 0, 1), ASPECT, 1e-9)
 # THE FAR CORNERS GO A LONG WAY OUT under a strong tilt, and drawn
 # where they really are they landed on top of the sliders halfway
 # down the dialog.
