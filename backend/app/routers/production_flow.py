@@ -389,7 +389,30 @@ def flow_active(db: Session = Depends(get_db)):
     except Exception as exc:  # noqa: BLE001
         log.warning("flow: could not read who is processing (%s)", exc)
         _rows = []
+    from .admin import PRODUCE_STALE_SEC
     for _uid, _at in _rows:
+        # A row claiming to be processing with nothing live here and
+        # past the stale window is a dead run (restart/deploy mid-run),
+        # not a produce on another backend. Release it.
+        if (int(_uid) not in out and (
+                _at is None or (datetime.utcnow() - _at).total_seconds()
+                >= PRODUCE_STALE_SEC)):
+            try:
+                _r = db.get(LongVideoUpload, _uid)
+                if _r is not None and _r.processing_status == "processing":
+                    _r.processing_status = "failed"
+                    _r.processing_completed_at = datetime.utcnow()
+                    _r.last_error = (
+                        "the produce that claimed this upload is no longer "
+                        "running — the worker was most likely restarted or "
+                        "deployed over mid-run. Nothing was produced. Press "
+                        "Produce to run it again.")
+                    db.commit()
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                log.warning("flow: could not release stalled %s (%s)",
+                            _uid, exc)
+            continue
         _s = _slot(_uid)
         _s["produce_running"] = True
         _s["since"] = _at.isoformat() if _at else None
