@@ -4485,6 +4485,29 @@ export function ClickToPlotModal({
     return out;
   })();
 
+  // THE WHOLE FLIGHT FOR THE GREEN REPLAY: tee spot to the first
+  // plotted descent point, one point per green frame. Only the replay
+  // uses it; the clip's own cut still follows the kept descent.
+  const replayArcPts = (() => {
+    if (!greenReplay || !gArcPeak) return null;
+    const gf = Number(row.green_fps) || 0;
+    if (!(gf > 0) || !Number.isFinite(gArcJoin.frame)) return null;
+    const span = gPlotted.length > 1
+      ? (gPlotted[gPlotted.length - 1].frame - gPlotted[0].frame) / gf : 0;
+    const secs = greenArcSeconds(
+      flightParts ? flightParts.total : flightUsed, span);
+    const f1 = gArcJoin.frame;
+    const f0 = Math.max(0, f1 - Math.round(secs * gf));
+    if (f1 - f0 < 2) return null;
+    const pts = [];
+    for (let f = f0; f < f1; f += 1) {
+      const q = greenArcAt(teeSpotGreen, gArcJoin, gArcPeak,
+                           (f - f0) / (f1 - f0));
+      pts.push({ frame: f, x: Math.round(q.x), y: Math.round(q.y) });
+    }
+    return pts;
+  })();
+
   function clearGreenArc() {
     setGreenMarks((m) => {
       const kept = { ...m };
@@ -4821,6 +4844,7 @@ export function ClickToPlotModal({
               // not "cleared".
               // Explicit false when off: the save merges key by key.
               green_replay: greenReplay,
+              green_replay_arc: replayArcPts,
               tracer_arc: (arcEnd && arcApex && arcFrames.length
                 ? { end: [arcEnd.x, arcEnd.y],
                     apex: [arcApex.x, arcApex.y],

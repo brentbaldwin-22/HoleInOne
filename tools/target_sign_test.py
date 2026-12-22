@@ -54,8 +54,9 @@ print("the pole plants on the flag, whatever the clip's size")
 for _h in (720, 1080, 1440, 2160):
     img, ax, ay = io.place_target_sign(145, FLAG, _h)
     # The image is anchored by its TOP-LEFT, so the tip is the bottom.
-    check("  tip lands on the marked pixel at %sp" % _h, ay + img.height,
-          FLAG[1])
+    check("  tip lands at the treeline, a lift above the flag, at %sp" % _h,
+          ay + img.height,
+          FLAG[1] - int(round(_h * io.TARGET_TIP_LIFT_FRAC)))
     check("  ...centred on it", ax + img.width // 2, FLAG[0])
 
 print("the sign body stands clear of the green")
@@ -65,7 +66,7 @@ print("the sign body stands clear of the green")
 _gaps = {}
 for _h in (720, 1080, 2160):
     img, _ax, ay = io.place_target_sign(145, FLAG, _h)
-    _gaps[_h] = FLAG[1] - (ay + 70)      # 70 px of sign body
+    _gaps[_h] = FLAG[1] - (ay + 70) - int(round(_h * io.TARGET_TIP_LIFT_FRAC))
 check("  the gap is a share of the frame, not a fixed count",
       len(set(_gaps.values())), 3)
 for _h, _g in _gaps.items():
@@ -82,9 +83,9 @@ print("a flag near the top shortens the pole, it does not lift the tip")
 # 150 px of room, against a stake that wants 200: the shortening has
 # to actually fire, or this check passes on a case that never needed
 # it -- which is how a guard gets removed and nothing goes red.
-img, _ax, ay = io.place_target_sign(145, (960, 150), 1080)
-check("  tip still on the flag with little room above",
-      ay + img.height, 150)
+img, _ax, ay = io.place_target_sign(145, (960, 215), 1080)
+check("  tip still at the lifted flag with little room above",
+      ay + img.height, 215 - int(round(1080 * io.TARGET_TIP_LIFT_FRAC)))
 check("  ...by standing shorter, not by moving", ay, 0)
 check("  ...and the sign is not off the top", ay >= 0)
 # THE LIMIT, STATED RATHER THAN HIDDEN: the body is 70 px and the

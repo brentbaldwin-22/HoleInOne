@@ -458,6 +458,9 @@ def render_target_sign(yardage: int | None, pole_height: int = 130) -> Image.Ima
 # flag. Proportional and not a pixel count, because the same clip
 # gets produced at more than one size.
 TARGET_POLE_FRAC = 0.12
+# The pole's tip stops this share of the frame ABOVE the flag, at the
+# treeline, instead of planting on the green.
+TARGET_TIP_LIFT_FRAC = 0.06
 TARGET_POLE_MIN = 40
 TARGET_POLE_MAX = 260
 
@@ -478,6 +481,7 @@ def place_target_sign(yardage, target_xy, frame_h=None):
     except (TypeError, ValueError):
         return None
     _h = int(frame_h) if frame_h else 1080
+    ty = max(0, ty - int(round(_h * TARGET_TIP_LIFT_FRAC)))
     pole = max(TARGET_POLE_MIN,
                min(TARGET_POLE_MAX, int(round(_h * TARGET_POLE_FRAC))))
     sign = render_target_sign(yardage, pole_height=pole)

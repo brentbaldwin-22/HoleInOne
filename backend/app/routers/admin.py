@@ -12386,6 +12386,13 @@ def _green_replay_window(row, slot: int, comet, gfps: float,
                  if isinstance(_s, dict) and int(_s.get("idx", -1)) == int(slot)]
         if not _hits or not _hits[-1].get("green_replay"):
             return None
+        # The replay shows the whole flight: the operator's full drawn
+        # arc (saved for it) plus the clip's own comet points.
+        _arc = [p for p in (_hits[-1].get("green_replay_arc") or [])
+                if isinstance(p, dict) and p.get("frame") is not None
+                and p.get("x") is not None and p.get("y") is not None]
+        _have = {int(p["frame"]) for p in comet if p.get("frame") is not None}
+        comet = [p for p in _arc if int(p["frame"]) not in _have] + list(comet)
         _fr = [int(p["frame"]) for p in comet if p.get("frame") is not None]
         if not _fr:
             return None
@@ -12396,7 +12403,7 @@ def _green_replay_window(row, slot: int, comet, gfps: float,
         if green_have:
             _b = min(_b, float(green_have))
         _d = min(_b - _a, 15.0)
-        return (_a, _d) if _d >= 1.0 else None
+        return (_a, _d, comet) if _d >= 1.0 else None
     except Exception as exc:  # noqa: BLE001
         log.warning("green replay window for swing %s: %s", slot, exc)
         return None
@@ -13082,10 +13089,12 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
             audio_src=src_path, audio_start=audio_at,
             clean_dir=CLIPS_DIR, upload_id=row.id, slot=slot,
             cache_extra={"delta": round(float(
-                _d3_green_delta_sec(db, row)[0] or 0.0), 3)},
+                _d3_green_delta_sec(db, row)[0] or 0.0), 3),
+                "replay_n": len(replay[2]) if replay else 0},
             timing=timing,
             replay_start=(replay[0] if replay else None),
-            replay_dur=(replay[1] if replay else None))
+            replay_dur=(replay[1] if replay else None),
+            replay_points=(replay[2] if replay else None))
         rep.update(_r)
         rep["requested"] = True
         rep["used"] = "one-pass" if _r.get("ok") else None
