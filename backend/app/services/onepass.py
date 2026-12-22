@@ -365,16 +365,19 @@ def build_graph(*, layers, panels, from_cache, tee_dur=None, green_dur=None,
             "[0:v]trim=end=%.3f,setpts=PTS-STARTPTS,scale=-2:%d,fps=%s,"
             "setsar=1[v0]" % (float(tee_dur), int(height), fps))
         if green_dur:
+            # Dip to black either side of the cut into the replay.
+            _fo = (",fade=t=out:st=%.3f:d=0.3"
+                   % max(0.0, float(green_dur) - 0.3)) if replay_dur else ""
             parts.append(
                 "[1:v]trim=end=%.3f,setpts=PTS-STARTPTS,scale=-2:%d,fps=%s,"
-                "setsar=1[v1]" % (float(green_dur), int(height), fps))
+                "setsar=1%s[v1]" % (float(green_dur), int(height), fps, _fo))
             if replay_dur:
                 # The green view again, from its own input so it can
                 # start earlier in the same recording.
                 parts.append(
                     "[2:v]trim=end=%.3f,setpts=PTS-STARTPTS,scale=-2:%d,"
-                    "fps=%s,setsar=1[v2]" % (float(replay_dur), int(height),
-                                             fps))
+                    "fps=%s,setsar=1,fade=t=in:st=0:d=0.3[v2]"
+                    % (float(replay_dur), int(height), fps))
                 parts.append("[v0][v1][v2]concat=n=3:v=1:a=0[cat]")
                 base, idx = "cat", 3
             else:

@@ -125,11 +125,33 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         # a different height on anything else.
         # The plate is timed against the original clip; it stays up
         # through the replay because overlays run to the end.
-        _plan = plan_overlays(panels_dir, clip_seconds=_n_main / float(fps),
-                              frame_h=int(height), **panel_spec)
+        # With a replay the distance plate belongs at the END of the
+        # replay, so it is timed against the whole clip with no rest
+        # time, which puts it in the last seconds.
+        _spec = dict(panel_spec)
+        if _replay_frames:
+            _spec["plate_rest_at_sec"] = None
+        _plan = plan_overlays(
+            panels_dir,
+            clip_seconds=(_n if _replay_frames else _n_main) / float(fps),
+            frame_h=int(height), **_spec)
         if _plan.get("ok"):
             _panels = _plan["panels"]
             _tail = float(_plan.get("tail_sec") or 0.0)
+            if _replay_frames:
+                from .intro_overlay import (render_replay_banner,
+                                            _x_expr_replay_banner,
+                                            REPLAY_BANNER_LEAD_SEC)
+                _bn = render_replay_banner()
+                if _bn is not None:
+                    _bp = Path(panels_dir) / "replay_banner.png"
+                    _bn.save(_bp)
+                    _t0 = max(0.0, _n_main / float(fps)
+                              - REPLAY_BANNER_LEAD_SEC)
+                    _panels = list(_panels) + [{
+                        "path": _bp,
+                        "xy": "x='%s':y=(H-h)/2:eval=frame"
+                              % _x_expr_replay_banner(_t0)}]
         else:
             # A clip without its panels is still a clip; one that
             # never rendered is not. Said out loud rather than
@@ -248,6 +270,7 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         tee_dur=tee_dur, g0=green_start, green_dur=green_dur,
         height=height, fps=fps,
         extra={**(cache_extra or {}), "tail": round(_tail, 3),
+               "replay_fx": 2 if _replay_frames else 0,
                "replay": ([round(float(replay_start), 3),
                            round(float(replay_dur), 3)]
                           if _replay_frames else None)})

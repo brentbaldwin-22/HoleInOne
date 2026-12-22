@@ -942,6 +942,46 @@ def render_distance_panel(
     return img
 
 
+REPLAY_BANNER_LEAD_SEC = 0.3     # starts this long before the replay cuts in
+REPLAY_BANNER_HOLD_SEC = 1.8
+
+
+def render_replay_banner() -> "Image.Image | None":
+    """'INSTANT REPLAY / GREEN VIEW' plate shown across the cut to the replay."""
+    if not HAS_PIL:
+        return None
+    big = _find_font(FONT_CANDIDATES_BOLD, 40)
+    small = _find_font(FONT_CANDIDATES_BOLD, 16)
+    t1, t2 = "INSTANT REPLAY", "GREEN VIEW"
+    w1, w2 = _measure(t1, big), _measure(t2, small)
+    pad_x, pad_y, gap = 30, 16, 6
+    w = max(w1, w2) + 2 * pad_x
+    h1 = getattr(big, "size", 40)
+    h2 = getattr(small, "size", 16)
+    h = pad_y * 2 + h1 + gap + h2
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 0, w, h), fill=PANEL_BOTTOM_BLUE)
+    d.rectangle((0, 0, 8, h), fill=BRAND_GREEN)
+    d.text(((w - w1) // 2 + 4, pad_y), t1, fill=TEXT_PRIMARY, font=big)
+    d.text(((w - w2) // 2 + 4, pad_y + h1 + gap), t2, fill=BRAND_GREEN,
+           font=small)
+    return img
+
+
+def _x_expr_replay_banner(start_t: float, pad: int = 40) -> str:
+    """Slide in from the left at `start_t`, hold, slide back out."""
+    a = SLIDE_IN_SEC
+    b = a + REPLAY_BANNER_HOLD_SEC
+    c = b + SLIDE_OUT_SEC
+    t = f"(t-{start_t})"
+    return (
+        f"if(lt(t,{start_t}), -w, if(lt({t},{a}), -w+(w+{pad})*{t}/{a}, "
+        f"if(lt({t},{b}), {pad}, if(lt({t},{c}), "
+        f"{pad}-(w+{pad})*({t}-{b})/{SLIDE_OUT_SEC}, -w))))"
+    )
+
+
 def _y_expr_distance(anchor_y: int, start_t: float) -> str:
     """Drop the plate in from above at `start_t` and hold to the end."""
     return (
