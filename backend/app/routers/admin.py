@@ -39310,7 +39310,7 @@ def _pq_run_one(rec: dict) -> None:
     _kw = dict(rec.get("kwargs") or {})
     try:
         _debugx_set("produce", _uid, done=0, total=0, running=True,
-                    error=None, stage="Producing")
+                    error=None, stage="Producing", swing=_slot + 1)
         # HOW LONG IT WAITED FOR ITS TURN, measured from when the
         # operator pressed Save and not from when this thread picked
         # it up. A produce behind another one is a completely

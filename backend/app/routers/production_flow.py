@@ -110,6 +110,9 @@ def _clip_row(c: VideoClip, course_name=None, cut_idx=None) -> dict:
                          if c.broadcast_at else None),
         "participant_id": c.participant_id,
         "created_at": c.created_at.isoformat() if c.created_at else None,
+        # When this clip was produced (the flow's stamp, else creation).
+        "produced_at": ((c.flow_run_at or c.created_at).isoformat()
+                        if (c.flow_run_at or c.created_at) else None),
     }
 
 
@@ -352,7 +355,7 @@ def flow_active(db: Session = Depends(get_db)):
             "upload_id": int(uid), "flow_running": False,
             "produce_running": False, "stage": None, "done": None,
             "total": None, "produce_queued": 0, "since": None,
-            "known_here": False})
+            "known_here": False, "produce_swing": None})
 
     with _debugx_lock:
         _items = [(k, dict(v or {})) for k, v in _debugx_state.items()]
@@ -373,6 +376,8 @@ def flow_active(db: Session = Depends(get_db)):
         else:
             _s["produce_running"] = True
             _s["produce_queued"] = produce_inflight(uid)
+            if _run.get("swing") is not None:
+                _s["produce_swing"] = _run.get("swing")
         # THE FLOW'S STAGE WINS where both are going: it is the one
         # that moves the whole recording, and its lines are tagged
         # with the column they belong to.
@@ -389,14 +394,26 @@ def flow_active(db: Session = Depends(get_db)):
     except Exception as exc:  # noqa: BLE001
         log.warning("flow: could not read who is processing (%s)", exc)
         _rows = []
-    from .admin import PRODUCE_STALE_SEC
+    from .admin import PRODUCE_STALE_SEC, CLIPS_DIR
+    # Recordings with a save still waiting in this server's queue are
+    # alive. One with nothing live and nothing queued is dead after a
+    # short grace, not the full stale window (a deploy kills in-flight
+    # produces, and 15 minutes of "producing" for nothing looks hung).
+    try:
+        from ..services import produce_queue as _pq
+        _queued = {int(r["upload_id"]) for r in _pq.pending(CLIPS_DIR)}
+    except Exception:  # noqa: BLE001
+        _queued = None
     for _uid, _at in _rows:
         # A row claiming to be processing with nothing live here and
         # past the stale window is a dead run (restart/deploy mid-run),
         # not a produce on another backend. Release it.
+        _age = ((datetime.utcnow() - _at).total_seconds()
+                if _at else None)
         if (int(_uid) not in out and (
-                _at is None or (datetime.utcnow() - _at).total_seconds()
-                >= PRODUCE_STALE_SEC)):
+                _age is None or _age >= PRODUCE_STALE_SEC
+                or (_queued is not None and int(_uid) not in _queued
+                    and _age >= 120.0))):
             try:
                 _r = db.get(LongVideoUpload, _uid)
                 if _r is not None and _r.processing_status == "processing":
@@ -2975,6 +2992,8 @@ def flow_status(upload_id: int):
     # operator who cannot see that has no way to tell a queued job
     # from a click that did not register.
     out["produce_queued"] = produce_inflight(upload_id)
+    # Which swing the produce is on, when it says (1-based).
+    out["produce_swing"] = _p.get("swing") if _busy else None
     # ── THREE FLAGS, BECAUSE THEY ANSWER THREE QUESTIONS ────────────
     #
     # `running` IS THE FLOW'S OWN, and it is what the raw card reads.

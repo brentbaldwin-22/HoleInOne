@@ -45,6 +45,7 @@ function fromRow(prev, a) {
     produce_running: !!a.produce_running,
     produce_stage: a.produce_running ? a.stage : null,
     produce_queued: a.produce_queued || 0,
+    produce_swing: a.produce_swing ?? null,
     busy: !!(a.flow_running || a.produce_running),
     stage: a.stage,
     done: a.done,

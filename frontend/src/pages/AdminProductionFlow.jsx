@@ -1787,6 +1787,9 @@ export default function AdminProductionFlow() {
         )}
       </div>
       <div className="tiny muted">{fmtWhen(c.captured_at)}</div>
+      {c.produced_at && (
+        <div className="tiny muted">Produced on {fmtWhen(c.produced_at)}</div>
+      )}
       {/* WHICH FRAMES THIS WAS CUT FROM, on the card. Otherwise the
           only way to see that a clip was cut around another swing's
           ascent is to open the wizard and read a scrubber against a
@@ -1955,6 +1958,9 @@ export default function AdminProductionFlow() {
         <div className="tiny muted" style={{ marginTop: 4 }}>
           {c.cut_idx != null ? `swing ${c.cut_idx + 1} · ` : ""}
           {fmtWhen(c.captured_at)}
+          {c.produced_at && (
+            <div>Produced on {fmtWhen(c.produced_at)}</div>
+          )}
           {/* THE FACT, NOT THE TIME. A clip promoted from the
               Production page is on the channel with no broadcast
               time recorded, and reading the timestamp offered to
@@ -2352,6 +2358,36 @@ export default function AdminProductionFlow() {
                           </div>
                         
           ) : null;
+          const elsewhereNote = (!making && producing && !busy) ? (
+                          <div className="tiny" style={{
+                            padding: "4px 6px", borderRadius: 4,
+                            background: "var(--warn-bg, #fdf3d7)" }}>
+                            <b>a draft is being produced…</b>
+                            {/* NO CLAIM ABOUT WHERE IT CAME FROM.
+                                This used to read "started somewhere
+                                other than this page", which was a
+                                guess from one fact -- that this tab
+                                had no swing number for it -- and it
+                                was usually wrong: a Save & close was
+                                being read as a cancel, which threw
+                                the swing away a moment before this
+                                rendered. Say what is known. */}
+                            <div className="muted">
+                              {run?.produce_stage
+                                || "it will appear here when it lands"}
+                              {run?.produce_queued > 1
+                                ? ` · ${run.produce_queued} queued on `
+                                  + "this recording"
+                                : ""}
+                            </div>
+                          </div>
+                        
+          ) : null;
+          const rowNote = makingNote || elsewhereNote;
+          // WHICH SWING: what this page was told, else what the server
+          // reports it is producing.
+          const swingNo = rowNote
+            ? (making?.swing ?? run?.produce_swing ?? null) : null;
           return (
             <Fragment key={uid}>
               {/* 1. the recording */}
@@ -2387,35 +2423,10 @@ export default function AdminProductionFlow() {
                             list below, with its notice on the tile. */}
                         {/* The flow's own third phase. */}
                         {busy ? <Working run={run} phase="produce" /> : null}
-                        {/* AND A PRODUCE THIS PAGE DID NOT START --
-                            another tab, or a reload while one was
-                            going. `Working` cannot narrate it: it
-                            reads the FLOW's stage, which is the last
-                            flow run's, not this produce's. */}
-                        {producing && !busy && !making && (
-                          <div className="tiny" style={{
-                            padding: "4px 6px", borderRadius: 4,
-                            background: "var(--warn-bg, #fdf3d7)" }}>
-                            <b>a draft is being produced…</b>
-                            {/* NO CLAIM ABOUT WHERE IT CAME FROM.
-                                This used to read "started somewhere
-                                other than this page", which was a
-                                guess from one fact -- that this tab
-                                had no swing number for it -- and it
-                                was usually wrong: a Save & close was
-                                being read as a cancel, which threw
-                                the swing away a moment before this
-                                rendered. Say what is known. */}
-                            <div className="muted">
-                              {run?.produce_stage
-                                || "it will appear here when it lands"}
-                              {run?.produce_queued > 1
-                                ? ` · ${run.produce_queued} queued on `
-                                  + "this recording"
-                                : ""}
-                            </div>
-                          </div>
-                        )}
+                        {/* A produce with no swing number to put it on
+                            (another backend, nothing recorded) keeps the
+                            notice here; with one, it is on the tile. */}
+                        {swingNo == null && rowNote}
                       </>
                     )}
                     footer={r ? (
@@ -2433,20 +2444,17 @@ export default function AdminProductionFlow() {
                     pulled while that runs, so the column never shows
                     the old draft and the new one together. */}
                 {mine(shownDrafts).map((c) => (
-                  making && c.cut_idx != null
-                    && c.cut_idx + 1 === making.swing
-                    ? draftCard(c, makingNote) : draftCard(c)))}
+                  swingNo != null && c.cut_idx != null
+                    && c.cut_idx + 1 === swingNo
+                    ? draftCard(c, rowNote) : draftCard(c)))}
                 {/* A first draft has no tile yet: a greyed stand-in
                     carries the notice until it lands. */}
-                {making && !mine(shownDrafts).some((c) => c.cut_idx != null
-                    && c.cut_idx + 1 === making.swing) && (
+                {swingNo != null && !mine(shownDrafts).some((c) =>
+                    c.cut_idx != null && c.cut_idx + 1 === swingNo) && (
                   <div className="card tight"
                        style={{ margin: 0, opacity: 0.55 }}>
-                    {makingNote}
-                    <div className="small">
-                      <b>{making.swing != null
-                        ? `swing ${making.swing}` : "swing"}</b>
-                    </div>
+                    {rowNote}
+                    <div className="small"><b>swing {swingNo}</b></div>
                   </div>
                 )}
               </Cell>
