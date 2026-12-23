@@ -1757,7 +1757,7 @@ export default function AdminProductionFlow() {
     );
   };
 
-  const draftCard = (c) => {
+  const draftCard = (c, makingNote = null) => {
     // ── IT IS STILL HERE, AND IT HAS MOVED ON ──────────────────
     //
     // An approved clip stays in this column so the row reads all the
@@ -1767,7 +1767,9 @@ export default function AdminProductionFlow() {
     const done = c.stage === "final";
     return (
     <div key={c.id} className="card tight"
-         style={{ margin: 0, opacity: done ? 0.8 : 1 }}>
+         style={{ margin: 0, opacity: makingNote ? 0.55 : done ? 0.8 : 1,
+                  pointerEvents: makingNote ? "none" : undefined }}>
+      {makingNote}
       <div className="small">
         {/* THE SWING FIRST: it is what joins this card to the cut in
             the cell to its left. */}
@@ -2304,44 +2306,7 @@ export default function AdminProductionFlow() {
           const making = (producingCut?.uploadId === uid
             && (Date.now() - (producingCut.at || 0)) < PRODUCING_MAX_MS)
             ? producingCut : null;
-          return (
-            <Fragment key={uid}>
-              {/* 1. the recording */}
-              <Cell center
-                    empty="this recording is gone from the list">
-                {r ? rawCard(r, run, busy) : (
-                  <div className="tiny muted">
-                    <b>#{uid}</b>
-                    {gone.ids.includes(uid)
-                      ? " — its source video is gone; the cuts and "
-                        + "drafts it made are still here"
-                      : " — not on this page of recordings"}
-                  </div>
-                )}
-              </Cell>
-
-              {/* 2. its cuts */}
-              <Cell empty="no cuts"
-                    live={busy ? (
-                      <>
-                        <Working run={run} phase="audio" />
-                        <Working run={run} phase="cut" />
-                      </>
-                    ) : null}>
-                {mine(shownCuts).map(cutCard)}
-              </Cell>
-
-              {/* 3. its drafts */}
-              <Cell empty="no drafts"
-                    live={(
-                      <>
-                        {/* ── THE SWING BEING MADE, BY NAME ───────
-                            The tile for it is pulled out below while
-                            this runs: on a re-produce the one on
-                            screen is about to be replaced, and
-                            leaving it there means watching a stale
-                            draft sit beside a progress bar. */}
-                        {making && (
+          const makingNote = making ? (
                           <div className="tiny" style={{
                             padding: "4px 6px", borderRadius: 4,
                             background: "var(--warn-bg, #fdf3d7)" }}>
@@ -2385,7 +2350,41 @@ export default function AdminProductionFlow() {
                               lands, whether or not this page is open.
                             </div>
                           </div>
-                        )}
+                        
+          ) : null;
+          return (
+            <Fragment key={uid}>
+              {/* 1. the recording */}
+              <Cell center
+                    empty="this recording is gone from the list">
+                {r ? rawCard(r, run, busy) : (
+                  <div className="tiny muted">
+                    <b>#{uid}</b>
+                    {gone.ids.includes(uid)
+                      ? " — its source video is gone; the cuts and "
+                        + "drafts it made are still here"
+                      : " — not on this page of recordings"}
+                  </div>
+                )}
+              </Cell>
+
+              {/* 2. its cuts */}
+              <Cell empty="no cuts"
+                    live={busy ? (
+                      <>
+                        <Working run={run} phase="audio" />
+                        <Working run={run} phase="cut" />
+                      </>
+                    ) : null}>
+                {mine(shownCuts).map(cutCard)}
+              </Cell>
+
+              {/* 3. its drafts */}
+              <Cell empty="no drafts"
+                    live={(
+                      <>
+                        {/* The swing being made is greyed out in the
+                            list below, with its notice on the tile. */}
                         {/* The flow's own third phase. */}
                         {busy ? <Working run={run} phase="produce" /> : null}
                         {/* AND A PRODUCE THIS PAGE DID NOT START --
@@ -2433,10 +2432,23 @@ export default function AdminProductionFlow() {
                 {/* ONE TILE PER SWING. The one being re-produced is
                     pulled while that runs, so the column never shows
                     the old draft and the new one together. */}
-                {mine(shownDrafts)
-                  .filter((c) => !(making && c.cut_idx != null
-                    && c.cut_idx + 1 === making.swing))
-                  .map(draftCard)}
+                {mine(shownDrafts).map((c) => (
+                  making && c.cut_idx != null
+                    && c.cut_idx + 1 === making.swing
+                    ? draftCard(c, makingNote) : draftCard(c)))}
+                {/* A first draft has no tile yet: a greyed stand-in
+                    carries the notice until it lands. */}
+                {making && !mine(shownDrafts).some((c) => c.cut_idx != null
+                    && c.cut_idx + 1 === making.swing) && (
+                  <div className="card tight"
+                       style={{ margin: 0, opacity: 0.55 }}>
+                    {makingNote}
+                    <div className="small">
+                      <b>{making.swing != null
+                        ? `swing ${making.swing}` : "swing"}</b>
+                    </div>
+                  </div>
+                )}
               </Cell>
 
               {/* 4. and what was approved */}
