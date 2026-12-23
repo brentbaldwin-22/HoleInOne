@@ -4496,13 +4496,30 @@ export function ClickToPlotModal({
       ? (gPlotted[gPlotted.length - 1].frame - gPlotted[0].frame) / gf : 0;
     const secs = greenArcSeconds(
       flightParts ? flightParts.total : flightUsed, span);
-    const f1 = gArcJoin.frame;
-    const f0 = Math.max(0, f1 - Math.round(secs * gf));
+    const f0 = Math.max(0, gArcJoin.frame - Math.round(secs * gf));
+    // END WHERE THE CLIP'S OWN POINTS BEGIN, on the same curve. The
+    // drawn descent is paced by the measured speed, not uniformly, so
+    // a uniform arc run all the way to the join does not meet it: the
+    // trail jumped between two curves and the head looked thick and
+    // offset after an edit. Take the curve only up to the point
+    // nearest the first drawn/plotted point and spread the frames to
+    // it.
+    const first = cometPoints[0] || gArcJoin;
+    const f1 = first.frame;
     if (f1 - f0 < 2) return null;
+    let tEnd = 1;
+    if (f1 !== gArcJoin.frame) {
+      let best = Infinity;
+      for (let i = 0; i <= 2000; i += 1) {
+        const q = greenArcAt(teeSpotGreen, gArcJoin, gArcPeak, i / 2000);
+        const d = (q.x - first.x) ** 2 + (q.y - first.y) ** 2;
+        if (d < best) { best = d; tEnd = i / 2000; }
+      }
+    }
     const pts = [];
     for (let f = f0; f < f1; f += 1) {
       const q = greenArcAt(teeSpotGreen, gArcJoin, gArcPeak,
-                           (f - f0) / (f1 - f0));
+                           tEnd * (f - f0) / (f1 - f0));
       pts.push({ frame: f, x: Math.round(q.x), y: Math.round(q.y) });
     }
     return pts;

@@ -12392,7 +12392,11 @@ def _green_replay_window(row, slot: int, comet, gfps: float,
                 if isinstance(p, dict) and p.get("frame") is not None
                 and p.get("x") is not None and p.get("y") is not None]
         _have = {int(p["frame"]) for p in comet if p.get("frame") is not None}
-        comet = [p for p in _arc if int(p["frame"]) not in _have] + list(comet)
+        # Only arc points BEFORE the clip's own first point: past it the
+        # two curves differ and the trail would zig-zag between them.
+        _first = min(_have) if _have else None
+        comet = [p for p in _arc
+                 if _first is None or int(p["frame"]) < _first] + list(comet)
         _fr = [int(p["frame"]) for p in comet if p.get("frame") is not None]
         if not _fr:
             return None
