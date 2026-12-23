@@ -125,12 +125,17 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         # a different height on anything else.
         # The plate is timed against the original clip; it stays up
         # through the replay because overlays run to the end.
-        # With a replay the distance plate belongs at the END of the
-        # replay, so it is timed against the whole clip with no rest
-        # time, which puts it in the last seconds.
+        # With a replay the distance plate shows after the shot, is
+        # wiped when the replay starts, and shows again when the ball
+        # lands on the replay.
         _spec = dict(panel_spec)
         if _replay_frames:
-            _spec["plate_rest_at_sec"] = None
+            _land = max(int(p["frame"]) for p in (replay_points
+                        or comet_points) if p.get("frame") is not None)
+            _spec["plate_hide_at_sec"] = _n_main / float(fps)
+            _spec["plate2_at_sec"] = (
+                _n_main / float(fps)
+                + (_land / float(fps) - float(replay_start)))
         _plan = plan_overlays(
             panels_dir,
             clip_seconds=(_n if _replay_frames else _n_main) / float(fps),
@@ -270,7 +275,7 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         tee_dur=tee_dur, g0=green_start, green_dur=green_dur,
         height=height, fps=fps,
         extra={**(cache_extra or {}), "tail": round(_tail, 3),
-               "replay_fx": 2 if _replay_frames else 0,
+               "replay_fx": 3 if _replay_frames else 0,
                "replay": ([round(float(replay_start), 3),
                            round(float(replay_dur), 3)]
                           if _replay_frames else None)})

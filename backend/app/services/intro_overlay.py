@@ -982,13 +982,18 @@ def _x_expr_replay_banner(start_t: float, pad: int = 40) -> str:
     )
 
 
-def _y_expr_distance(anchor_y: int, start_t: float) -> str:
-    """Drop the plate in from above at `start_t` and hold to the end."""
-    return (
+def _y_expr_distance(anchor_y: int, start_t: float,
+                     end_t: float | None = None) -> str:
+    """Drop the plate in from above at `start_t` and hold to the end,
+    or, with `end_t`, wipe it clean (off the top) at that instant."""
+    base = (
         f"if(lt(t,{start_t}), -h, "
         f"if(lt(t,{start_t + DIST_DROP_SEC}), "
         f"-h+(h+{anchor_y})*(t-{start_t})/{DIST_DROP_SEC}, {anchor_y}))"
     )
+    if end_t is None:
+        return base
+    return f"if(lt(t,{end_t}), {base}, -h)"
 
 
 def apply_distance_plate(
@@ -1148,8 +1153,13 @@ def plan_overlays(
     plate_tail_sec: float | None = None,
     clip_seconds: float | None = None,
     frame_h: int | None = None,
+    plate_hide_at_sec: float | None = None,
+    plate2_at_sec: float | None = None,
 ) -> dict:
     """The panels as files plus where each one goes, without encoding.
+
+    With a replay: the plate is wiped at `plate_hide_at_sec` (the replay
+    starts) and shown again from `plate2_at_sec` (it lands on the replay).
 
     WHY THIS IS SEPARATE FROM `apply_intro_overlay`. That function
     renders the panels AND runs an ffmpeg pass of its own, which is
@@ -1235,9 +1245,22 @@ def plan_overlays(
             else:
                 _start = max(0.0, _out_dur - DIST_LEAD_SEC)
             out["tail_sec"] = _tail
+            _hide = None
+            if plate_hide_at_sec is not None:
+                _hide = float(plate_hide_at_sec)
+                # Long enough on screen to read before the wipe.
+                _start = max(0.0, min(_start, _hide - DIST_DROP_SEC - 1.0))
             out["panels"].append(
                 {"path": _p,
                  "xy": "x=(W-w)/2:y='%s':eval=frame"
-                       % _y_expr_distance(28, _start)})
+                       % _y_expr_distance(28, _start, _hide)})
+            if plate2_at_sec is not None:
+                _s2 = max(float(plate2_at_sec),
+                          (_hide or 0.0) + 0.2)
+                _s2 = min(_s2, max(0.0, _out_dur - DIST_DROP_SEC - 0.4))
+                out["panels"].append(
+                    {"path": _p,
+                     "xy": "x=(W-w)/2:y='%s':eval=frame"
+                           % _y_expr_distance(28, _s2)})
     out["ok"] = True
     return out
