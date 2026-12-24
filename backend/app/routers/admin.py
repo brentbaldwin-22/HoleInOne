@@ -2058,8 +2058,9 @@ def make_clip_vertical(
                         _trk, _rxy, _fps, _fw, _cut, golfer_x=_gx,
                         impact_t=_imp_t, green_x=_grx,
                         ball_green_x=_bgx, total_dur=_tdur,
-                        green_track=_green_track_waypoints(
-                            _sw, _fw, _fps, _cut,
+                        green_track=(
+                            _green_seen_waypoints(_gb)
+                            or _green_track_waypoints(_sw, _fw, _fps, _cut)
                         ),
                         opening_x=(
                             _tsx.get("x") if _tsx else None
@@ -5437,6 +5438,7 @@ def _process_long_upload_segments(
                         # that already have the least to work with.
                         _gb = None
                         _bgx = None
+                        _gb = None
                         if _cut is not None:
                             _gb = _tracer_start_x(
                                 _vert_src,
@@ -5481,8 +5483,11 @@ def _process_long_upload_segments(
                             _trk, _rxy, float(_seg_fps), _sw, _cut,
                             golfer_x=_gx, impact_t=_imp_t, green_x=_grx,
                             ball_green_x=_bgx, total_dur=_tdur,
-                            green_track=_green_track_waypoints(
-                                seg, _sw, float(_seg_fps), _cut,
+                            green_track=(
+                                _green_seen_waypoints(_gb)
+                                or _green_track_waypoints(
+                                    seg, _sw, float(_seg_fps), _cut,
+                                )
                             ),
                             opening_x=(
                                 _tsx.get("x") if _tsx else None
@@ -7224,6 +7229,35 @@ def _green_ball_x(swing, frame_w):
         return None
     except (TypeError, ValueError, KeyError, ZeroDivisionError):
         return None
+
+
+def _green_seen_waypoints(scan, stop_eps=0.004):
+    """The comet's path as the PICTURE shows it, (secs, x_fraction).
+
+    `_tracer_start_x` already walks the green half frame by frame and
+    returns every x it saw; this is that list, trimmed where the ball
+    stops. Preferred over `_green_track_waypoints` because the stored
+    track is in GREEN-SOURCE coordinates and the pan needs the
+    COMPOSITE's -- on clip 2352 the metadata put the ball at 0.761
+    while the picture put it at 0.297, and the crop went where the
+    metadata said.
+
+    The trim is the rule as stated: follow until the tracer stops,
+    then leave for the flag. Trailing samples that repeat the last x
+    are the ball already at rest.
+    """
+    pts = [(float(t), float(x)) for t, x in (scan or {}).get("track") or []
+           if t is not None and x is not None]
+    if len(pts) < 2:
+        return None
+    pts.sort(key=lambda q: q[0])
+    _end = pts[-1][1]
+    _cut_at = len(pts)
+    for i in range(len(pts) - 1, 0, -1):
+        if abs(pts[i][1] - _end) > stop_eps:
+            break
+        _cut_at = i + 1
+    return pts[:_cut_at]
 
 
 def _green_track_waypoints(swing, frame_w, fps, cut_dur,
