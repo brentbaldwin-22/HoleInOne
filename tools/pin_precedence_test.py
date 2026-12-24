@@ -42,10 +42,10 @@ def pos(sig):
 print("\n1. both vertical paths ask for the mark first")
 PAIRS = [
     ("produce path",
-     "_grx = _green_pin_x(db, _up, _sw.get(\"idx\"), _fw)",
+     "_grx, _pin_src = _green_pin_x(\n                            db, _up,",
      "_grx = _green_focus_x(render_src, _cut)"),
     ("on-demand path",
-     "_grx = _green_pin_x(\n                                db, _prow,",
+     "_grx, _ = _green_pin_x(\n                                db, _prow,",
      "_grx = _green_focus_x(_vert_src, _cut)"),
 ]
 for name, marked, detected in PAIRS:
@@ -61,7 +61,8 @@ check("both fall back only when the mark is missing",
       SRC.count("if _grx is None:") >= 2)
 
 print("\n3. the diagnostic still says which one was used")
-check("'marked' is reported", '_pin_src = "marked"' in SRC)
+check("the source comes from the function, not a literal",
+      '_pin_src = "marked"' not in SRC)
 check("'detected' is reported", '"detected"' in SRC)
 check("pin_src still reaches the readout", "pin_src=_pin_src" in SRC)
 
@@ -95,17 +96,41 @@ def ask(pick=None, hole=None, cal=None):
 
 
 check("this swing's own clicks win over everything",
-      ask(pick={"x": 960}, hole={"x": 192}, cal={"x": 1728}) == 0.5,
+      ask(pick={"x": 960}, hole={"x": 192}, cal={"x": 1728}) == (0.5, "swing"),
       f"{ask(pick={'x': 960}, hole={'x': 192}, cal={'x': 1728})}")
 check("the hole's marked flag is used when there are no clicks",
-      ask(hole={"x": 192}, cal={"x": 1728}) == 0.1)
+      ask(hole={"x": 192}, cal={"x": 1728}) == (0.1, "hole"))
 check("calibration is used only when nothing is marked",
-      ask(cal={"x": 1728}) == 0.9)
+      ask(cal={"x": 1728}) == (0.9, "calib"))
 check("None when nothing is marked, so the detector can run",
-      ask() is None, f"{ask()}")
+      ask() == (None, None), f"{ask()}")
 check("a mark outside the frame is clamped, not passed through",
-      ask(pick={"x": 4000}) == 1.0 and ask(pick={"x": -50}) == 0.0)
-check("a junk mark does not raise", ask(pick={"nope": 1}) is None)
+      ask(pick={"x": 4000}) == (1.0, "swing")
+      and ask(pick={"x": -50}) == (0.0, "swing"))
+check("a junk mark does not raise", ask(pick={"nope": 1}) == (None, None))
+
+print("\n5. the source names WHICH rung, which is the 2270 question")
+# A stale carried-forward flag and a day-one calibration pin used to
+# report as "marked", exactly like a fresh click -- so a pan that
+# landed on the green but not at the hole was unattributable.
+check("three marked rungs are three distinct labels",
+      len({ask(pick={"x": 1})[1], ask(hole={"x": 1})[1],
+           ask(cal={"x": 1})[1]}) == 3)
+check("none of them still says 'marked'",
+      "marked" not in {ask(pick={"x": 1})[1], ask(hole={"x": 1})[1],
+                       ask(cal={"x": 1})[1]})
+check("a junk click falls THROUGH to the hole, not to nothing",
+      ask(pick={"nope": 1}, hole={"x": 192}) == (0.1, "hole"))
+check("a junk hole mark falls through to calibration",
+      ask(hole={"nope": 1}, cal={"x": 1728}) == (0.9, "calib"))
+check("a junk calibration pin reports no source, not a bare label",
+      ask(cal={"nope": 1}) == (None, None), f"{ask(cal={'nope': 1})}")
+check("slot None skips the swing's clicks but not the hole's flag",
+      pin_x(object(), object(), None, W) == (None, None)
+      and (_state.update(pick=None, hole={"x": 192}, cal=None)
+           or pin_x(object(), object(), None, W) == (0.1, "hole")))
+check("no frame width is no answer at all",
+      ask(pick={"x": 960}) and pin_x(object(), object(), 3, 0) == (None, None))
 
 print()
 if FAILED:

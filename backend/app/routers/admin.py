@@ -2009,8 +2009,9 @@ def make_clip_vertical(
                         # is also what the distance plate measures from,
                         # so preferring it keeps the pan and the printed
                         # yardage pointing at the same hole.
-                        _grx = _green_pin_x(db, _up, _sw.get("idx"), _fw)
-                        _pin_src = "marked" if _grx is not None else None
+                        _grx, _pin_src = _green_pin_x(
+                            db, _up, _sw.get("idx"), _fw,
+                        )
                         if _grx is None:
                             _grx = _green_focus_x(render_src, _cut)
                             _pin_src = ("detected" if _grx is not None
@@ -5419,7 +5420,7 @@ def _process_long_upload_segments(
                                 db.get(LongVideoUpload, progress_upload_id)
                                 if progress_upload_id else None
                             )
-                            _grx = _green_pin_x(
+                            _grx, _ = _green_pin_x(
                                 db, _prow, seg.get("idx"), _sw,
                             )
                             if _grx is None:
@@ -7148,7 +7149,7 @@ def _detect_cut_sec(video_path, step=3, min_sec=1.5):
 
 
 def _green_pin_x(db, row, slot, frame_w):
-    """The flagstick's x IN THE GREEN CAMERA, as a frame fraction.
+    """The flagstick's x IN THE GREEN CAMERA: (frame fraction, source).
 
     Mirrors the precedence `_apply_distance_plate` uses, so the closing
     pan and the yardage printed on the plate cannot disagree about
@@ -7165,12 +7166,19 @@ def _green_pin_x(db, row, slot, frame_w):
     `_green_ball_x` returns and the same space the composite preserves.
     Live `pin_detect` stays the caller's last resort: it is the only
     one of the four that has to find the flag in the picture, and on a
-    252 ft shot it did not. Returns None when nothing has been marked.
+    252 ft shot it did not. Returns (None, None) when nothing has been
+    marked.
+
+    The source names WHICH RUNG ANSWERED -- "swing", "hole" or
+    "calib". Reporting all three as "marked" made a stale
+    carried-forward flag and a day-one calibration pin read exactly
+    like a fresh click, which is the whole question when a closing pan
+    lands on the green but not at the hole.
     """
     try:
         w = float(frame_w or 0)
         if w <= 0 or row is None:
-            return None
+            return None, None
 
         def _frac(xy):
             try:
@@ -7184,20 +7192,24 @@ def _green_pin_x(db, row, slot, frame_w):
             if _pick.get("pin_green"):
                 _f = _frac(_pick["pin_green"])
                 if _f is not None:
-                    return _f
+                    return _f, "swing"
         _pin_e, _ = _pin_for_row(db, row)
         if (_pin_e or {}).get("green"):
             _f = _frac(_pin_e["green"])
             if _f is not None:
-                return _f
+                return _f, "hole"
         _cam = _green_camera_for(db, row)
         _img = (((_cam.green_homography or {}) if _cam else {})
                 .get("pin") or {}).get("image")
         if _img:
-            return _frac(_img)
-        return None
+            # _frac can still come back None on a malformed pin; a
+            # source without a number is not an answer.
+            _f = _frac(_img)
+            if _f is not None:
+                return _f, "calib"
+        return None, None
     except Exception:  # noqa: BLE001
-        return None
+        return None, None
 
 
 def _green_ball_x(swing, frame_w):
