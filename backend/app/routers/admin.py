@@ -12367,6 +12367,55 @@ D3_MAX_COMET_SEC = 3.0
 D3_MAX_DRAWN_COMET_SEC = 15.0
 
 
+def _even_pace(points, landing_frame=None):
+    """The replay's flight at one constant on-screen speed.
+
+    The arc half is paced by time and the plotted half by the measured
+    descent speed, so the comet crawled up the first half and raced
+    down the second. Re-time the flight (everything up to the landing)
+    so each frame moves the same distance along the path; the first and
+    last frames stay where they are, and the roll after the landing is
+    left alone.
+    """
+    try:
+        import math
+        _pts = sorted(
+            {int(p["frame"]): (float(p["x"]), float(p["y"]))
+             for p in points
+             if p.get("frame") is not None and p.get("x") is not None
+             and p.get("y") is not None}.items())
+        if len(_pts) < 3:
+            return list(points)
+        _land = int(landing_frame) if landing_frame is not None else None
+        _fl = [t for t in _pts if _land is None or t[0] <= _land]
+        _roll = [t for t in _pts if _land is not None and t[0] > _land]
+        if len(_fl) < 3:
+            return list(points)
+        _cum = [0.0]
+        for (_, a), (_, b) in zip(_fl, _fl[1:]):
+            _cum.append(_cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        _total = _cum[-1]
+        _f0, _f1 = _fl[0][0], _fl[-1][0]
+        if _total <= 0 or _f1 - _f0 < 2:
+            return list(points)
+        _out, _j = [], 0
+        for k in range(_f1 - _f0 + 1):
+            _d = _total * k / float(_f1 - _f0)
+            while _j < len(_cum) - 2 and _cum[_j + 1] < _d:
+                _j += 1
+            _seg = _cum[_j + 1] - _cum[_j]
+            _w = 0.0 if _seg <= 0 else (_d - _cum[_j]) / _seg
+            (_, a), (_, b) = _fl[_j], _fl[_j + 1]
+            _out.append({"frame": _f0 + k,
+                         "x": a[0] + (b[0] - a[0]) * _w,
+                         "y": a[1] + (b[1] - a[1]) * _w})
+        _out += [{"frame": f, "x": xy[0], "y": xy[1]} for f, xy in _roll]
+        return _out
+    except Exception as exc:  # noqa: BLE001
+        log.warning("green replay: could not even the pace: %s", exc)
+        return list(points)
+
+
 def _green_replay_window(row, slot: int, comet, gfps: float,
                          green_have: float | None = None,
                          green_impact_sec: float | None = None):
@@ -12397,6 +12446,7 @@ def _green_replay_window(row, slot: int, comet, gfps: float,
         _first = min(_have) if _have else None
         comet = [p for p in _arc
                  if _first is None or int(p["frame"]) < _first] + list(comet)
+        comet = _even_pace(comet, _hits[-1].get("landing_frame"))
         _fr = [int(p["frame"]) for p in comet if p.get("frame") is not None]
         if not _fr:
             return None
