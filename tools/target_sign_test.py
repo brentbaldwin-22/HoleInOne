@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.services import intro_overlay as io  # noqa: E402
 
 FAILED = []
+io.TARGET_SIGN_ENABLED = True   # the stake is off in production; test its placement
 
 
 def check(label, got, want=True):

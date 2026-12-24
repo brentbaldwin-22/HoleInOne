@@ -458,6 +458,8 @@ def render_target_sign(yardage: int | None, pole_height: int = 130) -> Image.Ima
 # flag. Proportional and not a pixel count, because the same clip
 # gets produced at more than one size.
 TARGET_POLE_FRAC = 0.12
+# The 'TO HOLE' stake is switched off for now. Set True to bring it back.
+TARGET_SIGN_ENABLED = False
 # The pole's tip stops this share of the frame ABOVE the flag, at the
 # treeline, instead of planting on the green.
 TARGET_TIP_LIFT_FRAC = 0.06
@@ -474,7 +476,7 @@ def place_target_sign(yardage, target_xy, frame_h=None):
     different heights depending on which path made the clip -- and
     which path made a clip is not something anybody watching can see.
     """
-    if target_xy is None:
+    if not TARGET_SIGN_ENABLED or target_xy is None:
         return None
     try:
         tx, ty = int(target_xy[0]), int(target_xy[1])
