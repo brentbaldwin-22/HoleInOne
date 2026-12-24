@@ -3322,7 +3322,11 @@ export function ClickToPlotModal({
     setRestGreen({ x: Math.round(pt.x), y: Math.round(pt.y) });
     setRestGreenFrame(greenViewFrame ?? green.frame ?? null);
     setPlaceOnGreen(null);
-    setRestNote("ball at rest marked — Save & close to keep it");
+    // Marking where the ball stopped turns the green view replay on
+    // (it can still be unticked).
+    setGreenReplay(true);
+    setRestNote("ball at rest marked — green view replay turned on · "
+      + "Save & close to keep it");
   }
 
   const loadCalInfo = useCallback(async () => {
