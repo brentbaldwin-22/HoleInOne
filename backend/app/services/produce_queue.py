@@ -234,7 +234,20 @@ def forget(clips_dir, upload_id: int, slot: int) -> bool:
 # project has spent its time on.
 
 
-def fingerprint(kwargs: dict, style: str | None = None) -> str:
+# Bump when the renderer's output changes for the same inputs (new
+# overlays, replay effects), so unchanged swings are produced again.
+RENDER_REV = "2026-12-24-replay-fx"
+
+# The swing-record keys that change what is drawn but are not in the
+# job kwargs: the hand-plotted descent, the replay and the drawn arcs.
+_DRAWN_KEYS = ("green_track", "green_replay", "green_replay_arc",
+               "green_arc", "tracer_arc", "tracer_end", "tracer_flight_sec",
+               "rest_manual", "rest_manual_frame", "landing_frame",
+               "landing")
+
+
+def fingerprint(kwargs: dict, style: str | None = None,
+                record: dict | None = None) -> str:
     """A digest of everything the produced clip is drawn from."""
     import hashlib
 
@@ -267,6 +280,8 @@ def fingerprint(kwargs: dict, style: str | None = None) -> str:
         # needs redrawing, so a fingerprint that ignored it would make
         # the change invisible to exactly the swings it applies to.
         "style": style,
+        "rev": RENDER_REV,
+        "record": {k: (record or {}).get(k) for k in _DRAWN_KEYS},
     }
     return hashlib.sha256(
         json.dumps(_parts, sort_keys=True, default=str).encode()

@@ -17081,9 +17081,10 @@ def wizard_produce(
     # minute. A skipped render that was needed is an operator whose
     # correction silently did nothing, which is the failure this
     # project has spent most of its time on.
-    _fp = _pq.fingerprint(_job_kwargs, _ts.current().get("name"))
     _prev = next((_s for _s in (saved.get("swings") or [])
                   if int(_s.get("idx", -1)) == int(swing_idx)), None) or {}
+    _fp = _pq.fingerprint(_job_kwargs, _ts.current().get("name"),
+                          record=_prev)
     _have = None
     if _prev.get("produced_fingerprint") == _fp and _prev.get("clip_id"):
         _c = db.get(VideoClip, int(_prev["clip_id"]))
@@ -17110,7 +17111,7 @@ def wizard_produce(
     if not _qrec.get("replaced"):
         _n_out = _produce_began(upload_id)
     _debugx_set("produce", upload_id, done=0, total=0,
-                running=True, error=None,
+                running=True, error=None, swing=int(swing_idx) + 1,
                 stage=("Queued" if _n_out <= 1 else
                        "Queued — %d to produce on this recording" % _n_out))
     _pq_ensure_worker()

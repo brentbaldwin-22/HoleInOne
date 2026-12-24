@@ -5058,7 +5058,7 @@ export function ClickToPlotModal({
           + `point(s) outside f${_lo2}-f${_hi2} around impact f${_impF} `
           + "- they belong to a different swing");
       }
-      await api.wizardProduce(adminPassword, row.id, {
+      const _res = await api.wizardProduce(adminPassword, row.id, {
         // See `claimForFlow`.
         claim_for_flow: !!claimForFlow,
         // HOW LONG THE BALL IS IN THE AIR. Sent always, never null --
@@ -5110,6 +5110,13 @@ export function ClickToPlotModal({
         points: plotted.length >= 2 ? plotted : null,
         launch_frame: plotted.length ? plotted[0].frame : null,
       });
+      // The server skips a produce when nothing the clip is drawn from
+      // changed; say so instead of announcing one that never runs.
+      if (_res?.unchanged) {
+        onDone?.(false, "Not re-produced: nothing that affects the clip "
+          + "changed since it was last produced.");
+        return;
+      }
       onDone?.(true, null);
     } catch (e) {
       // The modal is gone, so the failure has to surface on the card.

@@ -111,9 +111,23 @@ def _clip_row(c: VideoClip, course_name=None, cut_idx=None) -> dict:
         "participant_id": c.participant_id,
         "created_at": c.created_at.isoformat() if c.created_at else None,
         # When this clip was produced (the flow's stamp, else creation).
-        "produced_at": ((c.flow_run_at or c.created_at).isoformat()
-                        if (c.flow_run_at or c.created_at) else None),
+        "produced_at": _produced_at(c),
     }
+
+
+def _produced_at(c) -> str | None:
+    """When the clip file was last written (a re-produce rewrites the
+    same row, so the row's own stamps only say when it first existed)."""
+    try:
+        from .admin import CLIPS_DIR
+        _u = c.source_url or c.tracer_url or ""
+        _f = CLIPS_DIR / Path(str(_u)).name if _u else None
+        if _f is not None and _f.exists():
+            return datetime.utcfromtimestamp(_f.stat().st_mtime).isoformat()
+    except Exception:  # noqa: BLE001
+        pass
+    _t = c.flow_run_at or c.created_at
+    return _t.isoformat() if _t else None
 
 
 def _cut_frames(k: AudioCut) -> dict:
