@@ -2058,6 +2058,9 @@ def make_clip_vertical(
                         _trk, _rxy, _fps, _fw, _cut, golfer_x=_gx,
                         impact_t=_imp_t, green_x=_grx,
                         ball_green_x=_bgx, total_dur=_tdur,
+                        green_track=_green_track_waypoints(
+                            _sw, _fw, _fps, _cut,
+                        ),
                         opening_x=(
                             _tsx.get("x") if _tsx else None
                         ),
@@ -5478,6 +5481,9 @@ def _process_long_upload_segments(
                             _trk, _rxy, float(_seg_fps), _sw, _cut,
                             golfer_x=_gx, impact_t=_imp_t, green_x=_grx,
                             ball_green_x=_bgx, total_dur=_tdur,
+                            green_track=_green_track_waypoints(
+                                seg, _sw, float(_seg_fps), _cut,
+                            ),
                             opening_x=(
                                 _tsx.get("x") if _tsx else None
                             ),
@@ -7184,10 +7190,53 @@ def _green_ball_x(swing, frame_w):
         return None
 
 
+def _green_track_waypoints(swing, frame_w, fps, cut_dur,
+                           lead_sec=None):
+    """The green comet's own path, as (composite_seconds, x_fraction).
+
+    `_green_ball_x` reduces this same track to its last point; the pan
+    needs the whole chain so it can ride the descent.
+
+    TIME BASE: `green_track` frames are GREEN-SOURCE frame numbers, and
+    the cut is chosen `D3_DESCENT_LEAD_SEC` before the first plotted
+    point -- so that point lands at `cut + lead` and the rest follow at
+    their own spacing. Anchoring on the first point rather than an
+    absolute green timestamp avoids needing the green seek offset,
+    which is not in scope at every call site. `fps` is the rate those
+    frames were counted at; both rigs record at the same rate, so the
+    composite's fps is right until that stops being true.
+    """
+    try:
+        w = float(frame_w or 0)
+        f = float(fps or 0)
+        if w <= 0 or f <= 0 or cut_dur is None or not isinstance(swing, dict):
+            return None
+        pts = sorted(
+            (int(q["frame"]), float(q["x"]))
+            for q in (swing.get("green_track") or [])
+            if isinstance(q, dict)
+            and q.get("frame") is not None and q.get("x") is not None
+        )
+        if len(pts) < 2:
+            # One point is a position, not a path -- the existing
+            # ball-anchored beats handle that better than a
+            # "follow" with nothing to follow.
+            return None
+        _lead = (D3_DESCENT_LEAD_SEC if lead_sec is None else float(lead_sec))
+        f0 = pts[0][0]
+        return [
+            (float(cut_dur) + _lead + (fr - f0) / f,
+             min(1.0, max(0.0, x / w)))
+            for fr, x in pts
+        ]
+    except (TypeError, ValueError, KeyError, ZeroDivisionError):
+        return None
+
+
 def _vertical_pan_path(
     track, rest_xy, fps, frame_w, cut_dur=None, golfer_x=None,
     impact_t=None, green_x=None, ball_green_x=None, total_dur=None,
-    opening_x=None, opening_t=None,
+    opening_x=None, opening_t=None, green_track=None,
 ):
     """Waypoints (time_sec, x_fraction) for the vertical follow-pan:
     hold on the golfer through address/swing, glide along the tracked
@@ -7322,7 +7371,31 @@ def _vertical_pan_path(
             float(total_dur) - float(cut_dur) - _GREEN_END_HOLD_SEC
             if total_dur is not None else None
         )
-        if _ball_x is None:
+        if green_track:
+            # Ride the comet down, then leave for the flag the moment
+            # it stops. The beats below park on one x and walk to the
+            # pin on a timer, which slid the crop off a ball still in
+            # the air whenever the descent outlasted the hold.
+            path.append((float(cut_dur), green_track[0][1]))
+            _prev = float(cut_dur)
+            for _t, _x in green_track:
+                # Monotonic: repeated frames would otherwise give two
+                # waypoints at one timestamp and interpolate backwards.
+                _t = max(float(_t), _prev + 1e-3)
+                path.append((_t, _x))
+                _prev = _t
+            _x_end = green_track[-1][1]
+            if _pin_x is not None and abs(_pin_x - _x_end) >= 0.01:
+                # Shrink the move on a short tail, but keep the floor
+                # so it still reads as a pan and not a second cut.
+                _pan = _GREEN_PIN_PAN_SEC
+                if total_dur is not None:
+                    _room = (float(total_dur) - _GREEN_END_HOLD_SEC - _prev)
+                    if _room < _pan:
+                        _pan = max(_GREEN_PIN_PAN_MIN_SEC, max(0.0, _room))
+                path.append((_prev + _pan, _pin_x))
+            # Nothing after: interpolation holds the flag to the end.
+        elif _ball_x is None:
             # Nothing to open on. The flag, or the middle of the frame.
             path.append((
                 float(cut_dur),
