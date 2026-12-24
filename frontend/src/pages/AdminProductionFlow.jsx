@@ -1539,13 +1539,15 @@ export default function AdminProductionFlow() {
           there is one core, and shows the two clips next to each
           other with what differs between them. Minutes, not
           seconds: it is two whole productions. */}
-      <div style={{ marginTop: 5, display: "flex", gap: 6,
-                    alignItems: "baseline", flexWrap: "nowrap",
-                    whiteSpace: "nowrap" }}>
+      <div className="tiny" style={{ marginTop: 5, display: "flex",
+                    gap: 6, alignItems: "baseline", flexWrap: "wrap",
+                    fontSize: "0.66rem" }}>
       <span className="muted">Compare</span>
       <button type="button" className="linklike"
               style={{ width: "auto", padding: 0, background: "none",
-                       border: "none", font: "inherit", cursor: "pointer",
+                       border: "none", font: "inherit", fontSize: "inherit",
+                       fontWeight: 600, letterSpacing: "0.06em",
+                       textTransform: "uppercase", cursor: "pointer",
                        color: "var(--link, #2f3fe0)",
                        textDecoration: "underline" }}
               disabled={!!cmpBusy}
@@ -1574,7 +1576,9 @@ export default function AdminProductionFlow() {
           composite the other two read. */}
       <button type="button" className="linklike"
               style={{ width: "auto", padding: 0, background: "none",
-                       border: "none", font: "inherit", cursor: "pointer",
+                       border: "none", font: "inherit", fontSize: "inherit",
+                       fontWeight: 600, letterSpacing: "0.06em",
+                       textTransform: "uppercase", cursor: "pointer",
                        color: "var(--link, #2f3fe0)",
                        textDecoration: "underline" }}
               disabled={!!styBusy || !!cmpBusy}
