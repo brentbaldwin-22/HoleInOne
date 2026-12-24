@@ -6630,6 +6630,25 @@ def _pick_tracer_foot(cands):
     return max(cands, key=lambda c: (c[2], -c[1]))
 
 
+def _tracer_style_bgr():
+    """The BGR the tracer is actually drawn in, for the detector.
+
+    `glow` carries no colour of its own; it draws ai_tracer's own
+    constant, which is blue. Never raises: a wrong colour gives a
+    weaker anchor, an exception gives no clip.
+    """
+    try:
+        from ..services import tracer_style as _ts
+        _st = _ts.current() or {}
+        _c = _st.get("bgr")
+        if _c and len(_c) == 3:
+            return tuple(int(v) for v in _c)
+        return (255, 110, 40)          # ai_tracer's glow blue
+    except Exception:  # noqa: BLE001
+        from ..services.tracer_style import ORANGE_BGR
+        return tuple(int(v) for v in ORANGE_BGR)
+
+
 def _tracer_start_x(video_path, max_scan_sec=8.0, step=2, from_sec=0.0,
                     win_start_sec=_TRACER_WIN_START_SEC,
                     win_end_sec=_TRACER_WIN_END_SEC, impact_t=None,
@@ -6643,9 +6662,9 @@ def _tracer_start_x(video_path, max_scan_sec=8.0, step=2, from_sec=0.0,
     stands nearest the camera. The tracer cannot be missing, because it
     is burned into the very frames being cropped.
 
-    The stroke is three fixed broadcast blues (ai_tracer's
-    TRACER_CORE/GLOW/INNER_BGR), so the mask is a channel-difference
-    test rather than a hue guess. Two things also pass that test and
+    The stroke is one configured colour (`tracer_style.current()`,
+    orange by default), so the mask is a channel-difference test on
+    THAT colour rather than a hue guess. Two things also pass it and
     are not tracers, and both are handled here:
 
       a clear sky    — same blue dominance at the zenith, but it is a
@@ -6675,16 +6694,33 @@ def _tracer_start_x(video_path, max_scan_sec=8.0, step=2, from_sec=0.0,
         import cv2
         import numpy as np
 
+        # MATCH THE COLOUR WE ACTUALLY DRAW. This was a hard-coded
+        # blue-dominance test while tracer_style.DEFAULT has been
+        # "broadcast-orange" (B=34, R=255) -- so `b >= 175` could
+        # never be true of the stroke, and the scan settled on
+        # whatever else in frame was bluest. On a green that is the
+        # flag or a rake handle, which is where open@cut 0.761 came
+        # from on a clip whose tracer sits near 0.39.
+        #
+        # Thresholds are scaled from the style colour's own channel
+        # separations rather than fixed, so the test is proportionally
+        # as strict for orange as the 175/70/30 was for blue. A fixed
+        # 70/30 on orange would also pass dry sand and dormant rough.
+        _bgr = _tracer_style_bgr()
+        _order = sorted(range(3), key=lambda i: _bgr[i])
+        _lo, _mid, _hi = _order
+        _sep_lo = max(40, int(round((_bgr[_hi] - _bgr[_lo]) * 0.32)))
+        _sep_mid = max(25, int(round((_bgr[_hi] - _bgr[_mid]) * 0.26)))
+
         def _blue(frame):
-            b = frame[:, :, 0].astype(np.int16)
-            g = frame[:, :, 1].astype(np.int16)
-            r = frame[:, :, 2].astype(np.int16)
-            # Loosened: the stroke is drawn with a glow and alpha, so
-            # real pixels are blends of the three constants with
-            # whatever is behind them, never the constants themselves.
-            # The area cap below is what rejects sky, not tightness
-            # here.
-            return (b >= 175) & ((b - r) >= 70) & ((b - g) >= 30)
+            # Named for history; it matches the configured stroke.
+            # The stroke is drawn with alpha, so real pixels are blends
+            # with whatever is behind them, never the constant itself.
+            # The area cap below is what rejects sky, not tightness.
+            c = [frame[:, :, i].astype(np.int16) for i in range(3)]
+            return ((c[_hi] >= 175)
+                    & ((c[_hi] - c[_lo]) >= _sep_lo)
+                    & ((c[_hi] - c[_mid]) >= _sep_mid))
 
         cap = cv2.VideoCapture(str(video_path))
         if not cap.isOpened():
