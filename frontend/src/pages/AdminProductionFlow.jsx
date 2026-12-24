@@ -1539,8 +1539,15 @@ export default function AdminProductionFlow() {
           there is one core, and shows the two clips next to each
           other with what differs between them. Minutes, not
           seconds: it is two whole productions. */}
-      <button type="button" className="btn ghost small"
-              style={{ marginTop: 5, width: "100%" }}
+      <div style={{ marginTop: 5, display: "flex", gap: 6,
+                    alignItems: "baseline", flexWrap: "nowrap",
+                    whiteSpace: "nowrap" }}>
+      <span className="muted">Compare</span>
+      <button type="button" className="linklike"
+              style={{ width: "auto", padding: 0, background: "none",
+                       border: "none", font: "inherit", cursor: "pointer",
+                       color: "var(--link, #2f3fe0)",
+                       textDecoration: "underline" }}
               disabled={!!cmpBusy}
               title={"Produce this swing on both the current pipeline and "
                      + "the new single-pass one, and show them side by "
@@ -1556,16 +1563,20 @@ export default function AdminProductionFlow() {
                   setCmpErr(e?.message || String(e));
                 } finally { setCmpBusy(null); }
               }}>
-        {cmpBusy === k.id ? "producing both…" : "⇄ compare pipelines"}
+        {cmpBusy === k.id ? "producing both…" : "Pipelines"}
       </button>
+      <span className="muted">|</span>
       {/* ── COMPARE TRACER STYLES ───────────────────────────────
           Three productions of this swing through the SAME pipeline,
           differing only in the line drawn on it: the glow we ship,
           and two tapered broadcast ribbons. Longer than the pipeline
           comparison, and the first of the three pays for the clean
           composite the other two read. */}
-      <button type="button" className="btn ghost small"
-              style={{ marginTop: 5, width: "100%" }}
+      <button type="button" className="linklike"
+              style={{ width: "auto", padding: 0, background: "none",
+                       border: "none", font: "inherit", cursor: "pointer",
+                       color: "var(--link, #2f3fe0)",
+                       textDecoration: "underline" }}
               disabled={!!styBusy || !!cmpBusy}
               title={"Produce this swing three times through the single "
                      + "pass with three different tracers — the current "
@@ -1583,8 +1594,9 @@ export default function AdminProductionFlow() {
                   setStyErr(e?.message || String(e));
                 } finally { setStyBusy(null); }
               }}>
-        {styBusy === k.id ? "drawing three…" : "✎ compare tracer styles"}
+        {styBusy === k.id ? "drawing three…" : "Tracer Style"}
       </button>
+      </div>
       {k.produce_error && (
         <div className="tiny err-text" style={{ marginTop: 4 }}>
           {k.produce_error}
