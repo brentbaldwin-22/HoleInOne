@@ -1994,24 +1994,27 @@ def make_clip_vertical(
                     _grx = None
                     _pin_src = None
                     if _cut is not None:
-                        # THE FLAG IN THESE FRAMES FIRST. A marked pin
-                        # is where somebody clicked once -- possibly on
-                        # a different day, and pins move daily. The
-                        # flagstick in this clip's own green half is
-                        # where it stood for THIS shot.
+                        # THE MARK FIRST, THE DETECTOR LAST -- the
+                        # order _green_pin_x documents, and the one the
+                        # other vertical path already used. Detecting
+                        # first was taken as a bet that a wrong read
+                        # would come back empty; it does not. On clip
+                        # 2352 pin_detect returned the flag at 0.522 on
+                        # five frames out of thirty and 0.059 -- the
+                        # left edge, most likely a tree -- on the other
+                        # twenty-five, so the closing pan ran off the
+                        # wrong side of the green and sat there.
                         #
-                        # TRADE-OFF, STATED: the marks are also what
-                        # the distance plate measures from, so a
-                        # detection that disagrees with them puts the
-                        # pan and the printed yardage in different
-                        # places. The marks remain the fallback, so a
-                        # failed detection costs nothing; a confidently
-                        # wrong one is the risk being taken here.
-                        _grx = _green_focus_x(render_src, _cut)
-                        _pin_src = "detected" if _grx is not None else None
+                        # A mark can be a day old and pins move, but it
+                        # is also what the distance plate measures from,
+                        # so preferring it keeps the pan and the printed
+                        # yardage pointing at the same hole.
+                        _grx = _green_pin_x(db, _up, _sw.get("idx"), _fw)
+                        _pin_src = "marked" if _grx is not None else None
                         if _grx is None:
-                            _grx = _green_pin_x(db, _up, _sw.get("idx"), _fw)
-                            _pin_src = "marked" if _grx is not None else None
+                            _grx = _green_focus_x(render_src, _cut)
+                            _pin_src = ("detected" if _grx is not None
+                                        else None)
                     _diag.update(pin_src=_pin_src)
                     # Ball-at-rest on the green, and how long the
                     # clip runs — the two ends of the closing pan.
