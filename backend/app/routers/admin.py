@@ -7411,7 +7411,14 @@ def _vertical_pan_path(
         # post-cut track points dropped above, t_last is always before
         # the cut, and a clip whose track ran long must still get its
         # green half.
-        path.append((max(t_last + 0.01, cut_dur - 0.01), x_last))
+        # NEVER PAST THE CUT. With the tee track ending within 10ms
+        # of it, `t_last + 0.01` landed AFTER the green's opening
+        # waypoint and dragged the crop back toward the tee for a
+        # third of a second -- the swing out to 0.496 on clip 2352.
+        _hold_t = min(max(t_last + 0.01, cut_dur - 0.01),
+                      float(cut_dur) - 1e-3)
+        if _hold_t > t_last:
+            path.append((_hold_t, x_last))
         # WHERE THE GREEN IS, NOT THE MIDDLE OF THE PICTURE.
         # This used to pan to 0.5 at the cut -- the geometric centre
         # of the green frame, which is not where the green is. On
