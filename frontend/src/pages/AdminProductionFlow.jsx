@@ -1190,12 +1190,7 @@ export default function AdminProductionFlow() {
           {" "}· {r.course_name || `course #${r.course_id}`}
         </span>
       </div>
-      <div className="tiny muted">
-        {fmtWhen(r.captured_at)} · {fmtDur(r.duration_sec)}
-        {" · "}
-        {r.trigger_zone == null ? "no zone recorded"
-          : zoneName(r.trigger_zone, r.trigger_zone_label)}
-      </div>
+      <div className="tiny muted">Swing on {fmtWhen(r.captured_at)}</div>
       <div className="row" style={{ gap: 6, marginTop: 5, flexWrap: "wrap" }}>
         <button type="button" className="btn ghost small"
                 disabled={!r.tee_url}
@@ -1259,23 +1254,6 @@ export default function AdminProductionFlow() {
       )}
       {!busy && run?.report && (
         <>
-          <div className="tiny" style={{ marginTop: 4 }}>
-            {run.report.n_cuts ?? 0} cut
-            {run.report.n_cuts === 1 ? "" : "s"} ·{" "}
-            {run.report.n_clips ?? 0} draft
-            {run.report.n_clips === 1 ? "" : "s"}
-            {run.report.cleared?.cuts > 0 && (
-              <span className="muted">
-                {" "}· replaced {run.report.cleared.cuts} from an
-                earlier run
-              </span>
-            )}
-          </div>
-          {run.report.reason && (
-            <div className="tiny muted" style={{ marginTop: 2 }}>
-              {run.report.reason}
-            </div>
-          )}
           <button type="button" className="btn ghost small"
                   style={{ marginTop: 5, width: "100%" }}
                   onClick={() => setTimingsFor((t) => ({
@@ -1334,19 +1312,6 @@ export default function AdminProductionFlow() {
           wizard, one recording at a time, so "the green cuts are
           inconsistent" could not be read against the thing that makes
           them so. Down the column, a bad one stands out. */}
-      {r.green_delta_sec != null && (
-        <div className="tiny" style={{ marginTop: 4 }}>
-          <span className="muted">tee→green offset </span>
-          <b>{r.green_delta_sec > 0 ? "+" : ""}{r.green_delta_sec}s</b>
-          <span className={/assumed/.test(r.green_delta_source || "")
-            ? "err-text" : "muted"}>
-            {" "}· {r.green_delta_source}
-            {/assumed/.test(r.green_delta_source || "")
-              ? " — nothing measured it, so the green is cut at the "
-                + "tee's own seconds" : ""}
-          </span>
-        </div>
-      )}
       {/* ── AND WHAT THE RING DROPPED ────────────────────────────
           The offset above is only half of what places a green cut.
           The ring records one-second segments and the extract
@@ -1431,14 +1396,6 @@ export default function AdminProductionFlow() {
           to narrow the page to this one recording, which is the
           opposite of what the page is for. The numbers were always
           the useful half of it. */}
-      {(nCuts[r.id] || nDrafts[r.id] || nFinals[r.id]) ? (
-        <div className="tiny muted" style={{ marginTop: 6 }}>
-          → {nCuts[r.id] || 0} cut{(nCuts[r.id] || 0) === 1 ? "" : "s"}
-          {" · "}{nDrafts[r.id] || 0} draft
-          {(nDrafts[r.id] || 0) === 1 ? "" : "s"}
-          {(nFinals[r.id] || 0) > 0 && ` · ${nFinals[r.id]} final`}
-        </div>
-      ) : null}
     </div>
     );
   };
@@ -1490,58 +1447,6 @@ export default function AdminProductionFlow() {
                     title={"a draft was produced from this cut and has "
                            + "since been deleted — the cut can go back "
                            + "to the recording"}>draft deleted</span>}
-      </div>
-      <div className="tiny muted">
-        {/* THE PEAK, NOT THE IMPACT. This said "impact at 33.48s",
-            which is the microphone's peak -- the strike plus whatever
-            the mic, the encoder and the ring buffer add. Calling it
-            the impact is how a lag of zero goes unnoticed. */}
-        {hand ? "marked at " : "peak at "}
-        {k.peak_time_sec?.toFixed?.(2) ?? "—"}s
-        {k.ratio != null ? ` · ×${Number(k.ratio).toFixed(1)}` : ""}
-        {k.attack_ms != null
-          ? ` · ${Number(k.attack_ms).toFixed(0)}ms attack` : ""}
-      </div>
-      {/* ── AND THE SAME THING IN FRAMES ───────────────────────────
-          The cut is recorded in seconds and every produce question is
-          about frames, so "the cut is at 33.48s" and "it produced
-          f2009" could not be compared without knowing this
-          recording's frame rate and this hole's lag by heart. Both
-          are on the row now, as they were when the cut was made. */}
-      {k.peak_frame != null && (
-        <div className="tiny">
-          <span className="muted">f{k.peak_frame}</span>
-          {k.fps ? <span className="muted"> @ {k.fps}fps</span> : null}
-          {k.lag_frames ? (
-            <span className="muted">
-              {" "}· less {Number(k.lag_sec).toFixed(2)}s lag
-              {" "}({k.lag_frames}f) →{" "}
-              <b>strike f{k.impact_frame}</b>
-            </span>
-          ) : hand ? (
-            /* NOTHING TO CORRECT, which is a different sentence from
-               "the correction is zero". A lag is how far a
-               microphone's peak trails the strike; this frame was
-               chosen by somebody watching the ball being hit, so
-               there is no delay in it to subtract and a card reading
-               "lag 0.00s" invited the question of whether the hole's
-               lag had simply never been set. */
-            <span className="muted">
-              {" "}· marked by hand, so the{" "}
-              <b>strike is f{k.impact_frame}</b>
-            </span>
-          ) : (
-            <span className="muted">
-              {" "}· lag 0.00s, so the strike is taken as{" "}
-              <b>f{k.impact_frame}</b>
-            </span>
-          )}
-        </div>
-      )}
-      <div className="tiny muted">
-        {k.start_sec?.toFixed?.(1)}s–{k.end_sec?.toFixed?.(1)}s
-        {k.trigger_zone != null
-          ? ` · ${zoneName(k.trigger_zone, k.trigger_zone_label)}` : ""}
       </div>
       {/* LINKS, NOT THUMBNAILS: two 110px tiles of a dark tee box
           tell an operator nothing the numbers above do not, and cost
@@ -1780,13 +1685,8 @@ export default function AdminProductionFlow() {
           </span>
         )}
         <span className="muted"> · Hole {c.hole_number}</span>
-        {c.cut_idx == null && (
-          <span className="muted tiny">
-            {" "}· could not be matched to a cut
-          </span>
-        )}
       </div>
-      <div className="tiny muted">{fmtWhen(c.captured_at)}</div>
+      <div className="tiny muted">Swing on {fmtWhen(c.captured_at)}</div>
       {c.produced_at && (
         <div className="tiny muted">Produced on {fmtWhen(c.produced_at)}</div>
       )}
@@ -1835,48 +1735,6 @@ export default function AdminProductionFlow() {
             {acting === `work-${c.long_upload_id}`
               ? "reading…" : "show work"}
           </button>
-      )}
-      {c.cut_frames && (
-        <div className="tiny muted" style={{ marginTop: 4 }}>
-          cut f{c.cut_frames[0]}–f{c.cut_frames[1]}
-          {c.impact_frame != null && <> · impact f{c.impact_frame}</>}
-        </div>
-      )}
-      {/* ── WHOSE FRAME THAT IS ────────────────────────────────────
-          "It identified impact frame 2009 instead of 1920" is only
-          answerable next to what the AUDIO said. When the two agree
-          there is nothing to say and this stays quiet; when they
-          differ the gap is the whole story of the clip, so it is
-          spelled out in frames, in seconds, and with where the
-          produce's number came from. */}
-      {c.impact_differs ? (
-        <div className="tiny" style={{ marginTop: 2 }}>
-          <span className="pill small">impact moved</span>{" "}
-          <span className="muted">{c.impact_differs}</span>
-        </div>
-      ) : c.audio_impact_frame != null && c.impact_frame != null ? (
-        <div className="tiny muted" style={{ marginTop: 2 }}>
-          the audio put the strike at f{c.audio_impact_frame} too
-          {c.audio_peak_sec != null && (
-            <> (peak {Number(c.audio_peak_sec).toFixed(2)}s
-              {" "}less {Number(c.audio_lag_sec ?? 0).toFixed(2)}s lag)</>
-          )}
-        </div>
-      ) : null}
-      {/* AND HOW IT WAS ARRIVED AT, agreement or not: a frame measured
-          off the ball leaving its spot and one subtracted from a peak
-          are different kinds of evidence and looked identical. */}
-      {c.impact_from && (
-        <div className="tiny muted" style={{ marginTop: 2 }}>
-          {c.impact_from}
-        </div>
-      )}
-      {c.no_tracer && (
-        <div className="tiny" style={{ marginTop: 2 }}>
-          <span className="pill small">no tracer</span>{" "}
-          <span className="muted">{c.no_tracer} — the clip is cut from
-            the audio impact; plot the ascent by hand to draw it.</span>
-        </div>
       )}
       {c.frames_disagree && (
         <div className="tiny err-text" style={{ marginTop: 2 }}>
@@ -1930,11 +1788,6 @@ export default function AdminProductionFlow() {
             </button>
           </>
         )}
-        {done && (
-          <span className="tiny muted">
-            approved — it is in Final produced
-          </span>
-        )}
       </div>
     </div>
     );
@@ -1957,7 +1810,7 @@ export default function AdminProductionFlow() {
         )}
         <div className="tiny muted" style={{ marginTop: 4 }}>
           {c.cut_idx != null ? `swing ${c.cut_idx + 1} · ` : ""}
-          {fmtWhen(c.captured_at)}
+          Swing on {fmtWhen(c.captured_at)}
           {c.produced_at && (
             <div>Produced on {fmtWhen(c.produced_at)}</div>
           )}
