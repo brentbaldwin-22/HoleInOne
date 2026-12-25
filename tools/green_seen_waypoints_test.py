@@ -12,6 +12,7 @@ get wrong, and trims the tail where the ball has come to rest.
     python3 tools/green_seen_waypoints_test.py
 """
 import pathlib
+import re
 import sys
 import types
 
@@ -22,7 +23,14 @@ sys.modules.setdefault("app.routers", types.ModuleType("app.routers"))
 
 _i = SRC.index("def _green_seen_waypoints(")
 _ns = {"__package__": "app.routers", "__name__": "app.routers.admin"}
+# Read the module-level gates out of the source rather than retyping
+# them, so a changed threshold cannot pass a stale test.
+for _m in re.finditer(r"^(_[A-Z][A-Z0-9_]*)\s*=\s*([-\d.]+)\s*$", SRC, re.M):
+    _ns[_m.group(1)] = (float(_m.group(2)) if "." in _m.group(2)
+                        else int(_m.group(2)))
 exec(SRC[_i:SRC.index("\ndef ", _i + 1)], _ns)
+MAX_SPEED = _ns["_GREEN_TRACK_MAX_SPEED"]
+MIN_STEP = _ns["_GREEN_TRACK_MIN_STEP"]
 seen = _ns["_green_seen_waypoints"]
 
 FAILED = []
@@ -65,7 +73,7 @@ check("sorted by time", [t for t, _ in w] == sorted(t for t, _ in w))
 check("(seconds, x) pairs of floats",
       all(isinstance(a, float) and isinstance(b, float) for a, b in w))
 
-print("\n5. never returns a single point")
+print("\n5. the path stays usable")
 # everything identical -> the trim must still leave a usable path
 flat = {"track": [(7.5, 0.3), (7.6, 0.3), (7.7, 0.3), (7.8, 0.3)]}
 w = seen(flat)
@@ -78,6 +86,12 @@ check("the vertical renderer prefers it over the stored track",
       _w == 2, f"{_w} of 2 call sites")
 check("...with the metadata still there as the fallback",
       SRC.count("or _green_track_waypoints(") == 2)
+# The readout is how a wrong pan gets diagnosed, so `gball` has to be
+# the comet the crop followed, not the raw scan that included grass.
+_g = SRC.index("green_ball_x=(")
+check("the readout's gball is the comet the pan follows",
+      "_gw" in SRC[_g:_g + 240],
+      SRC[_g:SRC.index(")," , _g) + 1].split("\n")[1].strip())
 
 print("\n6. clip 2352, the numbers measured off the file")
 real = [(7.549, 0.3115), (7.566, 0.3115), (7.583, 0.3115), (7.599, 0.3115),
@@ -92,6 +106,59 @@ check("opens on the comet, nowhere near the metadata's 0.761",
       abs(w[0][1] - 0.3115) < 1e-6 and abs(w[0][1] - 0.761) > 0.4,
       f"opens {w[0][1]:.3f}")
 check("ends where the ball rests", abs(w[-1][1] - 0.2969) < 1e-6)
+
+print("\n7. the comet only -- nothing else wearing orange")
+# Clip 2280, hole 8: a sunlit clump of dormant grass at x=0.90 passes
+# the orange test on every frame of the green half. The scan reported
+# gball 0.807 and the crop panned out to empty rough before turning
+# back for the flag.
+C2280 = [(5.799 + i * 0.0167, x) for i, x in enumerate(
+    [0.4714, 0.4667, 0.4667, 0.4604, 0.4604, 0.4604, 0.4604, 0.4604,
+     0.4604, 0.4604, 0.4604, 0.4604, 0.4604, 0.4604, 0.4604, 0.4604,
+     0.4365, 0.4365])]
+GRASS = [(6.10 + i * 0.0167, 0.807) for i in range(8)]
+
+w = seen({"track": C2280})
+check("the clean comet is untouched", len(w) == 17 and w[0][1] == 0.4714,
+      f"{len(w)} pts, ends {w[-1][1]}")
+_clean_end = w[-1][1]
+
+w = seen({"track": C2280 + GRASS})
+check("the grass at 0.807 is cut off the end",
+      abs(w[-1][1] - _clean_end) < 1e-9,
+      f"ends {w[-1][1]} (want {_clean_end})")
+check("...and the comet before it is kept whole", len(w) == 17, f"{len(w)}")
+check("the crop therefore never leaves the green",
+      max(x for _, x in w) < 0.5, f"max {max(x for _, x in w):.4f}")
+
+# KNOWN LIMIT, asserted so it cannot change unnoticed: the run is
+# taken from the EARLIEST sample, so a false reading that lands
+# before the comet captures the track and the comet is cut instead.
+# Left as-is deliberately -- the obvious alternative, keeping the
+# longest run, is worse here: the grass is in frame for the whole
+# green half and the comet for a third of a second.
+w = seen({"track": [(5.70, 0.807)] + C2280})
+check("LIMIT: a false sample EARLIER than the comet wins the run",
+      len(w) == 1 and abs(w[0][1] - 0.807) < 1e-9,
+      f"{[round(x, 3) for _, x in w]}")
+check("...but it still opens somewhere and still pans to the flag",
+      w is not None and len(w) >= 1)
+
+print("\n8. the jump gate is a speed, not a fixed step")
+# Sparse sampling must not be mistaken for a teleport: the allowance
+# grows with the gap, down to a floor for a stroke briefly occluded.
+near = [(0.0, 0.40), (0.0167, 0.40 + MIN_STEP * 0.9)]
+check("a step under the floor survives at 60fps", len(seen({"track": near})) == 2)
+far = [(0.0, 0.40), (0.0167, 0.40 + MIN_STEP * 1.5)]
+check("a step over the floor is cut at 60fps", len(seen({"track": far})) == 1)
+gap = [(0.0, 0.40), (0.60, 0.40 + MAX_SPEED * 0.5)]
+check("the same step survives across a 0.6s gap",
+      len(seen({"track": gap})) == 2, "allowance scales with dt")
+fast = [(0.0, 0.40), (0.60, 0.40 + MAX_SPEED * 0.8)]
+check("but not a step faster than the speed limit",
+      len(seen({"track": fast})) == 1)
+check("direction does not matter -- a leap LEFT is cut too",
+      len(seen({"track": [(0.0, 0.80), (0.0167, 0.80 - MIN_STEP * 1.5)]})) == 1)
 
 print()
 if FAILED:

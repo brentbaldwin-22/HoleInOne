@@ -2043,7 +2043,13 @@ def make_clip_vertical(
                         )
                         if _cut is not None else None
                     )
-                    if _gb and _gb.get("x") is not None:
+                    # THE SAME COMET THE PAN FOLLOWS. `_gb["x"]` is
+                    # the raw scan, which on 2280 was the grass at
+                    # 0.807; the readout then disagreed with the crop.
+                    _gw = _green_seen_waypoints(_gb)
+                    if _gw:
+                        _bgx = _gw[-1][1]
+                    elif _gb and _gb.get("x") is not None:
                         _bgx = _gb["x"]
                     _diag.update(
                         cut=round(_cut, 2) if _cut is not None else None,
@@ -2051,9 +2057,15 @@ def make_clip_vertical(
                             round(_tdur, 2) if _tdur is not None else None
                         ),
                         ball_x=round(_bgx, 3) if _bgx is not None else None,
+                        # The end of the comet the pan actually
+                        # follows, so `gball` and `open@cut` describe
+                        # one track. The raw scan goes in `why` when
+                        # the two disagree.
                         green_ball_x=(
-                            round(_gb["x"], 3)
-                            if _gb and _gb.get("x") is not None else None
+                            round(_gw[-1][1], 3) if _gw
+                            else (round(_gb["x"], 3)
+                                  if _gb and _gb.get("x") is not None
+                                  else None)
                         ),
                         green_ball_why=(_gb or {}).get("why"),
                         pin_x=round(_grx, 3) if _grx is not None else None,
@@ -2063,7 +2075,7 @@ def make_clip_vertical(
                         impact_t=_imp_t, green_x=_grx,
                         ball_green_x=_bgx, total_dur=_tdur,
                         green_track=(
-                            _green_seen_waypoints(_gb)
+                            _gw
                             or _green_track_waypoints(_sw, _fw, _fps, _cut)
                         ),
                         opening_x=(
@@ -6582,6 +6594,11 @@ _TRACER_WIN_END_SEC = 6.0
 # enough to clear that jitter. It was 0.3s, which on a stroke that only
 # flickers for a moment was nine frames of the thing we are looking for.
 _GREEN_SCAN_LEAD_SEC = 0.15
+# How far the comet may travel between two samples before the jump is
+# something else in frame. A descent crosses ~0.1-0.15 of the frame a
+# second; the floor covers a gap where the stroke was occluded.
+_GREEN_TRACK_MAX_SPEED = 1.0
+_GREEN_TRACK_MIN_STEP = 0.05
 
 
 def _tracer_scan_bounds(fps, idx0, win_start_sec, win_end_sec,
@@ -7260,12 +7277,33 @@ def _green_seen_waypoints(scan, stop_eps=0.004):
     The trim is the rule as stated: follow until the tracer stops,
     then leave for the flag. Trailing samples that repeat the last x
     are the ball already at rest.
+
+    THE COMET ONLY, NOTHING ELSE IN FRAME. The scan reports every
+    frame that showed the stroke colour, and the stroke is not the
+    only thing wearing it: on hole 8 a sunlit clump of dormant grass
+    at x=0.90 passes the orange test on every frame of the green
+    half. Clip 2280 read `gball 0.807` off that and the crop panned a
+    third of a frame PAST the ball, out to empty rough, before
+    turning back for the flag. A comet cannot teleport -- it moves a
+    few hundredths of a frame between samples -- so the track ends at
+    the first jump no descent could make, and what survives is the
+    stroke and nothing else.
     """
     pts = [(float(t), float(x)) for t, x in (scan or {}).get("track") or []
            if t is not None and x is not None]
     if len(pts) < 2:
         return None
     pts.sort(key=lambda q: q[0])
+    _keep = [pts[0]]
+    for _t, _x in pts[1:]:
+        _lim = max(_GREEN_TRACK_MIN_STEP,
+                   _GREEN_TRACK_MAX_SPEED * max(0.0, _t - _keep[-1][0]))
+        if abs(_x - _keep[-1][1]) > _lim:
+            break
+        _keep.append((_t, _x))
+    # One surviving sample still says where to open and leaves the
+    # pan to the flag intact, which beats falling back to metadata.
+    pts = _keep
     _end = pts[-1][1]
     _cut_at = len(pts)
     for i in range(len(pts) - 1, 0, -1):
