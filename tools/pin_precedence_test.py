@@ -71,11 +71,13 @@ print("\n4. _green_pin_x's own precedence, exercised not grepped")
 # them so each can be made present or absent independently.
 _i = SRC.index("def _green_pin_x(")
 _ns = {}
-_state = {"pick": None, "hole": None, "cal": None}
+_state = {"pick": None, "hole": None, "cal": None, "hole_at": None}
 _ns["_distance_picks"] = lambda row: (
     {"3": {"pin_green": _state["pick"]}} if _state["pick"] else {})
 _ns["_pin_for_row"] = lambda db, row: (
-    ({"green": _state["hole"]} if _state["hole"] else {}), None)
+    ({"green": _state["hole"],
+      **({"effective_at": _state["hole_at"]} if _state["hole_at"] else {})}
+     if _state["hole"] else {}), None)
 
 
 class _Cam:
@@ -90,8 +92,8 @@ pin_x = _ns["_green_pin_x"]
 W = 1920
 
 
-def ask(pick=None, hole=None, cal=None):
-    _state.update(pick=pick, hole=hole, cal=cal)
+def ask(pick=None, hole=None, cal=None, hole_at=None):
+    _state.update(pick=pick, hole=hole, cal=cal, hole_at=hole_at)
     return pin_x(object(), object(), 3, W)
 
 
@@ -131,6 +133,33 @@ check("slot None skips the swing's clicks but not the hole's flag",
            or pin_x(object(), object(), None, W) == (0.1, "hole")))
 check("no frame width is no answer at all",
       ask(pick={"x": 960}) and pin_x(object(), object(), 3, 0) == (None, None))
+
+print("\n6. the hole's flag names the day it was marked")
+# Pins move daily, so "hole" alone cannot tell a mark made this
+# morning from one three weeks stale -- which is the whole question
+# when a pan lands on the green but not at the cup.
+_f, _src = ask(hole={"x": 192}, hole_at="2026-12-11T14:32:34")
+check("the date rides along with the source", _src == "hole 2026-12-11",
+      repr(_src))
+check("...and the number is unchanged by it", _f == 0.1, repr(_f))
+check("an undated mark still reads plainly",
+      ask(hole={"x": 192})[1] == "hole")
+check("the swing's own click needs no date -- it IS this swing",
+      ask(pick={"x": 960}, hole={"x": 192}, hole_at="2026-12-11")[1]
+      == "swing")
+
+print("\n7. the produce path can always name a slot")
+# Every other reader of `idx` defaults; this one passed None, which
+# silently skipped the operator's click for the swing being rendered.
+_i0 = SRC.index("_grx, _pin_src = _green_pin_x(")
+_head = SRC[max(0, _i0 - 700):_i0]
+check("it no longer hands the raw .get(\"idx\") straight through",
+      '_green_pin_x(\n                            db, _up, _sw.get("idx")'
+      not in SRC)
+check("a missing idx falls back to the swing's position in the list",
+      "_s is _sw" in _head and "enumerate(" in _head)
+check("and that fallback is what gets passed",
+      "db, _up, _slot, _fw," in SRC)
 
 print()
 if FAILED:

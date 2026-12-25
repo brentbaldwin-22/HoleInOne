@@ -2009,8 +2009,21 @@ def make_clip_vertical(
                         # is also what the distance plate measures from,
                         # so preferring it keeps the pan and the printed
                         # yardage pointing at the same hole.
+                        # THE SLOT, WITH A FALLBACK. Every other
+                        # reader of this field defaults -- `.get("idx",
+                        # -1)` or `.get("idx", i)`. This one did not,
+                        # so a swing dict without an `idx` passed None
+                        # and `_green_pin_x` skipped the operator's own
+                        # click for this swing without saying so.
+                        _slot = _sw.get("idx")
+                        if _slot is None:
+                            _slot = next(
+                                (i for i, _s in enumerate(
+                                    _em.get("swings") or []) if _s is _sw),
+                                None,
+                            )
                         _grx, _pin_src = _green_pin_x(
-                            db, _up, _sw.get("idx"), _fw,
+                            db, _up, _slot, _fw,
                         )
                         if _grx is None:
                             _grx = _green_focus_x(render_src, _cut)
@@ -7217,7 +7230,12 @@ def _green_pin_x(db, row, slot, frame_w):
         if (_pin_e or {}).get("green"):
             _f = _frac(_pin_e["green"])
             if _f is not None:
-                return _f, "hole"
+                # NAME THE DAY. "hole" alone covers both this
+                # morning's mark and one from three weeks ago, and
+                # pins move daily -- the date is the difference
+                # between a pan to trust and one to go re-mark.
+                _eff = str(_pin_e.get("effective_at") or "")[:10]
+                return _f, (f"hole {_eff}" if _eff else "hole")
         _cam = _green_camera_for(db, row)
         _img = (((_cam.green_homography or {}) if _cam else {})
                 .get("pin") or {}).get("image")
