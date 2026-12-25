@@ -89,9 +89,12 @@ check("...with the metadata still there as the fallback",
 # The readout is how a wrong pan gets diagnosed, so `gball` has to be
 # the comet the crop followed, not the raw scan that included grass.
 _g = SRC.index("green_ball_x=(")
-check("the readout's gball is the comet the pan follows",
-      "_gw" in SRC[_g:_g + 240],
-      SRC[_g:SRC.index(")," , _g) + 1].split("\n")[1].strip())
+_head = SRC[_g:_g + 240]
+check("the readout reports the end of the track the pan was given",
+      "_gtrk[-1][1]" in _head,
+      _head.split("\n")[1].strip())
+check("...and the same track object is what the pan receives",
+      "green_track=_gtrk," in SRC)
 
 print("\n6. clip 2352, the numbers measured off the file")
 real = [(7.549, 0.3115), (7.566, 0.3115), (7.583, 0.3115), (7.599, 0.3115),

@@ -2043,12 +2043,18 @@ def make_clip_vertical(
                         )
                         if _cut is not None else None
                     )
-                    # THE SAME COMET THE PAN FOLLOWS. `_gb["x"]` is
-                    # the raw scan, which on 2280 was the grass at
-                    # 0.807; the readout then disagreed with the crop.
-                    _gw = _green_seen_waypoints(_gb)
-                    if _gw:
-                        _bgx = _gw[-1][1]
+                    # THE SAME TRACK THE PAN FOLLOWS, whichever one
+                    # that turns out to be. `_gb["x"]` is the raw
+                    # scan, which on 2280 was a clump of grass at
+                    # 0.807 while the crop went to 0.44 -- a readout
+                    # that disagrees with the picture is how a wrong
+                    # pan stays unexplained for three clips.
+                    _gtrk = (
+                        _green_seen_waypoints(_gb)
+                        or _green_track_waypoints(_sw, _fw, _fps, _cut)
+                    )
+                    if _gtrk:
+                        _bgx = _gtrk[-1][1]
                     elif _gb and _gb.get("x") is not None:
                         _bgx = _gb["x"]
                     _diag.update(
@@ -2062,7 +2068,7 @@ def make_clip_vertical(
                         # one track. The raw scan goes in `why` when
                         # the two disagree.
                         green_ball_x=(
-                            round(_gw[-1][1], 3) if _gw
+                            round(_gtrk[-1][1], 3) if _gtrk
                             else (round(_gb["x"], 3)
                                   if _gb and _gb.get("x") is not None
                                   else None)
@@ -2074,10 +2080,7 @@ def make_clip_vertical(
                         _trk, _rxy, _fps, _fw, _cut, golfer_x=_gx,
                         impact_t=_imp_t, green_x=_grx,
                         ball_green_x=_bgx, total_dur=_tdur,
-                        green_track=(
-                            _gw
-                            or _green_track_waypoints(_sw, _fw, _fps, _cut)
-                        ),
+                        green_track=_gtrk,
                         opening_x=(
                             _tsx.get("x") if _tsx else None
                         ),
