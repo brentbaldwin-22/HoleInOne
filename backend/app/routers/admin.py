@@ -6610,6 +6610,11 @@ _TRACER_WIN_END_SEC = 6.0
 # enough to clear that jitter. It was 0.3s, which on a stroke that only
 # flickers for a moment was nine frames of the thing we are looking for.
 _GREEN_SCAN_LEAD_SEC = 0.15
+# How long the crop sits where the comet met the ground before it
+# leaves for the flag. The landing IS the shot; cutting away the
+# instant the stroke ends reads as a flinch and gives the eye no
+# chance to see where the ball finished.
+_GREEN_LAND_HOLD_SEC = 3.0
 # How far the comet may travel between two samples before the jump is
 # something else in frame. A descent crosses ~0.1-0.15 of the frame a
 # second; the floor covers a gap where the stroke was occluded.
@@ -7537,14 +7542,31 @@ def _vertical_pan_path(
                 _prev = _t
             _x_end = green_track[-1][1]
             if _pin_x is not None and abs(_pin_x - _x_end) >= 0.01:
+                # THREE BEATS, IN ORDER: the comet lands, the crop
+                # STAYS on the spot it landed, and only then does it
+                # go to the flag. The hold was missing, so the pan
+                # began on the comet's last frame and the landing was
+                # never actually shown.
+                #
                 # Shrink the move on a short tail, but keep the floor
                 # so it still reads as a pan and not a second cut.
                 _pan = _GREEN_PIN_PAN_SEC
+                _hold = _GREEN_LAND_HOLD_SEC
                 if total_dur is not None:
-                    _room = (float(total_dur) - _GREEN_END_HOLD_SEC - _prev)
-                    if _room < _pan:
-                        _pan = max(_GREEN_PIN_PAN_MIN_SEC, max(0.0, _room))
-                path.append((_prev + _pan, _pin_x))
+                    _room = max(
+                        0.0,
+                        float(total_dur) - _GREEN_END_HOLD_SEC - _prev,
+                    )
+                    if _room < _hold + _pan:
+                        # THE PAN SURVIVES, THE HOLD GIVES WAY. A clip
+                        # that never reaches the flag is worse than one
+                        # that leaves the landing early.
+                        _pan = max(_GREEN_PIN_PAN_MIN_SEC,
+                                   min(_pan, _room))
+                        _hold = max(0.0, _room - _pan)
+                if _hold > 0:
+                    path.append((_prev + _hold, _x_end))
+                path.append((_prev + _hold + _pan, _pin_x))
             # Nothing after: interpolation holds the flag to the end.
         elif _ball_x is None:
             # Nothing to open on. The flag, or the middle of the frame.

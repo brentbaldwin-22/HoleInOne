@@ -48,6 +48,9 @@ waypoints = _ns["_green_track_waypoints"]
 LEAD = _ns["D3_DESCENT_LEAD_SEC"]
 PAN = _ns["_GREEN_PIN_PAN_SEC"]
 PAN_MIN = _ns["_GREEN_PIN_PAN_MIN_SEC"]
+# The crop now SITS where the comet met the ground before it
+# leaves, so the flag arrives a hold later than it used to.
+LAND = _ns["_GREEN_LAND_HOLD_SEC"]
 END_HOLD = _ns["_GREEN_END_HOLD_SEC"]
 
 FAILED = []
@@ -116,8 +119,12 @@ check("still on the ball the instant the tracer ends",
       abs(at(p, t_end) - x_end) < 1e-6)
 check("has NOT started for the flag before then",
       at(p, t_end - 0.01) < x_end + 1e-6)
-check("reaches the pin one pan after the tracer ends",
-      abs(at(p, t_end + PAN) - PIN) < 1e-6, f"t={t_end + PAN:.2f}")
+check("STILL on the landing a hold after the tracer ends",
+      abs(at(p, t_end + LAND) - x_end) < 1e-6,
+      f"x={at(p, t_end + LAND):.3f} at t={t_end + LAND:.2f}")
+check("reaches the pin one hold and one pan after the tracer ends",
+      abs(at(p, t_end + LAND + PAN) - PIN) < 1e-6,
+      f"t={t_end + LAND + PAN:.2f}")
 check("and holds the flag to the last frame",
       abs(at(p, DUR) - PIN) < 1e-6)
 check("waypoint times strictly increase",
@@ -144,7 +151,8 @@ check("at that moment the camera is ON the comet, not walking to the flag",
       abs(at(pl, old_leave) - at(wl, old_leave)) < 1e-6,
       f"x={at(pl, old_leave):.3f}, comet {at(wl, old_leave):.3f}, pin {PIN}")
 check("it only reaches the flag after the tracer stops",
-      abs(at(pl, tl_end + PAN) - PIN) < 1e-6 and at(pl, tl_end) < PIN - 0.2)
+      abs(at(pl, tl_end + LAND + PAN) - PIN) < 1e-6
+      and at(pl, tl_end) < PIN - 0.2)
 # What the OLD path does with the same clip, for contrast.
 po = pan_path([], None, FPS, FW, CUT, green_x=PIN, ball_green_x=0.30,
               total_dur=DUR)
@@ -194,7 +202,7 @@ check("...and the duplicates are not dropped",
 p5 = pan_path([], None, FPS, FW, CUT, green_x=PIN, ball_green_x=0.30,
               total_dur=None, green_track=wp)
 check("unknown duration still reaches the flag",
-      abs(at(p5, t_end + PAN) - PIN) < 1e-6)
+      abs(at(p5, t_end + LAND + PAN) - PIN) < 1e-6)
 
 print("\n6. without a track nothing changes")
 p6 = pan_path([], None, FPS, FW, CUT, green_x=PIN, ball_green_x=0.30,
