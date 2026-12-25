@@ -85,33 +85,38 @@ print("\n5b. both call sites ask the DRAWN CHAIN first")
 # along -- and never wavers. The green now does the same: the stored
 # chain IS the comet, and re-reading the rendered frames for orange
 # is the fallback for when it is missing, not the primary.
-_w = SRC.count("or _green_seen_waypoints(_gb)")
-check("the picture scan is now the FALLBACK, on both paths",
-      _w == 2, f"{_w} of 2 call sites")
-# Every use of the scan must sit on the RIGHT of an `or` -- that is
-# what "fallback" means here, and it is the thing a careless edit
-# would flip back.
-_lead = []
-_at = SRC.find("_green_seen_waypoints(_gb)")
-while _at != -1:
-    _before = SRC[:_at].rstrip()
-    if not _before.endswith("or"):
-        _lead.append(_at)
-    _at = SRC.find("_green_seen_waypoints(_gb)", _at + 1)
-check("...and no call site LEADS with the scan",
-      not _lead, f"leads at {_lead}" if _lead else "all behind an `or`")
+check("the scan is bound once per path, for the fallback and the timing",
+      SRC.count("_seen = _green_seen_waypoints(_gb)") == 1
+      and SRC.count("_seen2 = _green_seen_waypoints(_gb)") == 1)
+check("the chain is never itself the fallback",
+      "or _green_track_waypoints(" not in SRC)
+# In each selection the chain call must come BEFORE the `or <scan>`.
+for _tag in ("or _seen\n", "or _seen2\n"):
+    _at = SRC.find(_tag)
+    check(f"`{_tag.strip()}` is a fallback, with the chain ahead of it",
+          _at != -1
+          and "_green_track_waypoints(" in SRC[max(0, _at - 400):_at],
+          "chain precedes it" if _at != -1 else "not found")
 check("the chain is divided by the GREEN width, not the tee's",
       SRC.count("_green_src_width(") == 3,
       f"{SRC.count('_green_src_width(')} (1 def + 2 call sites)")
-check("neither call site still passes the tee width to the chain",
-      "_green_track_waypoints(_sw, _fw," not in SRC)
-# The readout is how a wrong pan gets diagnosed, so `gball` has to be
-# the comet the crop followed, not the raw scan that included grass.
+# Read the width argument out of each chain call rather than
+# pattern-matching one spelling of it: the call is multi-line now and
+# a one-token swap back to the tee's width has to be caught.
+for _tag, _want in (("_green_track_waypoints(\n                            ",
+                     "_gwid"),
+                    ("_green_track_waypoints(\n                             "
+                     "       ", "_green_src_width(")):
+    _at = SRC.find(_tag)
+    _args = SRC[_at + len(_tag):SRC.find(")", _at + len(_tag))] if _at != -1 \
+        else ""
+    check(f"the chain is given {_want}, not the tee width",
+          _at != -1 and _want in _args and "_fw," not in _args,
+          _args.replace("\n", " ").strip()[:60])
 _g = SRC.index("green_ball_x=(")
 _head = SRC[_g:_g + 240]
 check("the readout reports the end of the track the pan was given",
-      "_gtrk[-1][1]" in _head,
-      _head.split("\n")[1].strip())
+      "_gtrk[-1][1]" in _head, _head.split("\n")[1].strip())
 check("...and the same track object is what the pan receives",
       "green_track=_gtrk," in SRC)
 

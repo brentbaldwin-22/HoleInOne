@@ -2070,10 +2070,17 @@ def make_clip_vertical(
                     # is how a sunlit clump of grass got to steer the
                     # camera. The stored chain IS the comet. It only
                     # needed the right width to divide by.
+                    # THE CHAIN FOR SHAPE, THE PICTURE FOR TIMING.
+                    # The chain knows where the comet goes; only the
+                    # frames know when it got there.
                     _gwid = _green_src_width(_up, _fw)
+                    _seen = _green_seen_waypoints(_gb)
                     _gtrk = (
-                        _green_track_waypoints(_sw, _gwid, _fps, _cut)
-                        or _green_seen_waypoints(_gb)
+                        _green_track_waypoints(
+                            _sw, _gwid, _fps, _cut,
+                            end_at=(_seen[-1][0] if _seen else None),
+                        )
+                        or _seen
                     )
                     if _gtrk:
                         _bgx = _gtrk[-1][1]
@@ -5524,6 +5531,7 @@ def _process_long_upload_segments(
                             _tdur = float(_td) if _td else None
                         except (TypeError, ValueError):
                             _tdur = None
+                        _seen2 = _green_seen_waypoints(_gb)
                         _ppath = _vertical_pan_path(
                             _trk, _rxy, float(_seg_fps), _sw, _cut,
                             golfer_x=_gx, impact_t=_imp_t, green_x=_grx,
@@ -5532,8 +5540,10 @@ def _process_long_upload_segments(
                                 _green_track_waypoints(
                                     seg, _green_src_width(_prow, _sw),
                                     float(_seg_fps), _cut,
+                                    end_at=(_seen2[-1][0] if _seen2
+                                            else None),
                                 )
-                                or _green_seen_waypoints(_gb)
+                                or _seen2
                             ),
                             opening_x=(
                                 _tsx.get("x") if _tsx else None
@@ -7380,7 +7390,7 @@ def _green_src_width(row, fallback=None):
 
 
 def _green_track_waypoints(swing, frame_w, fps, cut_dur,
-                           lead_sec=None):
+                           lead_sec=None, end_at=None):
     """The green comet's own path, as (composite_seconds, x_fraction).
 
     `_green_ball_x` reduces this same track to its last point; the pan
@@ -7394,6 +7404,16 @@ def _green_track_waypoints(swing, frame_w, fps, cut_dur,
     which is not in scope at every call site. `fps` is the rate those
     frames were counted at; both rigs record at the same rate, so the
     composite's fps is right until that stops being true.
+
+    `end_at` OVERRIDES that guess with a measurement. The lead only
+    holds when the cut was CHOSEN as first-point-minus-lead; once
+    `_detect_cut_sec` reads the cut off the picture instead, the two
+    have nothing to do with each other. On clip 2280 the chain landed
+    a full second after the comet had come and gone: the crop sat
+    frozen at 0.594 from the cut to 6.1 while the stroke fell from
+    0.557 to 0.457 in front of it. Given the moment the comet was
+    last SEEN, the chain is hung from its end instead -- same shape,
+    same spacing, real timing. Never starts before the cut.
     """
     try:
         w = float(frame_w or 0)
@@ -7413,9 +7433,13 @@ def _green_track_waypoints(swing, frame_w, fps, cut_dur,
             return None
         _lead = (D3_DESCENT_LEAD_SEC if lead_sec is None else float(lead_sec))
         f0 = pts[0][0]
+        _t0 = float(cut_dur) + _lead
+        if end_at is not None:
+            # Hang the chain from its last point, not its first.
+            _span = (pts[-1][0] - f0) / f
+            _t0 = max(float(cut_dur), float(end_at) - _span)
         return [
-            (float(cut_dur) + _lead + (fr - f0) / f,
-             min(1.0, max(0.0, x / w)))
+            (_t0 + (fr - f0) / f, min(1.0, max(0.0, x / w)))
             for fr, x in pts
         ]
     except (TypeError, ValueError, KeyError, ZeroDivisionError):
