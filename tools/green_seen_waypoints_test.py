@@ -80,12 +80,31 @@ w = seen(flat)
 check("a motionless comet still yields >= 2 waypoints", len(w) >= 2,
       f"{len(w)} points")
 
-print("\n5b. both call sites ask the PICTURE first")
-_w = SRC.count("_green_seen_waypoints(_gb)")
-check("the vertical renderer prefers it over the stored track",
+print("\n5b. both call sites ask the DRAWN CHAIN first")
+# The tee pans on `timed_points` -- the points the tracer was drawn
+# along -- and never wavers. The green now does the same: the stored
+# chain IS the comet, and re-reading the rendered frames for orange
+# is the fallback for when it is missing, not the primary.
+_w = SRC.count("or _green_seen_waypoints(_gb)")
+check("the picture scan is now the FALLBACK, on both paths",
       _w == 2, f"{_w} of 2 call sites")
-check("...with the metadata still there as the fallback",
-      SRC.count("or _green_track_waypoints(") == 2)
+# Every use of the scan must sit on the RIGHT of an `or` -- that is
+# what "fallback" means here, and it is the thing a careless edit
+# would flip back.
+_lead = []
+_at = SRC.find("_green_seen_waypoints(_gb)")
+while _at != -1:
+    _before = SRC[:_at].rstrip()
+    if not _before.endswith("or"):
+        _lead.append(_at)
+    _at = SRC.find("_green_seen_waypoints(_gb)", _at + 1)
+check("...and no call site LEADS with the scan",
+      not _lead, f"leads at {_lead}" if _lead else "all behind an `or`")
+check("the chain is divided by the GREEN width, not the tee's",
+      SRC.count("_green_src_width(") == 3,
+      f"{SRC.count('_green_src_width(')} (1 def + 2 call sites)")
+check("neither call site still passes the tee width to the chain",
+      "_green_track_waypoints(_sw, _fw," not in SRC)
 # The readout is how a wrong pan gets diagnosed, so `gball` has to be
 # the comet the crop followed, not the raw scan that included grass.
 _g = SRC.index("green_ball_x=(")
@@ -95,6 +114,55 @@ check("the readout reports the end of the track the pan was given",
       _head.split("\n")[1].strip())
 check("...and the same track object is what the pan receives",
       "green_track=_gtrk," in SRC)
+
+print("\n5c. _green_src_width, exercised not grepped")
+# The whole point of the flip is dividing green pixels by the GREEN
+# width. A helper that quietly always returned the tee's would look
+# identical in the source and be the old bug again.
+_j = SRC.index("def _green_src_width(")
+_wns = {}
+_state2 = {"path": "/green.mp4", "size": (2560, 1440), "boom": False}
+
+
+class _P:
+    def __init__(self, _p):
+        self._p = _p
+
+    def exists(self):
+        return self._p is not None
+
+
+def _probe(_p):
+    if _state2["boom"]:
+        raise RuntimeError("probe blew up")
+    return _state2["size"]
+
+
+_wns["Path"] = _P
+_wns["_local_green"] = lambda row: _state2["path"]
+_wns["_green_frame_size"] = _probe
+exec(SRC[_j:SRC.index("\ndef ", _j + 1)], _wns)
+gw = _wns["_green_src_width"]
+
+check("the green source's own width wins", gw(object(), 1920) == 2560.0,
+      f"{gw(object(), 1920)}")
+_state2["size"] = None
+check("an unreadable probe falls back to the caller's width",
+      gw(object(), 1920) == 1920)
+_state2["size"] = (0, 0)
+check("a zero width is not a width", gw(object(), 1920) == 1920)
+_state2["size"] = (2560, 1440)
+_state2["path"] = None
+check("no green file at all falls back", gw(object(), 1920) == 1920)
+_state2["path"] = "/green.mp4"
+_state2["boom"] = True
+check("a probe that raises does not take the render down",
+      gw(object(), 1920) == 1920)
+_state2["boom"] = False
+check("and with no fallback offered it says None",
+      gw(object(), None) == 2560.0 and (_state2.update(path=None)
+                                        or gw(object(), None) is None))
+_state2["path"] = "/green.mp4"
 
 print("\n6. clip 2352, the numbers measured off the file")
 real = [(7.549, 0.3115), (7.566, 0.3115), (7.583, 0.3115), (7.599, 0.3115),

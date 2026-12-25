@@ -2062,9 +2062,18 @@ def make_clip_vertical(
                     # 0.807 while the crop went to 0.44 -- a readout
                     # that disagrees with the picture is how a wrong
                     # pan stays unexplained for three clips.
+                    # THE DRAWN CHAIN FIRST, THE PICTURE SECOND --
+                    # the tee's rule, applied here. The tee pans on
+                    # `timed_points`, the very points the tracer was
+                    # drawn along, and never wavers; the green was
+                    # re-reading the rendered frames for orange, which
+                    # is how a sunlit clump of grass got to steer the
+                    # camera. The stored chain IS the comet. It only
+                    # needed the right width to divide by.
+                    _gwid = _green_src_width(_up, _fw)
                     _gtrk = (
-                        _green_seen_waypoints(_gb)
-                        or _green_track_waypoints(_sw, _fw, _fps, _cut)
+                        _green_track_waypoints(_sw, _gwid, _fps, _cut)
+                        or _green_seen_waypoints(_gb)
                     )
                     if _gtrk:
                         _bgx = _gtrk[-1][1]
@@ -5443,6 +5452,10 @@ def _process_long_upload_segments(
                         # Marked pin first, detection only as a
                         # fallback — see _green_pin_x.
                         _grx = None
+                        # Bound before the branch that fills it: the
+                        # pan reads it for the green width whether or
+                        # not a cut was found.
+                        _prow = None
                         if _cut is not None:
                             _prow = (
                                 db.get(LongVideoUpload, progress_upload_id)
@@ -5516,10 +5529,11 @@ def _process_long_upload_segments(
                             golfer_x=_gx, impact_t=_imp_t, green_x=_grx,
                             ball_green_x=_bgx, total_dur=_tdur,
                             green_track=(
-                                _green_seen_waypoints(_gb)
-                                or _green_track_waypoints(
-                                    seg, _sw, float(_seg_fps), _cut,
+                                _green_track_waypoints(
+                                    seg, _green_src_width(_prow, _sw),
+                                    float(_seg_fps), _cut,
                                 )
+                                or _green_seen_waypoints(_gb)
                             ),
                             opening_x=(
                                 _tsx.get("x") if _tsx else None
@@ -6614,7 +6628,7 @@ _GREEN_SCAN_LEAD_SEC = 0.15
 # leaves for the flag. The landing IS the shot; cutting away the
 # instant the stroke ends reads as a flinch and gives the eye no
 # chance to see where the ball finished.
-_GREEN_LAND_HOLD_SEC = 3.0
+_GREEN_LAND_HOLD_SEC = 2.0
 # How far the comet may travel between two samples before the jump is
 # something else in frame. A descent crosses ~0.1-0.15 of the frame a
 # second; the floor covers a gap where the stroke was occluded.
@@ -7337,6 +7351,32 @@ def _green_seen_waypoints(scan, stop_eps=0.004):
             break
         _cut_at = i + 1
     return pts[:_cut_at]
+
+
+def _green_src_width(row, fallback=None):
+    """The GREEN camera's own frame width.
+
+    `green_track` and the marked pin are counted in the green source's
+    pixels, but the vertical path's `frame_w` is the TEE cut's -- the
+    space the tee track lives in, set from the raw tee cut. Dividing
+    green pixels by it put the ball at 0.761 on clip 2352 where the
+    picture plainly showed 0.297, which is why the pan was moved onto
+    a re-read of the frames in the first place.
+
+    Falls back to the caller's width: right whenever both rigs record
+    at the same size, and no worse than what it replaces when they do
+    not. Never raises -- a probe that fails is a weaker anchor, not a
+    failed render.
+    """
+    try:
+        _p = _local_green(row)
+        if _p is not None and Path(_p).exists():
+            _sz = _green_frame_size(_p)
+            if _sz and _sz[0] > 0:
+                return float(_sz[0])
+    except Exception:  # noqa: BLE001
+        pass
+    return fallback
 
 
 def _green_track_waypoints(swing, frame_w, fps, cut_dur,

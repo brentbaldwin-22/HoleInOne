@@ -302,17 +302,13 @@ export default function AdminProducedClips() {
                 const golfer = pick(live && live.golfer_x, d && d.golfer);
                 const cut = pick(live && live.cut, d && d.cut);
                 const cutSrc = pick(live && live.cut_src, d && d.cut_src);
-                // The two ends of the green pan, both read off the
-                // path the crop was actually given: where it opens at
-                // the cut and where the comet stops and the camera
-                // leaves for the flag. This used to be reported as
-                // `gball`, "where the ball finished" -- which it is
-                // not. The comet can die before the ball lands, and
-                // on 2280 it did: the track ended at 0.44 on a shot
-                // that finished 16 ft from a pin at 0.645.
-                // pts 0 means the green half got no waypoints at all
-                // and the crop simply held the tee.
-                const gEnd = pick(live && live.green_ball_x, d && d.gball);
+                // Where the green half OPENS, and how many waypoints
+                // it got. Just the first point after the cut: the
+                // comet's far end was shown here for a while and read
+                // as a second position to judge, when the one number
+                // that matters is whether the crop arrives on the
+                // tracer. pts 0 means the green half got no waypoints
+                // at all and the crop simply held the tee.
                 const gWhy = pick(live && live.green_ball_why, d && d.gball_why);
                 const gOpen = pick(live && live.green_open, d && d.green_open);
                 const gPts = pick(live && live.green_pts, d && d.green_pts);
@@ -347,7 +343,7 @@ export default function AdminProducedClips() {
                 return (
                   <div
                     style={diagStyle}
-                    title="What the 9:16 render read off this clip's own frames. tracer = where the stroke starts (fraction of frame width); (n5 ±0.004) is how many frames agreed and how far apart they were, so a small spread means a steady read — of the right object or the wrong one. foot y = how high up the frame the stroke's foot sat: we are looking for the line LEAVING THE GROUND, so on a tee view this should be about 0.65-0.75, and a high value means the thing measured never touched the ground. launch = the same point from the ball track, golfer = from pose; the tracer outranks both, so a tracer far from BOTH is the one to distrust. cut = the tee->green scene change. open@cut is the whole green pan, read off the path the crop was actually given: where it opens at the cut, then -> where the comet stops and the camera leaves for the flag, and how many waypoints it got. A single value means the comet never moved. 0pt means the green half was skipped whole and the crop just held the tee, and a word in place of the number is the reason the green tracer was not found. pin = the flagstick, and (swing) (hole) or (calib) says whether that came from your click on this swing, the hole's carried-forward flag, or the camera calibration from the day the rig was fitted -- the last two are historical and pins move daily. Any of them reading 'none' means that anchor was not found, and the pan falls back."
+                    title="What the 9:16 render read off this clip's own frames. tracer = where the stroke starts (fraction of frame width); (n5 ±0.004) is how many frames agreed and how far apart they were, so a small spread means a steady read — of the right object or the wrong one. foot y = how high up the frame the stroke's foot sat: we are looking for the line LEAVING THE GROUND, so on a tee view this should be about 0.65-0.75, and a high value means the thing measured never touched the ground. launch = the same point from the ball track, golfer = from pose; the tracer outranks both, so a tracer far from BOTH is the one to distrust. cut = the tee->green scene change. open@cut is where the green half opens -- the first waypoint after the cut, read off the path the crop was actually given -- and how many waypoints it got. It should sit on the tracer; if it does not, the green half is following something that is not the comet. The crop then rides the drawn chain down, holds where it ends, and pans to the flag. 0pt means the green half was skipped whole and the crop just held the tee, and a word in place of the number is the reason the green tracer was not found. pin = the flagstick, and (swing) (hole) or (calib) says whether that came from your click on this swing, the hole's carried-forward flag, or the camera calibration from the day the rig was fitted -- the last two are historical and pins move daily. Any of them reading 'none' means that anchor was not found, and the pan falls back."
                   >
                     {`9:16 ${mode || "—"}`}
                     {srcKind === "stamped"
@@ -371,10 +367,6 @@ export default function AdminProducedClips() {
                     {gPts != null
                       ? ` · open@cut ${
                           gOpen == null ? gWhy || "none" : gOpen
-                        }${
-                          gOpen != null && gEnd != null && gEnd !== gOpen
-                            ? `\u2192${gEnd}`
-                            : ""
                         }(${gPts}pt)`
                       : ""}
                     {` · pin ${num(pin)}${pin != null && pinSrc ? `(${pinSrc})` : ""}`}

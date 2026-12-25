@@ -63,9 +63,10 @@ def run(pin=0.645, dur=23.61, track=None, end_x=0.4365):
 
 print("\n0. the hold is three seconds, because that is what was asked")
 # Every other gate here is read from the source so the test cannot
-# drift. This one is pinned to its literal: the length was specified,
-# so a change to it is a change to the request, not a tuning detail.
-check("_GREEN_LAND_HOLD_SEC is 3.0s", HOLD == 3.0, f"{HOLD}")
+# drift. This one is pinned to its literal: the length was asked
+# for -- three seconds first, then two -- so a change to it is a
+# change to the request, not a tuning detail.
+check("_GREEN_LAND_HOLD_SEC is 2.0s", HOLD == 2.0, f"{HOLD}")
 
 print("\n1. the three beats, in order, on clip 2280's own numbers")
 g = run()
