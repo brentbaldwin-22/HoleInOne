@@ -95,7 +95,7 @@ for _tag in ("or _seen\n", "or _seen2\n"):
     _at = SRC.find(_tag)
     check(f"`{_tag.strip()}` is a fallback, with the chain ahead of it",
           _at != -1
-          and "_green_track_waypoints(" in SRC[max(0, _at - 400):_at],
+          and "_green_track_waypoints(" in SRC[max(0, _at - 700):_at],
           "chain precedes it" if _at != -1 else "not found")
 check("the chain is divided by the GREEN width, not the tee's",
       SRC.count("_green_src_width(") == 3,

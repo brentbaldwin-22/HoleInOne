@@ -10,8 +10,14 @@ chain was placed a full second after the comet had come and gone:
 the crop sat frozen at 0.594 from the cut to 6.1 while the stroke
 fell from 0.557 to 0.457 in front of it.
 
-`end_at` hangs the chain from the last frame the comet was actually
-SEEN. Same shape, same spacing, real timing.
+`green_cut_sec` ends it. The produce records the green-clock second
+it cut the green segment from, so
+
+    composite_second = cut + (frame / green_cut_fps - g0)
+
+is exact for any clip. `end_at` -- hanging the chain from the last
+frame the comet was SEEN -- is the fallback for clips produced before
+that was written down, and the old constant the fallback's fallback.
 
     python3 tools/green_timebase_test.py
 """
@@ -25,9 +31,11 @@ _ns: dict = {}
 for _m in re.finditer(r"^([A-Z_][A-Z0-9_]*)\s*=\s*([-\d.]+)\s*$", SRC, re.M):
     _ns[_m.group(1)] = (float(_m.group(2)) if "." in _m.group(2)
                         else int(_m.group(2)))
-_i = SRC.index("\ndef _green_track_waypoints(")
-exec(SRC[_i:SRC.index("\ndef ", _i + 1)], _ns)
+for _fn in ("_green_cut_g0", "_green_track_waypoints"):
+    _i = SRC.index(f"\ndef {_fn}(")
+    exec(SRC[_i:SRC.index("\ndef ", _i + 1)], _ns)
 chain_wp = _ns["_green_track_waypoints"]
+read_g0 = _ns["_green_cut_g0"]
 LEAD = _ns["D3_DESCENT_LEAD_SEC"]
 
 CUT, FPS, W = 5.199, 60.0, 1920
@@ -128,6 +136,110 @@ check("the on-demand path does too",
 check("...and each binds its own scan first",
       SRC.count("_seen = _green_seen_waypoints(_gb)") == 1
       and SRC.count("_seen2 = _green_seen_waypoints(_gb)") == 1)
+
+GF, F0 = 60.0, 1234
+
+
+def recorded(lead=0.0, fps=GF, n=49):
+    """A swing as the produce now leaves it: chain plus its own start."""
+    c = chain(n=n)
+    c["green_cut_sec"] = F0 / GF - lead
+    c["green_cut_fps"] = fps
+    return {**c, "green_track": [
+        {"frame": F0 + k, "x": p["x"]}
+        for k, p in enumerate(c["green_track"])]}
+
+
+print("\n8. the RECORDED mapping, which needs no guess at all")
+_sw = recorded()
+_g0, _g0f = read_g0(_sw)
+w = chain_wp(_sw, W, GF, CUT, g0=_g0, g0_fps=_g0f)
+# _starts_drawn makes _g_lead zero, so g0 IS the chain's first frame
+# and the comet is on screen from the cut. Measured: 5.25 -> 6.05.
+check("a drawn arc opens AT the cut",
+      abs(w[0][0] - CUT) < 1e-9, f"{w[0][0]:.4f}")
+check("and runs the chain's own length from there",
+      abs(w[-1][0] - (CUT + SPAN)) < 1e-9, f"{w[-1][0]:.4f}")
+check("which is where the comet actually is",
+      5.15 < w[0][0] < 5.35 and 5.95 < w[-1][0] < 6.15,
+      f"{w[0][0]:.3f} -> {w[-1][0]:.3f} vs measured 5.25 -> 6.05")
+check("a recorded one-second lead puts it a second in, not at the cut",
+      abs(chain_wp(recorded(lead=1.0), W, GF, CUT,
+                   g0=read_g0(recorded(lead=1.0))[0],
+                   g0_fps=GF)[0][0] - (CUT + 1.0)) < 1e-9)
+check("the green's OWN fps sets the spacing, not the composite's",
+      abs(chain_wp(_sw, W, 30.0, CUT, g0=_g0, g0_fps=GF)[-1][0]
+          - (CUT + SPAN)) < 1e-9,
+      "48 frames at 60fps = 0.80s even when told 30")
+check("only the clock moves -- the geometry is untouched",
+      [x for _, x in w] == [x for _, x in chain_wp(_sw, W, GF, CUT)])
+
+print("\n9. reading what the produce wrote")
+check("both numbers come back", read_g0(recorded()) == (F0 / GF, GF))
+check("a clip produced before this returns nothing",
+      read_g0({"green_track": []}) == (None, None))
+check("so does junk", read_g0({"green_cut_sec": "x"}) == (None, None))
+check("a missing fps is not fatal -- the composite's stands in",
+      read_g0({"green_cut_sec": 3.0}) == (3.0, None))
+check("...and the builder accepts that",
+      chain_wp(recorded(), W, GF, CUT, g0=F0 / GF, g0_fps=None) is not None)
+
+print("\n10. the recorded number outranks every guess")
+check("g0 beats end_at",
+      abs(chain_wp(_sw, W, GF, CUT, g0=_g0, g0_fps=_g0f,
+                   end_at=99.0)[0][0] - CUT) < 1e-9)
+check("g0 beats lead_sec",
+      abs(chain_wp(_sw, W, GF, CUT, g0=_g0, g0_fps=_g0f,
+                   lead_sec=4.0)[0][0] - CUT) < 1e-9)
+check("end_at still answers when g0 is absent",
+      abs(chain_wp(chain(), W, FPS, CUT, g0=None,
+                   end_at=6.082)[-1][0] - 6.082) < 1e-9)
+
+print("\n11. points before the cut belong to the tee half")
+# Bending the tee's own path is the one thing worse than a late green.
+_early = recorded(lead=-0.5)        # chain starts half a second pre-cut
+w = chain_wp(_early, W, GF, CUT, g0=read_g0(_early)[0], g0_fps=GF)
+check("nothing is handed over from before the cut",
+      all(t >= CUT - 1e-9 for t, _ in w), f"first {w[0][0]:.4f}")
+check("but the rest of the descent survives", 2 <= len(w) < 49, f"{len(w)}")
+_all_early = recorded(lead=-9.0)    # the whole chain is pre-cut
+w = chain_wp(_all_early, W, GF, CUT, g0=read_g0(_all_early)[0], g0_fps=GF,
+             end_at=6.082)
+check("a chain entirely before the cut falls back instead of vanishing",
+      w is not None and abs(w[-1][0] - 6.082) < 1e-9)
+
+print("\n12. the produce writes it down, and clips re-render")
+check("the green cutover is saved against the swing",
+      '"green_cut_sec": round(float(_g_start), 4),' in SRC)
+check("...with the green file's own frame rate beside it",
+      '"green_cut_fps"' in SRC and "probe_fps(green_path)" in SRC)
+check("...only when there is a green half to cut",
+      "if green_path is not None and _g_start is not None:" in SRC)
+check("...and a failure to record is logged, not raised",
+      "could not record \n                                \"the green cutover"
+      in SRC or "could not record " in SRC)
+check("both render paths read it",
+      SRC.count("_green_cut_g0(") == 3, "1 def + 2 call sites")
+check("the produce path passes it to the builder",
+      "g0=_g0, g0_fps=_g0f," in SRC)
+check("the on-demand path too", "g0=_g02, g0_fps=_g02f," in SRC)
+# In that scope `_sw` is a frame WIDTH, not a swing -- the swing is
+# `seg`. Reading the wrong local is a one-token slip.
+# `_sw` there is the frame width; the produce path's `_sw` IS a
+# swing, so this has to be judged per call site, not file-wide.
+_od = SRC.index("_seen2 = _green_seen_waypoints(_gb)")
+check("...off the SWING there, not the width sitting next to it",
+      "_green_cut_g0(seg)" in SRC[_od:_od + 150],
+      SRC[_od:_od + 150].split("\n")[1].strip())
+check("and a non-dict is refused rather than raised",
+      read_g0(1920.0) == (None, None) and read_g0(None) == (None, None))
+_rev = (ROOT / "backend/app/services/produce_queue.py").read_text()
+check("RENDER_REV moved, so existing clips re-render",
+      'RENDER_REV = "2026-12-25-green-g0"' in _rev)
+_fp = _rev.index("def fingerprint")
+check("...and it still feeds the fingerprint, or the bump is inert",
+      '"rev": RENDER_REV,' in _rev[_fp:],
+      f"at char {_rev.index(chr(34) + 'rev' + chr(34)) - _fp} of fingerprint")
 
 print()
 if FAILED:

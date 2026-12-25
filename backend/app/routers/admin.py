@@ -2075,9 +2075,10 @@ def make_clip_vertical(
                     # frames know when it got there.
                     _gwid = _green_src_width(_up, _fw)
                     _seen = _green_seen_waypoints(_gb)
+                    _g0, _g0f = _green_cut_g0(_sw)
                     _gtrk = (
                         _green_track_waypoints(
-                            _sw, _gwid, _fps, _cut,
+                            _sw, _gwid, _fps, _cut, g0=_g0, g0_fps=_g0f,
                             end_at=(_seen[-1][0] if _seen else None),
                         )
                         or _seen
@@ -5532,6 +5533,7 @@ def _process_long_upload_segments(
                         except (TypeError, ValueError):
                             _tdur = None
                         _seen2 = _green_seen_waypoints(_gb)
+                        _g02, _g02f = _green_cut_g0(seg)
                         _ppath = _vertical_pan_path(
                             _trk, _rxy, float(_seg_fps), _sw, _cut,
                             golfer_x=_gx, impact_t=_imp_t, green_x=_grx,
@@ -5540,6 +5542,7 @@ def _process_long_upload_segments(
                                 _green_track_waypoints(
                                     seg, _green_src_width(_prow, _sw),
                                     float(_seg_fps), _cut,
+                                    g0=_g02, g0_fps=_g02f,
                                     end_at=(_seen2[-1][0] if _seen2
                                             else None),
                                 )
@@ -7389,8 +7392,31 @@ def _green_src_width(row, fallback=None):
     return fallback
 
 
+def _green_cut_g0(swing):
+    """The green segment's own start, as the produce recorded it.
+
+    `(green-clock second, green fps)`, or `(None, None)` on a clip
+    produced before the produce wrote it down -- the caller then falls
+    back to inferring it.
+    """
+    # NOT A DICT, NOT AN ANSWER. In the on-demand path the nearby
+    # `_sw` is a frame WIDTH, so handing this the wrong local is a
+    # one-token slip that would otherwise raise mid-render.
+    if not isinstance(swing, dict):
+        return None, None
+    try:
+        _g = swing.get("green_cut_sec")
+        if _g is None:
+            return None, None
+        _f = swing.get("green_cut_fps")
+        return float(_g), (float(_f) if _f else None)
+    except (TypeError, ValueError):
+        return None, None
+
+
 def _green_track_waypoints(swing, frame_w, fps, cut_dur,
-                           lead_sec=None, end_at=None):
+                           lead_sec=None, end_at=None,
+                           g0=None, g0_fps=None):
     """The green comet's own path, as (composite_seconds, x_fraction).
 
     `_green_ball_x` reduces this same track to its last point; the pan
@@ -7404,6 +7430,16 @@ def _green_track_waypoints(swing, frame_w, fps, cut_dur,
     which is not in scope at every call site. `fps` is the rate those
     frames were counted at; both rigs record at the same rate, so the
     composite's fps is right until that stops being true.
+
+    `g0` ENDS THE GUESSING. It is the green-clock second the green
+    segment was cut from, recorded by the produce that cut it, and the
+    composite plays the tee until `cut_dur` -- so
+
+        composite_second = cut_dur + (frame / g0_fps - g0)
+
+    exactly, for any clip, with no constant in it. Everything below is
+    what to do without that number, on a clip produced before it was
+    written down.
 
     `end_at` OVERRIDES that guess with a measurement. The lead only
     holds when the cut was CHOSEN as first-point-minus-lead; once
@@ -7431,6 +7467,18 @@ def _green_track_waypoints(swing, frame_w, fps, cut_dur,
             # ball-anchored beats handle that better than a
             # "follow" with nothing to follow.
             return None
+        if g0 is not None:
+            # Points before the cut belong to the tee half; handing
+            # them to the pan would bend the tee's own path.
+            _gf = float(g0_fps) if g0_fps else f
+            _ex = [
+                (float(cut_dur) + (fr / _gf - float(g0)),
+                 min(1.0, max(0.0, x / w)))
+                for fr, x in pts
+            ]
+            _ex = [q for q in _ex if q[0] >= float(cut_dur) - 1e-9]
+            if len(_ex) >= 2:
+                return _ex
         _lead = (D3_DESCENT_LEAD_SEC if lead_sec is None else float(lead_sec))
         f0 = pts[0][0]
         _t0 = float(cut_dur) + _lead
@@ -43487,6 +43535,34 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # on the report and a fall through to the legacy path, so
             # the worst case here is the speed this already was.
             clip = None
+            # ── WRITE DOWN WHERE THE GREEN HALF WAS CUT FROM ──────
+            #
+            # The 9:16 pan runs later, off the finished composite, and
+            # had to GUESS how green frame numbers map onto composite
+            # seconds -- `cut + D3_DESCENT_LEAD_SEC`, sound only while
+            # the cut is chosen as first-point-minus-lead. `_g_lead` is
+            # zero on a drawn arc, so on clip 2280 the guess put the
+            # chain a second after the comet had come and gone and the
+            # crop sat frozen at 0.594 through the whole descent.
+            #
+            # These two numbers make it exact:
+            #   composite_second = cut + (frame / green_cut_fps - g0)
+            # Recorded here because this is the only place that knows
+            # them; the pan cannot re-derive them from the clip.
+            if green_path is not None and _g_start is not None:
+                try:
+                    _gfps_rec = float(probe_fps(green_path) or 0.0)
+                    _d3_save_swing(db, row.id, _slot, {
+                        "green_cut_sec": round(float(_g_start), 4),
+                        "green_cut_fps": (round(_gfps_rec, 4)
+                                          if _gfps_rec > 0 else None),
+                    }, delta)
+                except Exception as _gx:  # noqa: BLE001
+                    # A pan that falls back to inferring is worse than
+                    # this one, not a failed render.
+                    log.warning("d3 produce: swing %s: could not record "
+                                "the green cutover: %s", i, _gx)
+
             participant = None
             _op = {"requested": False, "used": "legacy", "why": None}
             _op_ok = False
