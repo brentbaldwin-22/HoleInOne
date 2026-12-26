@@ -220,7 +220,7 @@ export default function AdminUpload() {
               <span>
                 <b>This clip already has a tracer</b> <span className="small muted">(rendered in Shot Tracer app, etc.)</span>
                 <div className="hint small muted" style={{ marginTop: 2 }}>
-                  When checked, GolfReelz skips its auto-tracer and stores the clip as-is.
+                  When checked, TeeVision skips its auto-tracer and stores the clip as-is.
                   Green-side composite is disabled — upload a single pre-traced clip.
                 </div>
               </span>

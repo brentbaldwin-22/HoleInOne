@@ -20,7 +20,7 @@ export default function Footer() {
         <a href="mailto:hello@golfreelz.com">Contact</a>
       </div>
       <div style={{ textAlign: "center", marginTop: 12 }}>
-        © {new Date().getFullYear()} GolfReelz. $20 per round on the par-3 video
+        © {new Date().getFullYear()} TeeVision. $20 per round on the par-3 video
         system · $10,000 <Link to="/legal/rules">hole-in-one contest</Link>.
       </div>
     </footer>

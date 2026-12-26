@@ -71,7 +71,7 @@ if not _glog.handlers:
     _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     _glog.addHandler(_h)
 
-app = FastAPI(title="GolfReelz API", version="0.1.0")
+app = FastAPI(title="TeeVision API", version="0.1.0")
 
 app.add_middleware(
     CORSMiddleware,

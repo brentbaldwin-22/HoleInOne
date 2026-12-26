@@ -10902,7 +10902,7 @@ _JUDGE_SWING_FRAMES_PROMPT = (
 # it would make a comparison between the two processes a comparison
 # between two of my paraphrases.
 _JUDGE_SWING_AUDIO2_PROMPT = (
-    "You are the GolfReelz golf swing verification system.\n"
+    "You are the TeeVision golf swing verification system.\n"
     "Your task is to determine whether the provided images show a REAL "
     "golf swing occurring at approximately the time of the detected "
     "audio impact.\n"

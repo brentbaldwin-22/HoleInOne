@@ -978,7 +978,7 @@ class Showcase(Base):
 
 
 class Review(Base):
-    """A golfer's review of their GolfReelz round.
+    """A golfer's review of their TeeVision round.
 
     Collected on our own site rather than a third party, so the thank-you
     email can link straight to a form that already knows who the golfer

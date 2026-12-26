@@ -709,8 +709,8 @@ def send_test_email(payload: dict, db: Session = Depends(get_db)):
     try:
         notifications.send_email(
             to,
-            "GolfReelz test email",
-            "If you can read this, your email wiring is working. — GolfReelz",
+            "TeeVision test email",
+            "If you can read this, your email wiring is working. — TeeVision",
         )
     except Exception as exc:  # surface SMTP errors back to the admin
         raise HTTPException(502, f"send failed via {provider}: {exc}")
@@ -1730,7 +1730,7 @@ def make_clip_vertical(
     _src_kind = "clean" if render_src is not src_path else "stamped"
     if render_src is src_path:
         # Nothing unstamped survives for this clip. Rather than ship a
-        # crop with two GolfReelz logos in it, paint the baked one out.
+        # crop with two TeeVision logos in it, paint the baked one out.
         _dl = _delogo_src(src_path)
         if _dl is not None:
             render_src = _dl
@@ -13859,7 +13859,7 @@ def hole_facts(db, course, hole):
     given, and `note` says what is missing so the operator can fix the
     course rather than the clip.
 
-    PAR IS 3 BECAUSE THE PRODUCT IS. GolfReelz films par-3 challenges;
+    PAR IS 3 BECAUSE THE PRODUCT IS. TeeVision films par-3 challenges;
     a camera is bolted to a par 3 and every clip it makes is of one. So
     par is not looked up, it is asserted -- but the course's par-3 list
     is still consulted, and a hole missing from a list that has entries

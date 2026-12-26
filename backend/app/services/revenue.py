@@ -221,14 +221,14 @@ def workbook_bytes(rep: dict) -> bytes:
     ws = wb.active
     ws.title = "Summary"
 
-    ws["A1"] = "Golf Reelz — revenue by course"
+    ws["A1"] = "TeeVision — revenue by course"
     ws["A1"].font = Font(bold=True, size=15, color=_HEADER_FILL[2:])
     ws["A2"], ws["B2"] = "Period", rep["period"]
     ws["A3"], ws["B3"] = "Entry price", rep["price_cents"] / 100.0
     ws["B3"].number_format = _MONEY
     ws["A4"], ws["B4"] = "Course share", rep["course_share_pct"] / 100.0
     ws["B4"].number_format = "0%"
-    ws["A5"], ws["B5"] = "Golf Reelz share", "=1-B4"
+    ws["A5"], ws["B5"] = "TeeVision share", "=1-B4"
     ws["B5"].number_format = "0%"
     ws["A6"], ws["B6"] = "Generated (UTC)", rep["generated_at"]
     ws["C3"] = "<- change this and the whole workbook re-totals"
@@ -239,7 +239,7 @@ def workbook_bytes(rep: dict) -> bytes:
     hdr = 8
     _head(ws, hdr, [
         "Course", "Location", "Signups", "Paid", "Refunded", "Unpaid",
-        "Gross", f"Golf Reelz ({rep['golfreelz_share_pct']}%)",
+        "Gross", f"TeeVision ({rep['golfreelz_share_pct']}%)",
         f"Course ({rep['course_share_pct']}%)",
     ])
     r = hdr + 1
@@ -274,7 +274,7 @@ def workbook_bytes(rep: dict) -> bytes:
     ws = wb.create_sheet("By month")
     _head(ws, 1, [
         "Month", "Course", "Signups", "Paid", "Gross",
-        f"Golf Reelz ({rep['golfreelz_share_pct']}%)",
+        f"TeeVision ({rep['golfreelz_share_pct']}%)",
         f"Course ({rep['course_share_pct']}%)",
     ])
     r = 2
@@ -298,7 +298,7 @@ def workbook_bytes(rep: dict) -> bytes:
     _head(ws, 1, [
         "Signed up", "Course", "Tee time", "Name", "Email", "Mobile",
         "Status", "Billable", "Entry",
-        f"Golf Reelz ({rep['golfreelz_share_pct']}%)",
+        f"TeeVision ({rep['golfreelz_share_pct']}%)",
         f"Course ({rep['course_share_pct']}%)", "Stripe payment intent",
     ])
     r = 2
@@ -330,4 +330,4 @@ def filename(rep: dict) -> str:
         span = f"{rep['start'] or 'start'}_to_{rep['end'] or 'today'}"
     else:
         span = "all-time"
-    return f"golfreelz-revenue_{span}.xlsx"
+    return f"teevision-revenue_{span}.xlsx"

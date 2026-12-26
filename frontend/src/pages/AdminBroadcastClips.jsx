@@ -181,7 +181,7 @@ export default function AdminBroadcastClips() {
    * links each pick the fields that make sense for them.
    */
   function buildShareInfo(c) {
-    const player = c.participant_name || "GolfReelz player";
+    const player = c.participant_name || "TeeVision player";
     const course = c.course_name || "the course";
     const holeStr = c.hole_number ? `Hole ${c.hole_number}` : "this hole";
     const acePrefix = c.ball_in_cup ? "🎯 HOLE-IN-ONE! " : "";
@@ -261,10 +261,10 @@ export default function AdminBroadcastClips() {
    * cryptic UUID as the clip's name.
    */
   function suggestedFilename(c) {
-    const slug = (c.participant_name || "golfreelz")
+    const slug = (c.participant_name || "teevision")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "golfreelz";
+      .replace(/^_+|_+$/g, "") || "teevision";
     const hole = c.hole_number ? `_hole${c.hole_number}` : "";
     return `${slug}${hole}.mp4`;
   }

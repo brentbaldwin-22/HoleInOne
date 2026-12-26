@@ -33,9 +33,9 @@ _REPO_ROOT = _BACKEND_ROOT.parent
 # machine it is the more recently built of the two. `public` second, so a
 # checkout that has never been built still finds the committed file.
 LOGO_CANDIDATES: tuple[Path, ...] = (
-    _REPO_ROOT / "frontend" / "dist" / "golfreelz-logo.png",
-    _REPO_ROOT / "frontend" / "public" / "golfreelz-logo.png",
-    _BACKEND_ROOT / "app" / "assets" / "golfreelz-logo.png",
+    _REPO_ROOT / "frontend" / "dist" / "teevision-logo.png",
+    _REPO_ROOT / "frontend" / "public" / "teevision-logo.png",
+    _BACKEND_ROOT / "app" / "assets" / "teevision-logo.png",
 )
 
 
@@ -55,7 +55,7 @@ def logo_path() -> Path | None:
         except OSError as exc:  # pragma: no cover
             log.debug("branding: could not stat %s: %s", p, exc)
     log.warning(
-        "branding: the GolfReelz logo is missing — every clip produced "
+        "branding: the TeeVision logo is missing — every clip produced "
         "from this build will carry the drawn fallback badge instead of "
         "the wordmark. Looked in: %s",
         ", ".join(str(p) for p in LOGO_CANDIDATES),

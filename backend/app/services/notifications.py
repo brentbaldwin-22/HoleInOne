@@ -24,7 +24,7 @@ _REPO_ROOT = _BACKEND_ROOT.parent
 # A linked image is blocked by default in Gmail, Outlook and Apple Mail
 # until the reader clicks "show images", which is exactly the wrong first
 # impression; an inline part renders immediately.
-_LOGO_CID = "golfreelz-logo"
+_LOGO_CID = "teevision-logo"
 # Anchored to the repo root, NOT the working directory: start.sh runs
 # uvicorn from inside backend/, so a bare "frontend/dist/..." resolves to
 # backend/frontend/dist/... and silently finds nothing — emails then go out
@@ -43,7 +43,7 @@ _LOGO_WIDTH_PX = 280          # 2x the 140px display width, for retina
 # entirely when the PNG cannot be found, which would silently drop the
 # footer from every email at once. Signing the text part means the
 # sign-off is unconditional and the image is the enhancement.
-_TEXT_FOOTER = "\n\n—\nGolfReelz · Every par-3 shot, tracked and delivered."
+_TEXT_FOOTER = "\n\n—\nTeeVision · Every par-3 shot, tracked and delivered."
 _logo_cache: tuple[bytes, str] | None | bool = False   # False = not tried
 
 
@@ -121,7 +121,7 @@ def _html_body(text: str) -> str:
         f"<div>{para}</div>"
         '<div style="margin-top:28px;padding-top:18px;'
         'border-top:1px solid #e5e7eb;text-align:center">'
-        f'<img src="cid:{_LOGO_CID}" alt="GolfReelz" width="140" '
+        f'<img src="cid:{_LOGO_CID}" alt="TeeVision" width="140" '
         'style="width:140px;height:auto;border:0;display:inline-block">'
         '<div style="margin-top:8px;font-size:12px;color:#6b7280">'
         "Every par-3 shot, tracked and delivered."
@@ -146,7 +146,7 @@ def _sg_logo_attachment():
 
     a = Attachment(
         FileContent(base64.b64encode(_logo).decode()),
-        FileName("golfreelz-logo.png"),
+        FileName("teevision-logo.png"),
         FileType("image/png"),
         Disposition("inline"),
     )
@@ -203,7 +203,7 @@ def _send_smtp(
         # shows a paperclip beside an image it is already displaying.
         msg.get_payload()[-1].add_related(
             _logo, maintype="image", subtype="png",
-            cid=f"<{_LOGO_CID}>", filename="golfreelz-logo.png",
+            cid=f"<{_LOGO_CID}>", filename="teevision-logo.png",
             disposition="inline",
         )
     for fname, fbytes, mime in attachments or []:
@@ -282,7 +282,7 @@ def notify_registration_confirmed(
 
     lines = [f"{name},", ""]
     lines.append(
-        f"You are registered to participate in GolfReelz{at_course}.")
+        f"You are registered to participate in TeeVision{at_course}.")
     lines.append("")
     lines.append(
         "Head out and enjoy your round. We will automatically track and "
@@ -307,18 +307,18 @@ def notify_registration_confirmed(
     lines.append(
         "Best of luck out there — may this be the round you make an ace.")
 
-    subject = f"{name}, you are registered for GolfReelz{at_course}"
+    subject = f"{name}, you are registered for TeeVision{at_course}"
     send_email(email, subject, "\n".join(lines))
 
     # The text message stays a text message: one line, and the link that
     # matters most -- the photo when we need it, the gallery otherwise.
     if invite_url:
         send_sms(mobile, (
-            f"GolfReelz: you're registered{at_course}, {name}. One step "
+            f"TeeVision: you're registered{at_course}, {name}. One step "
             f"left — add a photo so we can match your shots: {invite_url}"))
     else:
         send_sms(mobile, (
-            f"GolfReelz: you're registered{at_course}, {name}. We'll "
+            f"TeeVision: you're registered{at_course}, {name}. We'll "
             f"record every par 3 and email your videos after the round. "
             f"Your gallery: {gallery_url}"))
 
@@ -370,11 +370,11 @@ def notify_gallery_ready(
     ]
     send_email(
         email,
-        f"{name}, your GolfReelz videos{at_course} are ready",
+        f"{name}, your TeeVision videos{at_course} are ready",
         "\n".join(lines),
     )
     send_sms(mobile, (
-        f"GolfReelz: your videos{at_course} are ready, {name}. Check out "
+        f"TeeVision: your videos{at_course} are ready, {name}. Check out "
         f"your shots in your gallery: {gallery_url}"))
 
 
@@ -456,7 +456,7 @@ def notify_hio_confirmed(
         "",
         "Congratulations again from all of us. Enjoy it.",
         "",
-        "The GolfReelz Team",
+        "The TeeVision Team",
     ]
 
     send_email(
@@ -467,13 +467,13 @@ def notify_hio_confirmed(
 
     if claim_url:
         send_sms(mobile, (
-            f"GolfReelz: your hole-in-one{at_course} is confirmed, {name}! "
+            f"TeeVision: your hole-in-one{at_course} is confirmed, {name}! "
             f"Your prize: {prize}. Claim it here: {claim_url}" if prize else
-            f"GolfReelz: your hole-in-one{at_course} is confirmed, {name}! "
+            f"TeeVision: your hole-in-one{at_course} is confirmed, {name}! "
             f"Claim your prize here: {claim_url}"))
     else:
         send_sms(mobile, (
-            f"GolfReelz: your hole-in-one{at_course} is confirmed, {name}! "
+            f"TeeVision: your hole-in-one{at_course} is confirmed, {name}! "
             f"Watch it here: {gallery_url}"))
 
 
@@ -520,7 +520,7 @@ def notify_thanks_for_playing(
     lines = [
         f"{name},",
         "",
-        f"Thank you for playing with GolfReelz{at_course}. It was a "
+        f"Thank you for playing with TeeVision{at_course}. It was a "
         f"pleasure to have you out there, and we hope the footage gave "
         f"you something worth keeping.",
         "",
@@ -544,22 +544,22 @@ def notify_thanks_for_playing(
         "Thank you again for your business. We look forward to "
         "recording your next round.",
         "",
-        "The GolfReelz Team",
+        "The TeeVision Team",
     ]
 
     send_email(
         email,
-        f"Thank you for playing with GolfReelz{at_course}, {name}",
+        f"Thank you for playing with TeeVision{at_course}, {name}",
         "\n".join(lines),
     )
 
     if review_url:
         send_sms(mobile, (
-            f"GolfReelz: thanks for playing{at_course}, {name}. If you "
+            f"TeeVision: thanks for playing{at_course}, {name}. If you "
             f"have a moment, we'd appreciate a review: {review_url}"))
     else:
         send_sms(mobile, (
-            f"GolfReelz: thanks for playing{at_course}, {name}. Your "
+            f"TeeVision: thanks for playing{at_course}, {name}. Your "
             f"gallery stays up here: {gallery_url}"))
 
 
@@ -614,7 +614,7 @@ def _contest_win_email(
             "We will be in touch shortly to arrange it.",
         ]
 
-    lines += ["", "Congratulations again from all of us.", "", "The GolfReelz Team"]
+    lines += ["", "Congratulations again from all of us.", "", "The TeeVision Team"]
 
     send_email(email, subject, "\n".join(lines))
 
@@ -666,7 +666,7 @@ def notify_ctp_win(
         prize=(prize_label if prize_label is not None else settings.ctp_prize_label),
         claim_url=(claim_url or "").strip(),
         sms_lead=(
-            f"GolfReelz: you won closest to the pin{at_course}"
+            f"TeeVision: you won closest to the pin{at_course}"
             + (f" at {dist}" if dist else "") + f", {name}!"),
     )
 
@@ -708,7 +708,7 @@ def notify_shot_of_week(
         prize=(prize_label if prize_label is not None
                else settings.shot_of_week_prize_label),
         claim_url=(claim_url or "").strip(),
-        sms_lead=f"GolfReelz: your shot is our Shot of the Week, {name}!",
+        sms_lead=f"TeeVision: your shot is our Shot of the Week, {name}!",
     )
 
 
@@ -746,7 +746,7 @@ def notify_monthly_draw(
         prize=(prize_label if prize_label is not None
                else settings.monthly_draw_prize_label),
         claim_url=(claim_url or "").strip(),
-        sms_lead=f"GolfReelz: you won our monthly draw{for_period}, {name}!",
+        sms_lead=f"TeeVision: you won our monthly draw{for_period}, {name}!",
     )
 
 
@@ -782,7 +782,7 @@ def notify_refund_issued(
 
     lines = [f"{name},", ""]
     lines.append(
-        f"We have refunded your GolfReelz registration{at_course}"
+        f"We have refunded your TeeVision registration{at_course}"
         + (f" — {amount}." if amount else ".")
     )
     if (reason or "").strip():
@@ -799,15 +799,15 @@ def notify_refund_issued(
         "Thank you for giving us a try — we would be glad to record your "
         "next round.",
         "",
-        "The GolfReelz Team",
+        "The TeeVision Team",
     ]
 
     subject = (
-        f"Your GolfReelz refund{f' of {amount}' if amount else ''} is on its way"
+        f"Your TeeVision refund{f' of {amount}' if amount else ''} is on its way"
     )
     send_email(email, subject, "\n".join(lines))
     send_sms(mobile, (
-        f"GolfReelz: we've refunded your registration{at_course}"
+        f"TeeVision: we've refunded your registration{at_course}"
         + (f" ({amount})" if amount else "")
         + ". It should be back on your card within 5-10 business days."))
 
@@ -870,7 +870,7 @@ def notify_no_clips(
         "",
         "Sorry again — and thank you for the chance.",
         "",
-        "The GolfReelz Team",
+        "The TeeVision Team",
     ]
 
     send_email(
@@ -879,7 +879,7 @@ def notify_no_clips(
         "\n".join(lines),
     )
     send_sms(mobile, (
-        f"GolfReelz: we're sorry — we didn't manage to record your shots"
+        f"TeeVision: we're sorry — we didn't manage to record your shots"
         f"{at_course}. "
         + ("We've refunded your registration. " if refunded
            else "Reply and we'll put it right. ")

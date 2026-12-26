@@ -8,10 +8,10 @@ import { logoUrl } from "../theme.js";
 // The logo comes in one colourway per direction (blue/cyan, sunset red,
 // green/lime), and the site wears whichever an admin picked in /admin —
 // so the mark here follows the theme rather than being a fixed file.
-// Each PNG is the full lockup: golfer silhouette AND the GolfReelz
+// Each PNG is the full lockup: golfer silhouette AND the TeeVision
 // THE FULL LOCKUP, not the mark. The mark is the banded block on
 // its own and carries no name, so a header built on it said
-// nothing — this one has GOLFREELZ set under the block.
+// nothing — this one has TEEVISION set under the block.
 
 export function Brand({ subtitle, hideAccount }) {
   const { user, logout } = useAuth();
@@ -27,7 +27,7 @@ export function Brand({ subtitle, hideAccount }) {
       >
         <img
           src={logoUrl(theme.direction)}
-          alt="GolfReelz"
+          alt="TeeVision"
           style={{ height: 62, width: "auto", display: "block" }}
         />
         {subtitle && <div className="tag">{subtitle}</div>}

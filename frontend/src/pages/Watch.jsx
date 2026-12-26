@@ -639,7 +639,7 @@ function SlateDaily({ contests, courseId }) {
 function SlateFallback() {
   return (
     <div className="watch-slate">
-      <div className="tiny upper muted-on-dark">GolfReelz</div>
+      <div className="tiny upper muted-on-dark">TeeVision</div>
       <h1 className="watch-slate-title">Every par-3 shot, tracked and delivered.</h1>
       <p className="muted-on-dark">Hole in one on any par 3 — win $10,000.</p>
     </div>

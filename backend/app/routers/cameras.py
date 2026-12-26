@@ -965,7 +965,7 @@ def heartbeat(
                 _name = cam.name or f"camera #{cam.id}"
                 notifications.send_email(
                     settings.admin_alert_email or None,
-                    f"GolfReelz: low battery on {_name}",
+                    f"TeeVision: low battery on {_name}",
                     (
                         f"{_name} (hole {cam.assigned_hole}, "
                         f"{cam.assigned_role}) reported "

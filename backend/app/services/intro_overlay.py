@@ -2,7 +2,7 @@
 
 Renders two panels onto the first ~3.5s of a clip:
   - Left: player name, course name, hole / par / yardage
-  - Right: GolfReelz brand wordmark + flag icon
+  - Right: TeeVision brand wordmark + flag icon
 
 Both panels slide in from off-screen at t=0, hold for ~2.5s, then slide
 back out by t=3.4s. The rest of the clip plays normally underneath.
@@ -302,7 +302,7 @@ def _find_brand_logo() -> Path | None:
 def render_right_panel(
     height: int = 70,
 ) -> Image.Image | None:
-    """PIL Image of the right brand panel. Uses the GolfReelz logo PNG
+    """PIL Image of the right brand panel. Uses the TeeVision logo PNG
     when it exists on disk; falls back to a drawn flag-icon + wordmark
     otherwise so the overlay still ships during initial deploys."""
     if not HAS_PIL:
@@ -350,7 +350,7 @@ def render_right_panel(
         img.paste(logo_scaled, (pad_x, pad_y), logo_scaled)
         return img
 
-    # Fallback: drawn flag icon + 'GolfReelz' wordmark, used until the
+    # Fallback: drawn flag icon + 'TeeVision' wordmark, used until the
     # PNG is dropped into frontend/public/.
     width = 220
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -363,7 +363,7 @@ def render_right_panel(
     bold = _find_font(FONT_CANDIDATES_BOLD, 26)
     text_x = 14 + icon_size + 10
     text_y = (height - 32) // 2
-    draw.text((text_x, text_y), "GolfReelz", fill=TEXT_PRIMARY, font=bold)
+    draw.text((text_x, text_y), "TeeVision", fill=TEXT_PRIMARY, font=bold)
     return img
 
 
@@ -558,7 +558,7 @@ def _x_expr_right(panel_w: int, video_w: int, anchor_right_pad: int) -> str:
     """ffmpeg overlay x= expression for the right (brand logo) panel.
 
     Slides in from x=W → x=W-w-pad and then STAYS for the whole clip —
-    the GolfReelz logo is persistent branding, start to finish, on both
+    the TeeVision logo is persistent branding, start to finish, on both
     the landscape and vertical outputs. (The name plate and target sign
     keep their slide-out.)
     """
@@ -802,7 +802,7 @@ def brand_logo_rect(video_w: int) -> tuple[int, int, int, int] | None:
     and when no pre-overlay copy survives, the landscape logo rides
     into the crop -- magnified, because the crop is ~32% of the frame
     width scaled back up -- and lands next to the vertical's own logo.
-    Two GolfReelz marks, one of them three times the size it should be.
+    Two TeeVision marks, one of them three times the size it should be.
 
     Derived from render_right_panel() rather than from measurements,
     so it cannot drift away from what the compositor actually drew. The
@@ -1054,7 +1054,7 @@ def apply_distance_plate(
         png = Path(td) / "distance_plate.png"
         plate.save(png)
         # Top-centre, a little below the top edge -- clear of the
-        # GolfReelz mark in the corner.
+        # TeeVision mark in the corner.
         y_expr = _y_expr_distance(28, start_t)
         cmd = [
             "ffmpeg", "-y", "-loglevel", "error", *_thr(),

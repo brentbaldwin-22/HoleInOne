@@ -123,13 +123,13 @@ export default function Admin() {
       <div className="brand" style={{ justifyContent: "space-between", width: "100%" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           {/* Same lockup the public header wears, through the same
-              lookup — this used to hard-code /golfreelz-logo.png in a
+              lookup — this used to hard-code /teevision-logo.png in a
               60px box clipping a 100px image, which was a crop built
               around the old banner's whitespace and would have cut the
               top and bottom off the current mark. */}
           <img
             src={logoUrl(theme.direction)}
-            alt="GolfReelz"
+            alt="TeeVision"
             style={{ height: 62, width: "auto", display: "block" }}
           />
           <div className="tag">Operator Console</div>
@@ -652,7 +652,7 @@ function RevenueCard({ adminPassword, courses, onToast }) {
               <th>Signups</th>
               <th>Paid</th>
               <th>Gross</th>
-              <th>Golf Reelz ({rep.golfreelz_share_pct}%)</th>
+              <th>TeeVision ({rep.golfreelz_share_pct}%)</th>
               <th>Course ({rep.course_share_pct}%)</th>
             </tr>
           </thead>

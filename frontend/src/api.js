@@ -450,7 +450,7 @@ export const api = {
     const match = /filename="?([^"]+)"?/.exec(disposition);
     return {
       blob: await res.blob(),
-      filename: match ? match[1] : "golfreelz-revenue.xlsx",
+      filename: match ? match[1] : "teevision-revenue.xlsx",
     };
   },
   flaggedClips: (key) =>

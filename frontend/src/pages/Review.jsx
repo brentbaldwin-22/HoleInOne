@@ -104,7 +104,7 @@ export default function Review() {
         <p className="small muted">
           {info.already_reviewed
             ? "You have already left a review — change it below if you like."
-            : `Thanks for playing with GolfReelz, ${info.name}. A quick rating helps other golfers find us.`}
+            : `Thanks for playing with TeeVision, ${info.name}. A quick rating helps other golfers find us.`}
         </p>
 
         <div

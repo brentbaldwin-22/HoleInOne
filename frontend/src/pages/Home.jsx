@@ -304,7 +304,7 @@ export default function Home() {
             <div className="home-sec-head">
               <h2>Make an account, keep every shot</h2>
               <p>
-                Every round you ever play with GolfReelz lands in one
+                Every round you ever play with TeeVision lands in one
                 dashboard. Pull up past shots, re-share clips, and
                 re-register in a tap — no digging through old emails.
               </p>

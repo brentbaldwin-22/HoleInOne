@@ -139,7 +139,7 @@ export default function AdminCourses() {
                       <a
                         className="btn secondary small"
                         href={api.courseQrUrl(c.qr_token)}
-                        download={`golfreelz-${c.name.replace(/\s+/g, "_")}.png`}
+                        download={`teevision-${c.name.replace(/\s+/g, "_")}.png`}
                         style={{ textAlign: "center" }}
                       >
                         <Icon name="download" size={14} /> Download

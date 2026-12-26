@@ -34,7 +34,7 @@ export default function PlayerProfile() {
   function share() {
     const url = `${window.location.origin}/p/${userId}`;
     if (navigator.share) {
-      navigator.share({ title: `${data?.display_name || "GolfReelz player"} on GolfReelz`, url }).catch(() => {});
+      navigator.share({ title: `${data?.display_name || "TeeVision player"} on TeeVision`, url }).catch(() => {});
     } else {
       navigator.clipboard?.writeText(url);
       setCopied(true);

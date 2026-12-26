@@ -64,7 +64,7 @@ STYLES: dict[str, dict] = {
     },
     "broadcast-blue": {
         "kind": "broadcast",
-        "label": "broadcast, GolfReelz blue",
+        "label": "broadcast, TeeVision blue",
         "bgr": BLUE_BGR,
         "w0": 15.0, "w1": 2.5,
         "opacity": 0.90,
