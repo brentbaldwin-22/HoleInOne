@@ -519,7 +519,7 @@ def make_vertical_pan(
     pan_path: list,
     width: int = 1080,
     height: int = 1920,
-    cut_sec: float | None = None,
+    cut_sec=None,
 ) -> bool:
     """Full-screen 9:16 vertical with a FOLLOW-THE-ACTION pan: the crop
     window glides horizontally along `pan_path` — a list of
@@ -529,7 +529,8 @@ def make_vertical_pan(
     seen. The raw path is speed-limited (~45% of frame width per
     second) and smoothed (~0.25s) so it reads as a camera move, not a
     twitch. Audio is muxed back in from the source. Returns True on
-    success; never raises."""
+    success; never raises. `cut_sec` is one scene change or a
+    sequence of them."""
     try:
         import cv2
         import numpy as np
@@ -569,11 +570,18 @@ def make_vertical_pan(
         # for a fifth of a second AFTER the green appeared, which is
         # why the first moments of the green half showed empty fairway.
         # A teleport at the cut is invisible and correct.
-        ci = (
-            int(round(float(cut_sec) * fps))
-            if cut_sec is not None and 0 < float(cut_sec) * fps < n
-            else None
-        )
+        #
+        # ONE CUT OR SEVERAL. A clip with a green-view replay has a
+        # second scene change where the replay begins, and easing
+        # across that one is wrong for exactly the reasons easing
+        # across the first one was.
+        _cs = ([] if cut_sec is None
+               else [cut_sec] if isinstance(cut_sec, (int, float))
+               else list(cut_sec))
+        cis = sorted({
+            int(round(float(_c) * fps)) for _c in _cs
+            if _c is not None and 0 < float(_c) * fps < n
+        })
         # JUMP ONE FRAME EARLY, BUT TO THE POST-CUT TARGET. Leading
         # the jump guards against the detection being a frame late,
         # where the cost lands on the first frame of the green half —
@@ -581,15 +589,12 @@ def make_vertical_pan(
         # has to be the one from AFTER the cut: taking targets[ci-1]
         # lands on the tee position and then crawls to the ball at the
         # speed limit, which is the slow pan this was meant to remove.
-        jump_at, jump_to = None, None
-        if ci is not None:
-            jump_to = int(min(n - 1, ci))
-            jump_at = max(0, ci - 1)
+        jumps = {max(0, ci - 1): int(min(n - 1, ci)) for ci in cis}
         centers = np.empty(n)
         cur = float(targets[0])
         for i in range(n):
-            if jump_at is not None and i == jump_at:
-                cur = float(targets[jump_to])
+            if i in jumps:
+                cur = float(targets[jumps[i]])
             else:
                 cur += float(
                     np.clip(targets[i] - cur, -max_step, max_step),
@@ -607,9 +612,11 @@ def make_vertical_pan(
             )
             return np.convolve(pad, np.ones(k) / k, mode="same")[k:-k]
 
-        if jump_at is not None and 0 < jump_at < n:
+        _edges = [j for j in sorted(jumps) if 0 < j < n]
+        if _edges:
+            _b = [0] + _edges + [n]
             centers = np.concatenate(
-                [_smooth(centers[:jump_at]), _smooth(centers[jump_at:])],
+                [_smooth(centers[a:c]) for a, c in zip(_b, _b[1:])],
             )
         else:
             centers = _smooth(centers)

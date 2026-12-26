@@ -210,7 +210,7 @@ check("a chain entirely before the cut falls back instead of vanishing",
 
 print("\n12. the produce writes it down, and clips re-render")
 check("the green cutover is saved against the swing",
-      '"green_cut_sec": round(float(_g_start), 4),' in SRC)
+      '_sw_rec["green_cut_sec"] = round(float(_g_start), 4)' in SRC)
 check("...with the green file's own frame rate beside it",
       '"green_cut_fps"' in SRC and "probe_fps(green_path)" in SRC)
 check("...only when there is a green half to cut",
@@ -234,8 +234,12 @@ check("...off the SWING there, not the width sitting next to it",
 check("and a non-dict is refused rather than raised",
       read_g0(1920.0) == (None, None) and read_g0(None) == (None, None))
 _rev = (ROOT / "backend/app/services/produce_queue.py").read_text()
-check("RENDER_REV moved, so existing clips re-render",
-      'RENDER_REV = "2026-12-25-green-g0"' in _rev)
+# Pinning today's string would make this fail on the next unrelated
+# bump; what matters is that it left the value g0 shipped under.
+check("RENDER_REV has moved past the build that had no g0",
+      'RENDER_REV = "2026-12-24-replay-pace"' not in _rev
+      and 'RENDER_REV = "2026-12-25-green-land-hold"' not in _rev,
+      _rev[_rev.index("RENDER_REV ="):].split("\n")[0])
 _fp = _rev.index("def fingerprint")
 check("...and it still feeds the fingerprint, or the bump is inert",
       '"rev": RENDER_REV,' in _rev[_fp:],

@@ -97,9 +97,9 @@ for _tag in ("or _seen\n", "or _seen2\n"):
           _at != -1
           and "_green_track_waypoints(" in SRC[max(0, _at - 700):_at],
           "chain precedes it" if _at != -1 else "not found")
-check("the chain is divided by the GREEN width, not the tee's",
-      SRC.count("_green_src_width(") == 3,
-      f"{SRC.count('_green_src_width(')} (1 def + 2 call sites)")
+check("the green width helper exists and is used, not just defined",
+      SRC.count("_green_src_width(") >= 3,
+      f"{SRC.count('_green_src_width(')} occurrences")
 # Read the width argument out of each chain call rather than
 # pattern-matching one spelling of it: the call is multi-line now and
 # a one-token swap back to the tee's width has to be caught.

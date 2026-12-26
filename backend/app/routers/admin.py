@@ -2076,6 +2076,7 @@ def make_clip_vertical(
                     _gwid = _green_src_width(_up, _fw)
                     _seen = _green_seen_waypoints(_gb)
                     _g0, _g0f = _green_cut_g0(_sw)
+                    _rp = _replay_waypoints(_sw, _gwid)
                     _gtrk = (
                         _green_track_waypoints(
                             _sw, _gwid, _fps, _cut, g0=_g0, g0_fps=_g0f,
@@ -2111,6 +2112,7 @@ def make_clip_vertical(
                         impact_t=_imp_t, green_x=_grx,
                         ball_green_x=_bgx, total_dur=_tdur,
                         green_track=_gtrk,
+                        replay=(_rp[0] if _rp else None),
                         opening_x=(
                             _tsx.get("x") if _tsx else None
                         ),
@@ -2143,7 +2145,11 @@ def make_clip_vertical(
                     except (TypeError, ValueError):
                         pass
                     _made = make_vertical_pan(
-                        render_src, out_path, _ppath, cut_sec=_cut,
+                        render_src, out_path, _ppath,
+                        # The replay's opening frame is a scene change
+                        # too: ease across it and the crop arrives
+                        # late on a tracer already in flight.
+                        cut_sec=([_cut] + ([_rp[1]] if _rp else [])),
                     )
                     log.info(
                         "clip %s: vertical cut=%s green_x=%s drawn=%d",
@@ -5534,10 +5540,13 @@ def _process_long_upload_segments(
                             _tdur = None
                         _seen2 = _green_seen_waypoints(_gb)
                         _g02, _g02f = _green_cut_g0(seg)
+                        _rp2 = _replay_waypoints(
+                            seg, _green_src_width(_prow, _sw))
                         _ppath = _vertical_pan_path(
                             _trk, _rxy, float(_seg_fps), _sw, _cut,
                             golfer_x=_gx, impact_t=_imp_t, green_x=_grx,
                             ball_green_x=_bgx, total_dur=_tdur,
+                            replay=(_rp2[0] if _rp2 else None),
                             green_track=(
                                 _green_track_waypoints(
                                     seg, _green_src_width(_prow, _sw),
@@ -5556,7 +5565,8 @@ def _process_long_upload_segments(
                             ),
                             )
                         _made = make_vertical_pan(
-                            _vert_src, _vert_path, _ppath, cut_sec=_cut,
+                            _vert_src, _vert_path, _ppath,
+                            cut_sec=([_cut] + ([_rp2[1]] if _rp2 else [])),
                         )
                 except Exception as exc:  # noqa: BLE001
                     log.warning("vertical pan build failed: %s", exc)
@@ -7414,6 +7424,42 @@ def _green_cut_g0(swing):
         return None, None
 
 
+def _replay_waypoints(swing, frame_w):
+    """The replay's own tracer, in composite seconds, or None.
+
+    A green-view replay shows the flight AGAIN from earlier in the
+    same recording, so the pan cannot find it the way it finds the
+    cut: there is no scene change in the picture, only a jump
+    backwards in a view already on screen. The produce writes the
+    geometry down instead.
+
+    Returns `(waypoints, start_sec, end_sec)` -- the bounds matter
+    because the crop has to be told the replay is a cut, not a move.
+    """
+    try:
+        _g = (swing or {}).get("replay_geom") if isinstance(swing, dict) \
+            else None
+        if not _g:
+            return None
+        _at, _src = float(_g["at"]), float(_g["src"])
+        _dur, _w = float(_g["dur"]), float(frame_w or 0)
+        _f = float((swing or {}).get("green_cut_fps") or 0)
+        if _w <= 0 or _f <= 0 or _dur <= 0:
+            return None
+        _out = []
+        for _fr, _x in (_g.get("pts") or []):
+            _t = _at + (float(_fr) / _f - _src)
+            # Only what is actually on screen during the replay. The
+            # stored arc runs from the strike, which can begin before
+            # the window the replay was cut to.
+            if _at - 1e-9 <= _t <= _at + _dur + 1e-9:
+                _out.append((_t, min(1.0, max(0.0, float(_x) / _w))))
+        _out.sort()
+        return (_out, _at, _at + _dur) if len(_out) >= 2 else None
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
 def _green_track_waypoints(swing, frame_w, fps, cut_dur,
                            lead_sec=None, end_at=None,
                            g0=None, g0_fps=None):
@@ -7497,13 +7543,15 @@ def _green_track_waypoints(swing, frame_w, fps, cut_dur,
 def _vertical_pan_path(
     track, rest_xy, fps, frame_w, cut_dur=None, golfer_x=None,
     impact_t=None, green_x=None, ball_green_x=None, total_dur=None,
-    opening_x=None, opening_t=None, green_track=None,
+    opening_x=None, opening_t=None, green_track=None, replay=None,
 ):
     """Waypoints (time_sec, x_fraction) for the vertical follow-pan:
     hold on the golfer through address/swing, glide along the tracked
     ball flight, then return to center — at the tee->green cut when we
     know it (scene change), otherwise ~0.8s after the flight ends.
-    `track` is CLIP-relative {frame, x} records; coords native px."""
+    `track` is CLIP-relative {frame, x} records; coords native px.
+    `replay` is the green-view replay's own tracer, already in
+    composite seconds, which simply replaces the tail of the path."""
     pts = sorted(
         (
             max(0.0, float(r["frame"]) / fps),
@@ -7708,6 +7756,17 @@ def _vertical_pan_path(
             # waypoint, so the flag is held to the end of the clip.
     # No cut known: hold x_last to the end of the clip (implicit —
     # interpolation extends the final waypoint).
+    if replay:
+        # THE REPLAY OWNS THE TAIL. It is a cut back to a view the
+        # clip has already shown, so nothing the green half was
+        # heading for still applies once it starts -- but the crop
+        # must sit still on the flag right up to the last frame
+        # before it, or the move reads as a drift into the cut.
+        _r0 = replay[0][0]
+        _head = [q for q in path if q[0] < _r0]
+        if _head:
+            _head.append((_r0 - 1.0 / float(fps), _head[-1][1]))
+        path = _head + list(replay)
     return path
 
 
@@ -13310,6 +13369,29 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
             out.setdefault("distance_notes", []).append(
                 {"swing": int(slot), "reason": _why})
         _cname, _par, _yardage, _note = hole_facts(db, course, hole)
+        _replay = _green_replay_window(
+            row, slot, _comet, _gfps,
+            float((probe_video_info(green_path) or {}).get("duration")
+                  or 0.0) if green_path else None,
+            green_impact_sec=(
+                _d3_tee_to_green(db, row, float(rest_f) / float(fps))[0]
+                if rest_f is not None and fps else None))
+        # WHERE THE REPLAY LANDS IN THE FINISHED CLIP, for the 9:16
+        # pan. It plays after both halves, so it begins at
+        # `tee_video_dur + green_sec`, and runs the green recording
+        # again from `_replay[0]`. The pan cannot see any of that in
+        # the file -- the replay opens on a picture it has already
+        # shown, with no scene change to detect.
+        if _replay:
+            out_rep["replay_geom"] = {
+                "at": round(float(tee_video_dur) + float(green_sec), 4),
+                "src": round(float(_replay[0]), 4),
+                "dur": round(float(_replay[1]), 4),
+                "pts": [[int(q["frame"]), round(float(q["x"]), 1)]
+                        for q in (_replay[2] or [])
+                        if q.get("frame") is not None
+                        and q.get("x") is not None],
+            }
         _res = _d3_one_pass(
             db=db, row=row, slot=slot, src_path=src_path,
             green_path=green_path, t0=t0, tee_video_dur=tee_video_dur,
@@ -13325,13 +13407,7 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
             plate_text=_plate.get("text"),
             plate_rest_at=_plate.get("rest_at_sec"),
             tail_dir=CLIPS_DIR / "_panels" / ("%d-%d" % (row.id, slot)),
-            replay=_green_replay_window(
-                row, slot, _comet, _gfps,
-                float((probe_video_info(green_path) or {}).get("duration")
-                      or 0.0) if green_path else None,
-                green_impact_sec=(
-                    _d3_tee_to_green(db, row, float(rest_f) / float(fps))[0]
-                    if rest_f is not None and fps else None)))
+            replay=_replay)
         out_rep.update({k: v for k, v in _res.items() if k != "requested"})
         out_rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
         # ── INTO THE PRODUCE'S OWN CLOCK ──────────────────────────
@@ -43535,34 +43611,6 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # on the report and a fall through to the legacy path, so
             # the worst case here is the speed this already was.
             clip = None
-            # ── WRITE DOWN WHERE THE GREEN HALF WAS CUT FROM ──────
-            #
-            # The 9:16 pan runs later, off the finished composite, and
-            # had to GUESS how green frame numbers map onto composite
-            # seconds -- `cut + D3_DESCENT_LEAD_SEC`, sound only while
-            # the cut is chosen as first-point-minus-lead. `_g_lead` is
-            # zero on a drawn arc, so on clip 2280 the guess put the
-            # chain a second after the comet had come and gone and the
-            # crop sat frozen at 0.594 through the whole descent.
-            #
-            # These two numbers make it exact:
-            #   composite_second = cut + (frame / green_cut_fps - g0)
-            # Recorded here because this is the only place that knows
-            # them; the pan cannot re-derive them from the clip.
-            if green_path is not None and _g_start is not None:
-                try:
-                    _gfps_rec = float(probe_fps(green_path) or 0.0)
-                    _d3_save_swing(db, row.id, _slot, {
-                        "green_cut_sec": round(float(_g_start), 4),
-                        "green_cut_fps": (round(_gfps_rec, 4)
-                                          if _gfps_rec > 0 else None),
-                    }, delta)
-                except Exception as _gx:  # noqa: BLE001
-                    # A pan that falls back to inferring is worse than
-                    # this one, not a failed render.
-                    log.warning("d3 produce: swing %s: could not record "
-                                "the green cutover: %s", i, _gx)
-
             participant = None
             _op = {"requested": False, "used": "legacy", "why": None}
             _op_ok = False
@@ -43579,6 +43627,8 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                     landing=landing, final=final, audio_at=_audio_at,
                     hole=_hole, course=course, t1=t1, _pt=_pt)
                 _op_ok = bool(_op.get("ok"))
+
+
                 clip = _op.get("clip")
                 participant = _op.get("participant")
             # WHICH PIPELINE RAN, ON THE RECORD, whether or not it is
@@ -44250,6 +44300,36 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                                 "abandoned swing %s: %s", i, _exc)
                 out["clips"].append({"superseded": True, "slot": _slot})
                 continue
+            # ── WHERE THE GREEN HALF, AND ANY REPLAY, WERE CUT ───
+            #
+            # The 9:16 pan runs later off the finished composite and
+            # had to GUESS how green frame numbers map onto composite
+            # seconds -- `cut + D3_DESCENT_LEAD_SEC`, sound only while
+            # the cut is chosen as first-point-minus-lead. `_g_lead`
+            # is zero on a drawn arc, so on clip 2280 the guess put
+            # the chain a second after the comet had come and gone
+            # and the crop froze at 0.594 through the whole descent.
+            #
+            #   composite_second = cut + (frame / green_cut_fps - g0)
+            #
+            # The replay needs the same and cannot be measured at
+            # all: it opens on a picture already shown, so there is
+            # no scene change in the file to find.
+            if green_path is not None and _g_start is not None:
+                try:
+                    _gfps_rec = float(probe_fps(green_path) or 0.0)
+                    _sw_rec["green_cut_sec"] = round(float(_g_start), 4)
+                    _sw_rec["green_cut_fps"] = (round(_gfps_rec, 4)
+                                                if _gfps_rec > 0 else None)
+                    # None when the operator left the replay box
+                    # unticked, which is also how the pan is told to
+                    # stop at the flag instead of looking for one.
+                    _sw_rec["replay_geom"] = (_op or {}).get("replay_geom")
+                except Exception as _gx:  # noqa: BLE001
+                    # A pan that falls back to inferring is worse than
+                    # this one, not a failed render.
+                    log.warning("d3 produce: swing %s: could not record "
+                                "the green cutover: %s", i, _gx)
             _d3_save_swing(db, row.id, _slot, _sw_rec, delta)
 
             out["clips"].append({

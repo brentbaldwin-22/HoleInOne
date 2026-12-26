@@ -236,7 +236,7 @@ def forget(clips_dir, upload_id: int, slot: int) -> bool:
 
 # Bump when the renderer's output changes for the same inputs (new
 # overlays, replay effects), so unchanged swings are produced again.
-RENDER_REV = "2026-12-25-green-g0"
+RENDER_REV = "2026-12-26-replay-pan"
 
 # The swing-record keys that change what is drawn but are not in the
 # job kwargs: the hand-plotted descent, the replay and the drawn arcs.
