@@ -436,6 +436,13 @@ export default function GreenBookCalibrator({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [result, setResult] = useState(null);
+  // ── POINT-PAIR MODE ──────────────────────────────────────────────
+  // Click a spot on the frame and the same spot on the book; the fit is
+  // solved from the pairs (least squares from the fifth). `book` points
+  // are in TRUE book pixels whichever way the page is shown.
+  const [mode, setMode] = useState("fit");          // "fit" | "pairs"
+  const [pairs, setPairs] = useState([]);           // [{frame, book}]
+  const [pend, setPend] = useState({});             // half a pair
   const bookRef = useRef(null);
 
   // The TeeVision green map shipped with the app (grid = 1 yard, like
@@ -494,6 +501,10 @@ export default function GreenBookCalibrator({
         // A calibration stored before the controls existed has only
         // corners; those are restored as a hand-placed outline and the
         // screen offers to fit the controls to them.
+        if (Array.isArray(b?.pairs) && b.pairs.length) {
+          setPairs(b.pairs);
+          setMode("pairs");
+        }
         if (b?.params && Number.isFinite(b.params.s)) {
           setParams(b.params);
         } else if (Array.isArray(b?.corners) && b.corners.length === 4) {
@@ -597,9 +608,36 @@ export default function GreenBookCalibrator({
     return true;
   }
 
-  const H = (quad && bookDims)
+  const HFit = (quad && bookDims)
     ? homographyFrom(bookCorners().map((c, i) => ({ from: c, to: quad[i] })))
     : null;
+  // The pairs' fit, book -> frame, and its inverse for feet errors.
+  const pairH = pairs.length >= 4
+    ? homographyFrom(pairs.map((q) => ({ from: q.book, to: q.frame })))
+    : null;
+  const pairHInv = pairs.length >= 4
+    ? homographyFrom(pairs.map((q) => ({ from: q.frame, to: q.book })))
+    : null;
+  const H = mode === "pairs" ? pairH : HFit;
+  // How far each pair sits from the fit, in feet on the green. With four
+  // pairs the fit is exact, so there is nothing to judge by yet.
+  // LEAVE ONE OUT: each pair is judged against a fit made from the OTHERS,
+  // so one mis-click shows up on itself instead of bending every pair a
+  // little. Needs five pairs, so the other four still make a fit.
+  const pairErr = pairs.map((q, i) => {
+    if (pairs.length < 5) return null;
+    const Hi = homographyFrom(pairs.filter((_, j) => j !== i)
+      .map((o) => ({ from: o.frame, to: o.book })));
+    if (!Hi) return null;
+    const b = apply(Hi, q.frame);
+    const px = Math.hypot(b.x - q.book.x, b.y - q.book.y);
+    return { px, ft: scaleReady ? px * feetPerPx : null };
+  });
+  const rmsFt = (() => {
+    const v = pairErr.filter((e) => e && e.ft != null).map((e) => e.ft);
+    return v.length ? Math.sqrt(v.reduce((a, c) => a + c * c, 0) / v.length)
+                    : null;
+  })();
 
   // A pointer anywhere in the pane, in FRAME pixels. Measured off the
   // frame's own box, never off e.currentTarget, because a drag is
@@ -635,7 +673,7 @@ export default function GreenBookCalibrator({
   }
 
   function startMove(e) {
-    if (markPin || !params || freeQuad) return;
+    if (mode !== "fit" || markPin || !params || freeQuad) return;
     const pt = frameXY(e);
     if (!pt) return;
     // Capture, so a quick drag that outruns the pointer and leaves
@@ -659,9 +697,32 @@ export default function GreenBookCalibrator({
   } : v));
 
   function onFrameClick(e) {
-    if (!markPin) return;
     const pt = frameXY(e);
-    if (pt) { setPin(pt); setMarkPin(false); }
+    if (!pt) return;
+    if (markPin) { setPin(pt); setMarkPin(false); return; }
+    if (mode !== "pairs") return;
+    if (pend.book) {
+      setPairs((v) => [...v, { frame: pt, book: pend.book }]);
+      setPend({});
+    } else {
+      setPend({ frame: pt });
+    }
+  }
+
+  // A click on the book as shown, turned back into TRUE book pixels.
+  function onBookClick(e) {
+    if (mode !== "pairs" || !bookDims) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    let nx = (e.clientX - r.left) / r.width;
+    let ny = (e.clientY - r.top) / r.height;
+    if (turned) { nx = 1 - nx; ny = 1 - ny; }
+    const pt = { x: nx * bookDims.w, y: ny * bookDims.h };
+    if (pend.frame) {
+      setPairs((v) => [...v, { frame: pend.frame, book: pt }]);
+      setPend({});
+    } else {
+      setPend({ book: pt });
+    }
   }
 
   async function save() {
@@ -669,18 +730,27 @@ export default function GreenBookCalibrator({
     setBusy(true);
     try {
       const corners = bookCorners();
-      const world = corners.map((c) => {
+      const usePairs = mode === "pairs";
+      if (usePairs && !pairH) throw new Error("need at least four pairs");
+      // In pairs mode the points sent are the clicked pairs themselves;
+      // the outline corners are where that fit puts the page's corners,
+      // stored so the page reopens in place.
+      const outline = usePairs ? corners.map((c) => apply(pairH, c)) : quad;
+      const world = (usePairs ? pairs.map((q) => q.book) : corners).map((c) => {
         const w = toFeet(c);
         return [w.X, w.Y];
       });
-      const image = quad.map((p) => [Math.round(p.x), Math.round(p.y)]);
+      const image = usePairs
+        ? pairs.map((q) => [Math.round(q.frame.x), Math.round(q.frame.y)])
+        : quad.map((p) => [Math.round(p.x), Math.round(p.y)]);
+      const cornersOut = outline.map((p) => [Math.round(p.x), Math.round(p.y)]);
       // THE FLAG COMES BACK THROUGH THE SAME MATRIX. The operator
       // clicks it on the frame; where that lands on the green is the
       // fit's own answer, so the pin cannot disagree with the
       // calibration it is stored beside.
       let pinOut = null;
       if (pin) {
-        const Hi = homographyFrom(corners.map((c, i) =>
+        const Hi = usePairs ? pairHInv : homographyFrom(corners.map((c, i) =>
           ({ from: quad[i], to: c })));
         if (Hi) {
           const w = toFeet(apply(Hi, pin));
@@ -702,14 +772,15 @@ export default function GreenBookCalibrator({
       const r = await api.calibrateGreenCamera(adminPassword, cam.id, {
         imagePoints: image, worldPoints: world, pin: pinOut,
         book: {
-          corners: image,
+          corners: cornersOut,
+          pairs: usePairs ? pairs : null,
           // THE CONTROLS THEMSELVES, so reopening restores the page
           // exactly where it was placed rather than re-deriving it
           // from four rounded corners. Null when a corner was moved by
           // hand, because then the controls genuinely do not describe
           // what is on screen and storing a near-miss would reopen on
           // a different outline from the one that was saved.
-          params: freeQuad ? null : params,
+          params: (freeQuad || usePairs) ? null : params,
           turned,
           feet_per_px: feetPerPx,
           pitch_px: grid ? grid.pitchPx : null,
@@ -808,6 +879,30 @@ export default function GreenBookCalibrator({
         )}
 
         {bookUrl && (
+          <div className="row" style={{ gap: 8, margin: "6px 0",
+                                        alignItems: "center",
+                                        flexWrap: "wrap" }}>
+            <button type="button" style={{ width: "auto" }}
+                    className={mode === "pairs" ? "small" : "ghost small"}
+                    onClick={() => { setMode("pairs"); setMarkPin(false); }}>
+              click matching points
+            </button>
+            <button type="button" style={{ width: "auto" }}
+                    className={mode === "fit" ? "small" : "ghost small"}
+                    onClick={() => setMode("fit")}>
+              place the outline
+            </button>
+            {mode === "pairs" && (
+              <span className="tiny muted">
+                click a spot on the frame, then the same spot on the book
+                (or the other way round). Four pairs make a fit; six or more
+                let it check itself.
+              </span>
+            )}
+          </div>
+        )}
+
+        {bookUrl && (
           <div className="row" style={{ gap: 14, alignItems: "flex-start",
                                         flexWrap: "wrap" }}>
             {/* THE FRAME IS THE WHOLE JOB NOW. The book beside it is a
@@ -840,7 +935,8 @@ export default function GreenBookCalibrator({
                      }}
                      style={{ maxWidth: "100%", display: "block",
                               touchAction: "none",
-                              cursor: markPin ? "crosshair"
+                              cursor: (markPin || mode === "pairs")
+                                ? "crosshair"
                                 : (freeQuad ? "default" : "grab") }} />
                 {/* Clipped to the picture: the book may hang over the
                     edge mid-drag and the pane must not grow. */}
@@ -871,7 +967,7 @@ export default function GreenBookCalibrator({
                     seen from behind puts its far corners. */}
                 <div style={{ position: "absolute", inset: 46,
                               pointerEvents: "none" }}>
-                  {quad && frameDims && quad.map((pt, i) => {
+                  {mode === "fit" && quad && frameDims && quad.map((pt, i) => {
                     // ── TETHERED TO THE PICTURE ───────────────────
                     //
                     // A strong tilt throws the far corners a long way
@@ -920,20 +1016,121 @@ export default function GreenBookCalibrator({
                       background: "#ef4444", border: "2px solid #fff",
                     }} />
                   )}
+                  {mode === "pairs" && frameDims && [
+                    ...pairs.map((q, i) => ({ pt: q.frame, n: i + 1,
+                      bad: pairErr[i] && pairErr[i].ft != null
+                        && pairErr[i].ft > 1.5 })),
+                    ...(pend.frame ? [{ pt: pend.frame, n: "?" }] : []),
+                  ].map((m, i) => (
+                    <span key={"pf" + i} style={{
+                      position: "absolute",
+                      left: pct(m.pt.x, frameDims.w),
+                      top: pct(m.pt.y, frameDims.h),
+                      transform: "translate(-50%,-50%)",
+                      minWidth: 18, height: 18, borderRadius: 9,
+                      textAlign: "center", lineHeight: "18px",
+                      fontSize: 11, fontWeight: 700, color: "#fff",
+                      background: m.bad ? "#dc2626"
+                        : (m.n === "?" ? "#f59e0b" : "#0f766e"),
+                      border: "2px solid #fff",
+                      boxShadow: "0 0 6px rgba(0,0,0,0.6)",
+                    }}>{m.n}</span>
+                  ))}
                 </div>
               </div>
             </div>
 
             <div style={{ flex: "1 1 230px", minWidth: 200 }}>
               <div className="tiny upper muted">The book</div>
-              <img ref={bookRef} src={bookUrl} alt="yardage book"
-                   onLoad={(e) => {
-                     try { setGrid(gridFeetPerPx(e.currentTarget)); }
-                     catch { setGrid(null); }
-                   }}
-                   style={{ maxWidth: "100%", display: "block",
-                            transform: turned ? "rotate(180deg)" : "none" }} />
+              <div style={{ position: "relative" }}>
+                <img ref={bookRef} src={bookUrl} alt="yardage book"
+                     draggable={false}
+                     onClick={onBookClick}
+                     onLoad={(e) => {
+                       try { setGrid(gridFeetPerPx(e.currentTarget)); }
+                       catch { setGrid(null); }
+                     }}
+                     style={{ maxWidth: "100%", display: "block",
+                              cursor: mode === "pairs" ? "crosshair" : "default",
+                              transform: turned ? "rotate(180deg)" : "none" }} />
+                {mode === "pairs" && bookDims && [
+                  ...pairs.map((q, i) => ({ pt: q.book, n: i + 1 })),
+                  ...(pend.book ? [{ pt: pend.book, n: "?" }] : []),
+                ].map((m, i) => {
+                  const fx = m.pt.x / bookDims.w, fy = m.pt.y / bookDims.h;
+                  return (
+                    <span key={"pb" + i} style={{
+                      position: "absolute", pointerEvents: "none",
+                      left: `${(turned ? 1 - fx : fx) * 100}%`,
+                      top: `${(turned ? 1 - fy : fy) * 100}%`,
+                      transform: "translate(-50%,-50%)",
+                      minWidth: 18, height: 18, borderRadius: 9,
+                      textAlign: "center", lineHeight: "18px",
+                      fontSize: 11, fontWeight: 700, color: "#fff",
+                      background: m.n === "?" ? "#f59e0b" : "#0f766e",
+                      border: "2px solid #fff",
+                      boxShadow: "0 0 6px rgba(0,0,0,0.6)",
+                    }}>{m.n}</span>
+                  );
+                })}
+              </div>
             </div>
+          </div>
+        )}
+
+        {bookUrl && mode === "pairs" && (
+          <div style={{ marginTop: 10, maxWidth: 640 }}>
+            <div className="row" style={{ gap: 8, alignItems: "center",
+                                          flexWrap: "wrap" }}>
+              <b className="small">{pairs.length} pair{pairs.length === 1 ? "" : "s"}</b>
+              {pend.frame && <span className="tiny" style={{ color: "#fbbf24" }}>
+                now click the same spot on the book</span>}
+              {pend.book && <span className="tiny" style={{ color: "#fbbf24" }}>
+                now click the same spot on the frame</span>}
+              {!pend.frame && !pend.book && pairs.length < 4 && (
+                <span className="tiny muted">
+                  {4 - pairs.length} more to get a fit</span>)}
+              {pairH && rmsFt != null && (
+                <span className="tiny" style={{
+                  color: rmsFt > 1.5 ? "#f87171" : "#3ee37a" }}>
+                  each point sits within {rmsFt.toFixed(1)} ft (rms) of where the others put it</span>)}
+              {pairH && pairs.length === 4 && (
+                <span className="tiny muted">
+                  exactly fitted — add more pairs to check it</span>)}
+              <button type="button" className="ghost small"
+                      style={{ width: "auto" }}
+                      disabled={!pairs.length && !pend.frame && !pend.book}
+                      onClick={() => {
+                        if (pend.frame || pend.book) setPend({});
+                        else setPairs((v) => v.slice(0, -1));
+                      }}>undo</button>
+              <button type="button" className="ghost small"
+                      style={{ width: "auto" }}
+                      disabled={!pairs.length}
+                      onClick={() => { setPairs([]); setPend({}); }}>
+                clear all</button>
+            </div>
+            {pairs.map((q, i) => {
+              const e = pairErr[i];
+              const bad = e && e.ft != null && e.ft > 1.5;
+              return (
+                <div key={i} className="row tiny" style={{
+                  gap: 10, alignItems: "center", padding: "2px 0",
+                  color: bad ? "#f87171" : undefined }}>
+                  <span style={{ width: 22 }}>#{i + 1}</span>
+                  <span className="muted">
+                    frame {Math.round(q.frame.x)},{Math.round(q.frame.y)}
+                  </span>
+                  <span>{e && e.ft != null
+                    ? `off by ${e.ft.toFixed(1)} ft` : "—"}</span>
+                  {bad && <span>check this one</span>}
+                  <button type="button" className="ghost small"
+                          style={{ width: "auto", padding: "0 6px" }}
+                          onClick={() => setPairs((v) =>
+                            v.filter((_, j) => j !== i))}>remove</button>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -942,7 +1139,7 @@ export default function GreenBookCalibrator({
             real camera can see a real page, and they are the only ways
             -- which is the point: the printed proportions cannot be
             lost, only placed. */}
-        {bookUrl && params && !freeQuad && (
+        {bookUrl && mode === "fit" && params && !freeQuad && (
           <div style={{
             display: "grid", gap: "4px 10px", marginTop: 10,
             gridTemplateColumns: "auto auto 1fr auto auto",
@@ -1025,7 +1222,7 @@ export default function GreenBookCalibrator({
             the way back -- and the way back refuses itself rather than
             silently moving the calibration to the nearest shape it can
             represent. */}
-        {bookUrl && freeQuad && (
+        {bookUrl && mode === "fit" && freeQuad && (
           <div className="row" style={{ gap: 8, marginTop: 10,
                                         alignItems: "center",
                                         flexWrap: "wrap" }}>

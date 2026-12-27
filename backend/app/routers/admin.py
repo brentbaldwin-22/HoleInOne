@@ -24469,7 +24469,7 @@ def calibrate_green_camera(
     if isinstance(_book_in, dict):
         _kept = dict(cam.green_book or {})
         for _k in ("corners", "params", "turned", "feet_per_px",
-                   "pitch_px", "dims"):
+                   "pitch_px", "dims", "pairs"):
             if _k in _book_in:
                 _kept[_k] = _book_in[_k]
         _kept["fit_at"] = cam.green_homography["calibrated_at"]

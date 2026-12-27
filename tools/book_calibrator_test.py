@@ -232,7 +232,7 @@ _save = _save[:_save.index("\n  }")]
 check("...before the corners that are measured against it",
       _save.index("uploadGreenBook") < _save.index("calibrateGreenCamera"))
 check("...and the corners travel with the fit they produced",
-      "book: {" in _save and "corners: image," in _save)
+      "book: {" in _save and "corners: cornersOut," in _save)
 
 print("it opens on what is already stored, not on a file picker")
 # THE OPERATOR'S ASK: "if i set that calibration (also upload the green
@@ -344,8 +344,8 @@ check("...and H comes from the corners themselves",
 # THE PICTURE MUST NOT BE OF A MATRIX NOBODY KEEPS: the same pairs go
 # to the backend, which fits them again.
 check("...which are the corners that get saved",
-      "const image = quad.map((p) => [Math.round(p.x), Math.round(p.y)]);"
-      in SRC)
+      "quad.map((p) => [Math.round(p.x), Math.round(p.y)])" in SRC
+      and "const cornersOut = outline.map(" in SRC)
 
 print("move, size, rotate and tilt — and nothing that distorts the page")
 # WHAT THE OPERATOR ASKED FOR: "can i have a rotate button on the image
@@ -489,7 +489,7 @@ check("...and the component refuses it rather than adopting it",
 check("a hand-moved corner is announced, not silent",
       "a corner has been moved by hand" in SRC)
 check("...and is not saved as though the controls described it",
-      "params: freeQuad ? null : params," in SRC)
+      "params: (freeQuad || usePairs) ? null : params," in SRC)
 
 print("dragging the page moves it")
 # WHY IT DID NOT. An <img> starts a native HTML5 drag on pointerdown
@@ -582,12 +582,16 @@ _BODY = SRC[SRC.index("export default function GreenBookCalibrator("):]
 # searched for.
 _CODE = "\n".join(ln for ln in _BODY.splitlines()
                   if not ln.strip().startswith("//"))
-check("there is nothing to pair, anywhere in the component",
-      "pair" not in _CODE)
+# POINT PAIRS ARE BACK, AS AN OPTION, ON THE OPERATOR'S REQUEST ("calibrate
+# by clicking spots on the green and mapping them to the rendering"). What
+# went wrong the first time was the ORDER -- no overlay until four pairs --
+# so the outline stays the default and pairs are a mode the operator picks.
+check("the outline is still the default; pairs are an opt-in mode",
+      'useState("fit")' in _CODE and 'mode === "pairs"' in _CODE)
 check("the page is laid out the moment the frame loads",
       "if (!params && !freeQuad) resetParams();" in _BODY)
 check("...so the book is over the green before anything is touched",
-      "const H = (quad && bookDims)" in _BODY)
+      "const HFit = (quad && bookDims)" in _BODY)
 # A GREEN SEEN FROM BEHIND puts its far corners near the horizon and
 # sometimes past the edge of the picture, so a handle must be
 # draggable off the frame. That means measuring the pointer against
