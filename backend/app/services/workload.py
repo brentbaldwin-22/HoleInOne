@@ -44,7 +44,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-log = logging.getLogger("golfreelz.workload")
+log = logging.getLogger("teevision.workload")
 
 # Reentrant so a heavy job that calls another heavy job on the SAME
 # thread proceeds instead of deadlocking against itself. It still blocks

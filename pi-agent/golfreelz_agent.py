@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GolfReelz Pi capture agent — entry point.
+"""TeeVision Pi capture agent — entry point.
 
 Loads config.yaml (or the path passed as the first arg), dispatches
 to the tee or green runner based on the role the backend assigns to

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download all raw camera clips from the GolfReelz production backend.
+"""Download all raw camera clips from the TeeVision production backend.
 
 Pulls every tee + green raw video the Pis uploaded so you can test/tune the
 producer locally without re-recording on the course.

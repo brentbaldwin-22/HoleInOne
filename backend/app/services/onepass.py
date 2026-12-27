@@ -63,7 +63,7 @@ from .encode import AUDIO, codec_threads, thread_args, video_args
 # and the shadow turned a config read into a TypeError.
 from .encode import threads as _enc_threads
 
-log = logging.getLogger("golfreelz.onepass")
+log = logging.getLogger("teevision.onepass")
 
 # ── THE CLEAN COMPOSITE'S OWN ENCODE ───────────────────────────────
 #

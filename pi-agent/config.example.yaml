@@ -1,4 +1,4 @@
-# GolfReelz Pi capture agent — per-device config.
+# TeeVision Pi capture agent — per-device config.
 # Copy this file to config.yaml and edit the values for THIS Pi.
 # The auth_token determines whether this device runs tee-side
 # (person detection + recording) or green-side (long-poll + recording)

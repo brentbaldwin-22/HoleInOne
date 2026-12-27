@@ -77,7 +77,7 @@ from ..models import (
 from ..services import storage, tee_roi, workload
 from ..services.video import probe_video_info
 
-log = logging.getLogger("golfreelz.cameras")
+log = logging.getLogger("teevision.cameras")
 
 router = APIRouter(prefix="/api/cameras", tags=["cameras"])
 

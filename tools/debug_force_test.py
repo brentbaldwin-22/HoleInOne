@@ -33,6 +33,7 @@ unconditionally.
 """
 import importlib
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -101,8 +102,14 @@ check("...and the mirror course too", _s.mirror_course_id, 0)
 print()
 print("it announces itself:")
 _cfg = (ROOT / "backend" / "app" / "config.py").read_text(encoding="utf-8")
-check("the override logs at WARNING",
-      'logging.getLogger("golfreelz.config").warning(' in _cfg, True)
+# NOT the brand name. This pinned "golfreelz.config" and broke on
+# the rename to TeeVision -- a passing assertion about a logger that
+# no longer existed, then a failing one about nothing real. What it
+# means to check is that the override warns through the config
+# logger, whatever that logger is called this year.
+_logger = re.search(r'logging\.getLogger\("([a-z]+\.config)"\)\.warning\(',
+                    _cfg)
+check("the override logs at WARNING", bool(_logger), True)
 check("...and says to unset it", "unset it when you are done" in _cfg, True)
 # The phrase is split over a line continuation in the source, so it is
 # matched on the warning as PYTHON would join it, not as the file

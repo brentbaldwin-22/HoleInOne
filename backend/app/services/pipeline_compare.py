@@ -37,7 +37,7 @@ import subprocess
 import time
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.compare")
+log = logging.getLogger("teevision.compare")
 
 COMPARE_DIRNAME = "_compare"
 # How long a comparison's files are worth keeping. They exist to be

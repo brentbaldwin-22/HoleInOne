@@ -1,5 +1,5 @@
 #!/bin/bash
-# GolfReelz link + thermal logger.
+# TeeVision link + thermal logger.
 #
 # One CSV line a minute. The point is a TIMELINE: every diagnosis on this
 # project so far has come from a snapshot taken after something broke, and

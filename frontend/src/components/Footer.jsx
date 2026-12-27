@@ -35,7 +35,7 @@ function TeevisionFooter() {
         <Link to="/legal/rules">Contest Rules</Link>
         <Link to="/operator/login">Course operator portal</Link>
         <Link to="/admin">Staff</Link>
-        <a href="mailto:hello@golfreelz.com">Contact</a>
+        <a href="mailto:contact@teevision.golf">Contact</a>
       </nav>
       <div className="tv-footer-fine">
         © {new Date().getFullYear()} TeeVision. $10,000{" "}
@@ -64,7 +64,7 @@ export default function Footer() {
         <Link to="/legal/privacy">Privacy Policy</Link>
         <Link to="/legal/rules">Contest Rules</Link>
         <Link to="/operator/login">Course operator portal</Link>
-        <a href="mailto:hello@golfreelz.com">Contact</a>
+        <a href="mailto:contact@teevision.golf">Contact</a>
       </div>
       <div style={{ textAlign: "center", marginTop: 12 }}>
         © {new Date().getFullYear()} TeeVision. $20 per round on the par-3 video

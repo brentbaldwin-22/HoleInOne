@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.produce_queue")
+log = logging.getLogger("teevision.produce_queue")
 
 QUEUE_DIRNAME = "_queue"
 

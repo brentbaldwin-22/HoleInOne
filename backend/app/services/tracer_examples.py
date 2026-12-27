@@ -41,7 +41,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import Course, LongVideoUpload, VideoClip
 
-log = logging.getLogger("golfreelz.tracer_examples")
+log = logging.getLogger("teevision.tracer_examples")
 
 CLIPS_DIR = Path(__file__).resolve().parents[2] / settings.upload_dir / "clips"
 EXAMPLES_CACHE_DIR = CLIPS_DIR / "_examples"

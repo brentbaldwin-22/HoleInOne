@@ -1,4 +1,4 @@
-# GolfReelz contests — design and rules
+# TeeVision contests — design and rules
 
 Planning document for the prize games. Written before any of it is built,
 so it records the *reasoning* as much as the rules — when a number here
@@ -44,7 +44,7 @@ independently are not on a common axis. Per course, each camera only has
 to be internally consistent, which is a far weaker requirement.
 
 And commercially: a pro shop will fund a prize for *their* members on
-*their* hole. A network-wide contest is entirely GolfReelz's to pay for
+*their* hole. A network-wide contest is entirely TeeVision's to pay for
 and means less to the player who wins it.
 
 **Not per hole either**, and this is worth spelling out because the
@@ -242,7 +242,7 @@ Two things to settle before printing a number:
 ### Rules to publish
 
 - Must be a registered, paid round with camera coverage.
-- Verified from the footage; GolfReelz's determination is final.
+- Verified from the footage; TeeVision's determination is final.
 - Insurer's terms apply (state them, including any minimum distance).
 
 ### What exists today
@@ -286,7 +286,7 @@ the week wins. Announced Monday, promoted on social.
 - Eligible: clips from rounds played Mon–Sun.
 - Voting opens Monday, closes Wednesday; winner announced Thursday.
 - One vote per player.
-- Winner's clip may be used in GolfReelz marketing.
+- Winner's clip may be used in TeeVision marketing.
 
 ### What exists today
 
@@ -443,7 +443,7 @@ These apply to every game and should be stated once, prominently:
 - **Stated tolerances.** "Distances accurate to ±1 ft; ties split." You
   *will* have ties and you do not want to negotiate that with someone
   standing at the counter.
-- **Verification is from the footage**, and GolfReelz's determination is
+- **Verification is from the footage**, and TeeVision's determination is
   final. The footage is the product's advantage — lean on it.
 - **Marketing consent** for winning clips, captured at registration.
 - **Local midnight**, per course, for every daily reset.
@@ -480,7 +480,7 @@ cleverness matters until there are tee clips to work with.
 - **Player accounts, or email-as-identity?** Everything loyalty-shaped
   depends on this and it should be settled before the draw ships.
 - **Who funds which prize?** Course-funded pro-shop credit versus
-  GolfReelz cash changes the economics materially and is worth agreeing
+  TeeVision cash changes the economics materially and is worth agreeing
   with the first course before launch.
 - **Hole-in-one insurance** — premium, verification requirements and
   minimum distance, before any number is advertised.

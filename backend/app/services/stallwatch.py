@@ -45,7 +45,7 @@ import threading
 import time
 import traceback
 
-log = logging.getLogger("golfreelz.stall")
+log = logging.getLogger("teevision.stall")
 
 # A loop that has not ticked for this long was not merely busy. The
 # health check gives five seconds; this reports well under it, so a

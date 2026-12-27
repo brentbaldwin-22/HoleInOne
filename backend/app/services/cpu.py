@@ -24,7 +24,7 @@ import logging
 import os
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.cpu")
+log = logging.getLogger("teevision.cpu")
 
 
 def cgroup_quota() -> float | None:

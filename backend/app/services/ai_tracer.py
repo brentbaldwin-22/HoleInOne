@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import tracer_style
 
-log = logging.getLogger("golfreelz.ai_tracer")
+log = logging.getLogger("teevision.ai_tracer")
 
 try:
     import cv2  # type: ignore

@@ -1,4 +1,4 @@
-# GolfReelz — one image: the built SPA plus the FastAPI app that serves it.
+# TeeVision — one image: the built SPA plus the FastAPI app that serves it.
 #
 # Render's native Python runtime cannot apt-install anything, and this app
 # shells out to ffmpeg for every produced clip, so Docker is required rather

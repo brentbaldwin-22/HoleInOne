@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-log = logging.getLogger("golfreelz.ctp")
+log = logging.getLogger("teevision.ctp")
 
 
 def measure_rest(calibration: dict | None, rest_xy) -> Optional[dict]:

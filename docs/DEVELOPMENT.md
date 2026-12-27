@@ -1,4 +1,4 @@
-# GolfReelz — development reference
+# TeeVision — development reference
 
 Concise on purpose. Keep it current; a fresh session should be productive from this
 plus `CLAUDE.md`. Deeper design notes: `docs/` (shot-detection-architecture.md,
@@ -6,8 +6,8 @@ continuous-capture-design.md, field-deployment.md, green-parity.md).
 
 ## Product and stack
 
-GolfReelz turns par-3 shots into produced clips (tracer, green view, distance plate)
-and a per-golfer gallery plus broadcast channels. Repo `HoleInOne`, product GolfReelz.
+TeeVision turns par-3 shots into produced clips (tracer, green view, distance plate)
+and a per-golfer gallery plus broadcast channels. Repo `HoleInOne`, product TeeVision.
 
 - **Backend**: FastAPI + SQLAlchemy (`backend/app`), PostgreSQL on Render, SQLite locally
   (`golfreelz.db`). ffmpeg shells out for every clip. Python 3.12 in the image.

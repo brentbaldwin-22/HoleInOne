@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GolfReelz test runner: fast, targeted, changed-files, slow and full modes.
+"""TeeVision test runner: fast, targeted, changed-files, slow and full modes.
 
     python3 tools/run_tests.py fast               # everything except the slow tier
     python3 tools/run_tests.py changed [--build]  # tests that reference files you changed

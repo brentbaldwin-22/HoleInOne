@@ -13,7 +13,7 @@ from ..services import notifications, thanks
 from ..services.matcher import match_clip
 from ..services.stripe_service import WebhookNotVerifiable, verify_webhook
 
-log = logging.getLogger("golfreelz.webhooks")
+log = logging.getLogger("teevision.webhooks")
 
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 

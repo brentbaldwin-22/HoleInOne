@@ -22,7 +22,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
 
-log = logging.getLogger("golfreelz.video")
+log = logging.getLogger("teevision.video")
 
 DEFAULT_TARGET_MB = 5
 AUDIO_KBPS = 96

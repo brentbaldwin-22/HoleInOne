@@ -1,9 +1,9 @@
-# GolfReelz
+# TeeVision
 
 Web platform that connects golfer self-registration to automatically processed
 shot-tracer videos, delivering a per-golfer video gallery after their round.
 
-Repo name: `HoleInOne`. Product name: **GolfReelz**.
+Repo name: `HoleInOne`. Product name: **TeeVision**.
 
 ## Status
 
@@ -114,7 +114,7 @@ SMTP_PASSWORD=<16-char App Password>
 For Gmail specifically, you need to:
 1. Enable 2-step verification on your Google Account
 2. Visit https://myaccount.google.com/apppasswords
-3. Generate an App Password named "GolfReelz" — copy the 16 chars
+3. Generate an App Password named "TeeVision" — copy the 16 chars
 4. Paste into Replit Secrets as `SMTP_PASSWORD`
 
 Restart the workflow, then admin → Dashboard → **Test email delivery**

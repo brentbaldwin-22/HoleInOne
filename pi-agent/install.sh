@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GolfReelz Pi capture agent installer.
+# TeeVision Pi capture agent installer.
 #
 # Run this on a fresh Raspberry Pi OS Lite install (Debian Bookworm
 # or later) as root, with this directory already copied to

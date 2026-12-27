@@ -24,8 +24,8 @@ single process emits MJPEG continuously and frames are split out of the
 byte stream as they arrive.
 
 Usage:
-    export GOLFREELZ_CAM_TOKEN=...        # the camera's auth_token
-    export GOLFREELZ_CAM_PASSWORD=...     # the camera's own password
+    export TEEVISION_CAM_TOKEN=...        # the camera's auth_token
+    export TEEVISION_CAM_PASSWORD=...     # the camera's own password
     python3 tools/rtsp_bridge.py \
         --backend https://holeinone-s6qm.onrender.com \
         --rtsp rtsp://admin:{password}@10.0.0.249/profile2/media.smp
@@ -162,12 +162,12 @@ def main() -> int:
                     help="seconds between watch-status polls")
     args = ap.parse_args()
 
-    token = os.environ.get("GOLFREELZ_CAM_TOKEN", "").strip()
+    token = os.environ.get("TEEVISION_CAM_TOKEN", "").strip()
     if not token:
-        _log("set GOLFREELZ_CAM_TOKEN to the camera's auth_token")
+        _log("set TEEVISION_CAM_TOKEN to the camera's auth_token")
         return 2
     rtsp = args.rtsp.replace(
-        "{password}", os.environ.get("GOLFREELZ_CAM_PASSWORD", ""),
+        "{password}", os.environ.get("TEEVISION_CAM_PASSWORD", ""),
     )
 
     # SAY SOMETHING AT STARTUP. State-change logging alone meant the

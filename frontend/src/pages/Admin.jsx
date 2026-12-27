@@ -608,7 +608,7 @@ function RevenueCard({ adminPassword, courses, onToast }) {
       <h3 style={{ marginBottom: 4 }}>Revenue by course</h3>
       <p className="small muted" style={{ marginBottom: 14 }}>
         {rep
-          ? `${rep.period} · $${(rep.price_cents / 100).toFixed(2)} an entry · we keep ${rep.golfreelz_share_pct}%, the course takes ${rep.course_share_pct}%.`
+          ? `${rep.period} · $${(rep.price_cents / 100).toFixed(2)} an entry · we keep ${rep.teevision_share_pct}%, the course takes ${rep.course_share_pct}%.`
           : "Signups and the split, per course."}
       </p>
 
@@ -652,7 +652,7 @@ function RevenueCard({ adminPassword, courses, onToast }) {
               <th>Signups</th>
               <th>Paid</th>
               <th>Gross</th>
-              <th>TeeVision ({rep.golfreelz_share_pct}%)</th>
+              <th>TeeVision ({rep.teevision_share_pct}%)</th>
               <th>Course ({rep.course_share_pct}%)</th>
             </tr>
           </thead>
@@ -675,7 +675,7 @@ function RevenueCard({ adminPassword, courses, onToast }) {
                   )}
                 </td>
                 <td>{money(r.gross_cents)}</td>
-                <td><b>{money(r.golfreelz_cents)}</b></td>
+                <td><b>{money(r.teevision_cents)}</b></td>
                 <td>{money(r.course_cents)}</td>
               </tr>
             ))}
@@ -685,7 +685,7 @@ function RevenueCard({ adminPassword, courses, onToast }) {
                 <td><b>{t.signups}</b></td>
                 <td><b>{t.paid}</b></td>
                 <td><b>{money(t.gross_cents)}</b></td>
-                <td><b>{money(t.golfreelz_cents)}</b></td>
+                <td><b>{money(t.teevision_cents)}</b></td>
                 <td><b>{money(t.course_cents)}</b></td>
               </tr>
             )}

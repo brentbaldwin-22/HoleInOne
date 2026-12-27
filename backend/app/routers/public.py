@@ -31,7 +31,7 @@ from ..services.stripe_service import (
 )
 from ..services.tee_sheet import list_available_tee_times
 
-log = logging.getLogger("golfreelz.public")
+log = logging.getLogger("teevision.public")
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 

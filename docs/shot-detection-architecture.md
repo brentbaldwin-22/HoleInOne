@@ -1,6 +1,6 @@
-# GolfReelz — Shot Detection & Production Architecture
+# TeeVision — Shot Detection & Production Architecture
 
-**This is the agreed direction for how GolfReelz captures and produces
+**This is the agreed direction for how TeeVision captures and produces
 golf-shot clips (locked 2026-06-26). All future work follows this model.**
 
 ## The core design
@@ -92,7 +92,7 @@ upload; lower fps (30→24); chunked upload.
 
 # Camera Placement (locked 2026-06-26, research-backed)
 
-GolfReelz is a **cosmetic shot-video + tracer** product, NOT a launch monitor.
+TeeVision is a **cosmetic shot-video + tracer** product, NOT a launch monitor.
 So we use the tracer-app / Rapsodo down-the-line view, not the perpendicular
 launch-monitor view (that's for measuring 3D launch angles, which we don't do).
 

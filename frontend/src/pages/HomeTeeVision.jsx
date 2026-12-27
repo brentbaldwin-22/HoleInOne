@@ -301,7 +301,7 @@ export default function HomeTeeVision() {
         ) : courses.length === 0 ? (
           <p className="tv-empty">
             Courses are being added. Check back soon, or{" "}
-            <a href="mailto:hello@golfreelz.com">request an install</a>.
+            <a href="mailto:contact@teevision.golf">request an install</a>.
           </p>
         ) : (
           <div className="tv-course-grid">
@@ -325,7 +325,7 @@ export default function HomeTeeVision() {
         {courses !== null && courses.length > 0 && (
           <p className="tv-more">
             Don&apos;t see your course?{" "}
-            <a href="mailto:hello@golfreelz.com">Request an install</a>
+            <a href="mailto:contact@teevision.golf">Request an install</a>
           </p>
         )}
       </section>

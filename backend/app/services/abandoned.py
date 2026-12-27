@@ -41,7 +41,7 @@ from ..config import settings
 from ..models import Participant
 from . import stripe_service
 
-log = logging.getLogger("golfreelz.abandoned")
+log = logging.getLogger("teevision.abandoned")
 
 SWEEP_INTERVAL_SEC = 600.0   # 10 min; the window is 45, so this is ample
 _BATCH = 100                 # cap per pass, so a backlog cannot stall boot

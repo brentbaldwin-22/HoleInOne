@@ -37,7 +37,7 @@ from ..models import (
     AudioCut, CameraEvent, Course, LongVideoUpload, VideoClip,
 )
 
-log = logging.getLogger("golfreelz.flow")
+log = logging.getLogger("teevision.flow")
 
 router = APIRouter(prefix="/api/admin/flow", tags=["admin"],
                    dependencies=[Depends(require_admin)])

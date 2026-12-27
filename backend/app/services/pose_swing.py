@@ -23,7 +23,7 @@ import logging
 import threading
 import warnings
 
-log = logging.getLogger("golfreelz.pose_swing")
+log = logging.getLogger("teevision.pose_swing")
 
 # MediaPipe's Pose object is NOT thread-safe, but we cache a single global
 # instance. Produce + debug + the non-golf scan can each run pose on their

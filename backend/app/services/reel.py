@@ -41,7 +41,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.reel")
+log = logging.getLogger("teevision.reel")
 
 # THE CLIPS DIRECTORY'S LOCAL-ONLY CORNER. Not in storage.MIRRORED_SUBDIRS
 # on purpose: a reel is rebuilt from clips that ARE mirrored, so paying

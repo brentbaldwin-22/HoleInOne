@@ -47,7 +47,7 @@ import os
 
 from .cpu import effective_cpus
 
-log = logging.getLogger("golfreelz.encode")
+log = logging.getLogger("teevision.encode")
 
 # ── THE TWO PROFILES ───────────────────────────────────────────────
 #

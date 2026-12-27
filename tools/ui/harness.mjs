@@ -76,12 +76,12 @@ export async function serveDist(root) {
  * CI images) the versioned directory Playwright looks for may not be
  * the one that exists, so fall back to an explicit binary rather than
  * failing with "Executable doesn't exist" on a machine that plainly has
- * a browser. GOLFREELZ_CHROMIUM overrides both.
+ * a browser. TEEVISION_CHROMIUM overrides both.
  */
 export async function launchBrowser() {
   const { chromium } = await import("playwright");
   const candidates = [
-    process.env.GOLFREELZ_CHROMIUM,
+    process.env.TEEVISION_CHROMIUM,
     "/opt/pw-browsers/chromium",
   ].filter((p) => p && existsSync(p));
   try {
@@ -95,7 +95,7 @@ export async function launchBrowser() {
     throw new Error(
       `could not launch Chromium (${err.message.split("\n")[0]}).\n`
       + "Run `npm install` in tools/ui, or `npx playwright install chromium`, "
-      + "or point GOLFREELZ_CHROMIUM at a binary.",
+      + "or point TEEVISION_CHROMIUM at a binary.",
     );
   }
 }

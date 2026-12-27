@@ -184,7 +184,7 @@ function ClassicHome() {
               <div className="course-plate open">
                 <div className="name">Your course here</div>
                 <div className="loc">
-                  <a href="mailto:hello@golfreelz.com">Request an install</a>
+                  <a href="mailto:contact@teevision.golf">Request an install</a>
                 </div>
               </div>
             </div>

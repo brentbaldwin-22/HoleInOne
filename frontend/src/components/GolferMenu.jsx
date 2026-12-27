@@ -86,7 +86,7 @@ export default function GolferMenu() {
           <div className="gmenu-sep" />
           <Link to="/legal/faq" role="menuitem">FAQ</Link>
           <Link to="/legal/rules" role="menuitem">Hole-in-one contest rules</Link>
-          <a href="mailto:hello@golfreelz.com" role="menuitem">Contact us</a>
+          <a href="mailto:contact@teevision.golf" role="menuitem">Contact us</a>
 
           {user && (
             <>

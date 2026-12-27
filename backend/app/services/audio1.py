@@ -44,7 +44,7 @@ import subprocess
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.audio1")
+log = logging.getLogger("teevision.audio1")
 
 # ── WHICH ARITHMETIC TOOK THESE NUMBERS ─────────────────────────────
 #

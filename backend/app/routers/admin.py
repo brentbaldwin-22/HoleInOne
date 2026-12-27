@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.admin")
+log = logging.getLogger("teevision.admin")
 
 # ---------------------------------------------------------------------------
 # Background source-file rehydration

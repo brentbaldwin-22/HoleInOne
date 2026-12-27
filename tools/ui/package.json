@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Browser tests for the GolfReelz SPA. Deliberately NOT a workspace of frontend/ — the Dockerfile runs npm ci with devDependencies in frontend/, so anything added there is downloaded on every deploy.",
+  "description": "Browser tests for the TeeVision SPA. Deliberately NOT a workspace of frontend/ — the Dockerfile runs npm ci with devDependencies in frontend/, so anything added there is downloaded on every deploy.",
   "scripts": {
     "test": "node run.mjs"
   },

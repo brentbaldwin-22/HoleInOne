@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from ..config import settings
 from . import notifications
 
-log = logging.getLogger("golfreelz.thanks")
+log = logging.getLogger("teevision.thanks")
 
 SWEEP_INTERVAL_SEC = 300.0   # 5 min; the window is hours, so this is ample
 _BATCH = 50                  # cap per pass, so a backlog cannot stall boot

@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 
-log = logging.getLogger("golfreelz.retention")
+log = logging.getLogger("teevision.retention")
 
 CLIPS_DIR = Path(__file__).resolve().parents[2] / settings.upload_dir / "clips"
 

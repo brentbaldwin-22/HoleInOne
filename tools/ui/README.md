@@ -110,4 +110,4 @@ mutation step caught it:
 `npm install` fetches a browser matched to the pinned Playwright
 version. On a machine that already ships one — a CI image, a cloud agent
 sandbox — the harness falls back to `/opt/pw-browsers/chromium`, and
-`GOLFREELZ_CHROMIUM` overrides both.
+`TEEVISION_CHROMIUM` overrides both.

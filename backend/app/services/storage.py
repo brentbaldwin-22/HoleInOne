@@ -31,7 +31,7 @@ import threading
 import time
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.storage")
+log = logging.getLogger("teevision.storage")
 
 _client = None
 _enabled = False
@@ -45,7 +45,7 @@ try:  # pragma: no cover - depends on the deploy environment
     # think storage is "on" and then fail — and log — on every single file,
     # flooding the console. A cheap exists() call raises "no default bucket"
     # when unconfigured, so we disable cleanly and stay local-disk only.
-    _client.exists("__golfreelz_probe__")
+    _client.exists("__teevision_probe__")
     _enabled = True
     log.info("storage: Replit Object Storage enabled")
 except Exception as exc:  # noqa: BLE001

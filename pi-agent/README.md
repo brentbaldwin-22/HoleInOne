@@ -1,7 +1,7 @@
-# GolfReelz Pi capture agent (Phase 3)
+# TeeVision Pi capture agent (Phase 3)
 
 The unattended Python service that runs on each Raspberry Pi to feed
-the GolfReelz backend. One agent codebase, two roles — the role is
+the TeeVision backend. One agent codebase, two roles — the role is
 chosen at runtime from the camera's backend registration:
 
 - **Tee Pi**: reads the camera feed continuously, runs MediaPipe Pose

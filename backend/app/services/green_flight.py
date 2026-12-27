@@ -35,7 +35,7 @@ import logging
 import math
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.green_flight")
+log = logging.getLogger("teevision.green_flight")
 
 # How far back from the landing to look, in seconds. The ball is only
 # recognisable on this camera for the last part of its descent -- before

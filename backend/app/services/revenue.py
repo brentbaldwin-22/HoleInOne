@@ -137,12 +137,12 @@ def report(
     course_rows = sorted(by_course.values(), key=lambda r: (-r["paid"], r["course"].lower()))
     for r in course_rows:
         g, ours, theirs = _split(r["paid"])
-        r["gross_cents"], r["golfreelz_cents"], r["course_cents"] = g, ours, theirs
+        r["gross_cents"], r["teevision_cents"], r["course_cents"] = g, ours, theirs
 
     month_rows = sorted(by_month.values(), key=lambda r: (r["month"], r["course"].lower()))
     for r in month_rows:
         g, ours, theirs = _split(r["paid"])
-        r["gross_cents"], r["golfreelz_cents"], r["course_cents"] = g, ours, theirs
+        r["gross_cents"], r["teevision_cents"], r["course_cents"] = g, ours, theirs
 
     tot_paid = sum(r["paid"] for r in course_rows)
     t_gross, t_ours, t_theirs = _split(tot_paid)
@@ -159,14 +159,14 @@ def report(
         "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
         "price_cents": price_cents,
         "course_share_pct": course_pct,
-        "golfreelz_share_pct": 100 - course_pct,
+        "teevision_share_pct": 100 - course_pct,
         "totals": {
             "signups": sum(r["signups"] for r in course_rows),
             "paid": tot_paid,
             "refunded": sum(r["refunded"] for r in course_rows),
             "unpaid": sum(r["unpaid"] for r in course_rows),
             "gross_cents": t_gross,
-            "golfreelz_cents": t_ours,
+            "teevision_cents": t_ours,
             "course_cents": t_theirs,
         },
         "by_course": course_rows,
@@ -239,7 +239,7 @@ def workbook_bytes(rep: dict) -> bytes:
     hdr = 8
     _head(ws, hdr, [
         "Course", "Location", "Signups", "Paid", "Refunded", "Unpaid",
-        "Gross", f"TeeVision ({rep['golfreelz_share_pct']}%)",
+        "Gross", f"TeeVision ({rep['teevision_share_pct']}%)",
         f"Course ({rep['course_share_pct']}%)",
     ])
     r = hdr + 1
@@ -274,7 +274,7 @@ def workbook_bytes(rep: dict) -> bytes:
     ws = wb.create_sheet("By month")
     _head(ws, 1, [
         "Month", "Course", "Signups", "Paid", "Gross",
-        f"TeeVision ({rep['golfreelz_share_pct']}%)",
+        f"TeeVision ({rep['teevision_share_pct']}%)",
         f"Course ({rep['course_share_pct']}%)",
     ])
     r = 2
@@ -298,7 +298,7 @@ def workbook_bytes(rep: dict) -> bytes:
     _head(ws, 1, [
         "Signed up", "Course", "Tee time", "Name", "Email", "Mobile",
         "Status", "Billable", "Entry",
-        f"TeeVision ({rep['golfreelz_share_pct']}%)",
+        f"TeeVision ({rep['teevision_share_pct']}%)",
         f"Course ({rep['course_share_pct']}%)", "Stripe payment intent",
     ])
     r = 2

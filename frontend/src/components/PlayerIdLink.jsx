@@ -6,7 +6,7 @@ const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
 
 /** Fired by the identify page when it pairs or unpairs, so the badge follows. */
-export const IDENTIFY_CHANGED = "golfreelz:identify-changed";
+export const IDENTIFY_CHANGED = "teevision:identify-changed";
 
 /** Today on the OPERATOR's clock, as a [start, end) of UTC instants. */
 function todayWindow() {

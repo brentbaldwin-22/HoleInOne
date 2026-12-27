@@ -64,7 +64,7 @@ from .services import storage, thanks
 # making it to the Replit console. Attach a stdout handler at INFO once at
 # import time so retry / encode / heatmap stats show up next to uvicorn's own
 # request logs.
-_glog = logging.getLogger("golfreelz")
+_glog = logging.getLogger("teevision")
 _glog.setLevel(logging.INFO)
 if not _glog.handlers:
     _h = logging.StreamHandler(sys.stdout)
@@ -384,7 +384,7 @@ def _migrate() -> None:
     # Run each statement in its own transaction, best-effort, so one bad
     # ALTER (e.g. a type the dialect won't add in place) can't roll back
     # every other fix and leave the schema stuck.
-    mlog = logging.getLogger("golfreelz.migrate")
+    mlog = logging.getLogger("teevision.migrate")
     ran = 0
     for stmt in statements:
         try:
@@ -802,7 +802,7 @@ BUILD_FEATURES = (
 
 @app.get("/health")
 def health() -> dict:
-    return {"ok": True, "app": "golfreelz", "features": list(BUILD_FEATURES)}
+    return {"ok": True, "app": "teevision", "features": list(BUILD_FEATURES)}
 
 
 app.include_router(public.router)

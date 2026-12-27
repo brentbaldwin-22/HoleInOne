@@ -1,6 +1,6 @@
 # Always-on Camera Field Deployment
 
-How to deploy GolfReelz capture hardware on a course so swings are
+How to deploy TeeVision capture hardware on a course so swings are
 auto-detected, recorded, and produced into broadcast clips without
 operator involvement.
 
@@ -35,7 +35,7 @@ TEE                                                       GREEN
             │ LTE / Wi-Fi                             │ LTE / Wi-Fi
             ↓                                         ↓
         ┌────────────────────────────────────────────────────┐
-        │ GolfReelz backend                                  │
+        │ TeeVision backend                                  │
         │   POST /api/cameras/{token}/event-trigger          │
         │   POST /api/cameras/{token}/upload-event           │
         │   Pairs by camera_id + session_id, runs the        │
@@ -139,7 +139,7 @@ glass.
 1. **Backend prep (one-time)** — Add the `Camera` model + token-auth
    endpoints (see Software section below). Register two cameras for
    this hole, note their tokens.
-2. **Bench-test indoors** — Flash both Pis with the GolfReelz
+2. **Bench-test indoors** — Flash both Pis with the TeeVision
    capture agent (separate project, see Software section). Verify
    they can record a clip and upload it to the backend over LTE.
 3. **Field install** — Mount tee enclosure ~25 yd behind the tee

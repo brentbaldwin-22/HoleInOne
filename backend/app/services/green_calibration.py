@@ -24,7 +24,7 @@ import logging
 import math
 from typing import Iterable, Optional, Sequence
 
-log = logging.getLogger("golfreelz.green_calibration")
+log = logging.getLogger("teevision.green_calibration")
 
 # Refuse a fit worse than this. At 1080p from a typical green-side mount
 # the honest accuracy is +-1-3 ft; a residual above 5 ft means points were

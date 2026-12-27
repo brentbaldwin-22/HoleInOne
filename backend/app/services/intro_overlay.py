@@ -32,7 +32,7 @@ from .encode import video_args as _venc
 from .video import H264_CRF_FINAL, H264_CRF_INTERMEDIATE
 from typing import Optional
 
-log = logging.getLogger("golfreelz.intro_overlay")
+log = logging.getLogger("teevision.intro_overlay")
 
 try:
     from PIL import Image, ImageDraw, ImageFont  # type: ignore

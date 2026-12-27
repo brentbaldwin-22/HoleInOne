@@ -41,7 +41,7 @@ import numpy as np
 from .ball_vanish import BALL_MAX_AREA, _detections
 from .greenball import GREEN_BALL_MIN_AREA
 
-log = logging.getLogger("golfreelz.greendescent")
+log = logging.getLogger("teevision.greendescent")
 
 # HOW FAR BACK TO WALK, in seconds. A ball is visible falling onto a
 # green for about a second; the rest of this is the bounce and the

@@ -22,7 +22,7 @@ from pathlib import Path
 # Serializes per-call sensitivity overrides — see render_tracer().
 _SENSITIVITY_LOCK = threading.Lock()
 
-log = logging.getLogger("golfreelz.tracer")
+log = logging.getLogger("teevision.tracer")
 
 try:  # Optional dependency — keep the backend importable without it.
     import cv2  # type: ignore

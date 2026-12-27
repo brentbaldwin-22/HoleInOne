@@ -64,7 +64,7 @@ from .debug3 import (
     detect_movers_by_plate,
 )
 
-log = logging.getLogger("golfreelz.greencrawl")
+log = logging.getLogger("teevision.greencrawl")
 
 # HOW FAR BACK FROM THE PITCH MARK TO LOOK, in seconds. A ball is
 # visible falling onto a green for about a second; the rest of this is

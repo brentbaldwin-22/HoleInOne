@@ -1,5 +1,5 @@
 [Unit]
-Description=GolfReelz Pi capture agent
+Description=TeeVision Pi capture agent
 After=network-online.target
 Wants=network-online.target
 

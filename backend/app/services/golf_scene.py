@@ -18,7 +18,7 @@ import logging
 import threading
 from pathlib import Path
 
-log = logging.getLogger("golfreelz.golf_scene")
+log = logging.getLogger("teevision.golf_scene")
 
 
 # Scan the clip in chunks and STOP at the first real swing — a golf clip

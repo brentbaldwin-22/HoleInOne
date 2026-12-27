@@ -626,7 +626,7 @@ the answer.
 **So a camera is only reachable through its own Pi.** Which also means
 the tunnel below is worth knowing, because the camera's web UI is not
 reachable any other way: it is HTTP on a private address while
-GolfReelz is HTTPS, and browsers refuse to mix the two.
+TeeVision is HTTPS, and browsers refuse to mix the two.
 
 ```powershell
 ssh -L 8080:192.168.50.10:80 pi@<that rig's Pi>     # its own camera

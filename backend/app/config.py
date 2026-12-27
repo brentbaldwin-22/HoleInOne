@@ -25,7 +25,7 @@ def _default_app_base_url() -> str:
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = "sqlite:///./golfreelz.db"
+    database_url: str = "sqlite:///./teevision.db"
     app_base_url: str = _default_app_base_url()
     admin_password: str = "Baldy123"
     # Overrides where the thank-you email sends golfers to review us.
@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     twilio_from_number: str = ""
 
     sendgrid_api_key: str = ""
-    sendgrid_from_email: str = "noreply@golfreelz.test"
+    sendgrid_from_email: str = "noreply@teevision.test"
 
     # SMTP (Gmail, Outlook, Yahoo, etc). Used in preference to SendGrid
     # when set. Gmail wants smtp.gmail.com:587 + a 16-char App Password.
@@ -296,7 +296,7 @@ class Settings(BaseSettings):
             # PRODUCE_DEBUG_ENABLED still cannot reach this branch.
             if self.produce_debug_force:
                 self.produce_debug_enabled = True
-                logging.getLogger("golfreelz.config").warning(
+                logging.getLogger("teevision.config").warning(
                     "PRODUCE_DEBUG_FORCE is set: the diagnostic produce "
                     "buttons are ON in a production deployment. They run "
                     "extra passes and write artifacts into the clips "

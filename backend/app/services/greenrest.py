@@ -44,7 +44,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-log = logging.getLogger("golfreelz.greenrest")
+log = logging.getLogger("teevision.greenrest")
 
 # HOW MANY FRAMES GO INTO A PLATE. Enough that a swaying bush visits
 # both sides of its arc and medians to the middle; not so many that

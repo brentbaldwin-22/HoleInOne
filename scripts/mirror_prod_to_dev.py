@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mirror raw camera clips from the GolfReelz PRODUCTION backend into a DEV
+"""Mirror raw camera clips from the TeeVision PRODUCTION backend into a DEV
 backend, in one command, so you can test the producer/tracer on real
 footage without touching production.
 

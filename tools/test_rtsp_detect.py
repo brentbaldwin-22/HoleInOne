@@ -7,7 +7,7 @@ YoloPersonDetector the tee agent runs. If a person in front of the
 camera lights this up, the capture half of the port is done and only the
 recording and upload path is left.
 
-    export GOLFREELZ_CAM_PASSWORD=...
+    export TEEVISION_CAM_PASSWORD=...
     python3 tools/test_rtsp_detect.py \
         --rtsp 'rtsp://admin:{password}@10.0.0.249/profile1/media.smp'
 """

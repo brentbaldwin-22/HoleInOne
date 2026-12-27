@@ -46,7 +46,7 @@ import logging
 import math
 from typing import Optional
 
-log = logging.getLogger("golfreelz.geom_calibration")
+log = logging.getLogger("teevision.geom_calibration")
 
 # A flagstick is 7 ft by the Rules of Golf. This is the ruler.
 FLAGSTICK_FT = 7.0

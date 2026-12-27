@@ -38,7 +38,7 @@ from pathlib import Path
 from . import onepass
 from .intro_overlay import plan_overlays
 
-log = logging.getLogger("golfreelz.produce_onepass")
+log = logging.getLogger("teevision.produce_onepass")
 
 
 def _zero(nbytes):

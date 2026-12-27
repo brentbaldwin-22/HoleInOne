@@ -5,7 +5,7 @@ A standalone script for answering one question:
 > Can classical CV recover a usable golf-ball trajectory from real iPhone
 > footage of a par-3 shot — without ML, without a paid SDK?
 
-If the answer is yes, GolfReelz can ship its own in-house shot tracer for
+If the answer is yes, TeeVision can ship its own in-house shot tracer for
 par-3-only footage. If the answer is no, we know early and can budget for an
 ML model or a third-party SDK before building the rest of the pipeline.
 
@@ -37,7 +37,7 @@ pip install -r requirements.txt
 
 OpenCV ships its own ffmpeg wrapper, so you do not need a system install of
 ffmpeg for this script (though you'll want it for compression elsewhere in
-GolfReelz).
+TeeVision).
 
 ## Capturing test clips on iPhone
 

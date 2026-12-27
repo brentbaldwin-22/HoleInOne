@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..config import settings
 
-log = logging.getLogger("golfreelz.notify")
+log = logging.getLogger("teevision.notify")
 
 # Resolve once so file lookups don't traverse on every call.
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]

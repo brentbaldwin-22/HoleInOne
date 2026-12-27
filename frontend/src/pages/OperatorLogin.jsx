@@ -67,7 +67,7 @@ export default function OperatorLogin() {
             autoComplete="current-password"
           />
           <div className="hint small muted">
-            Don't have a password? Email <a href="mailto:hello@golfreelz.com">hello@golfreelz.com</a>.
+            Don't have a password? Email <a href="mailto:contact@teevision.golf">contact@teevision.golf</a>.
           </div>
         </div>
 

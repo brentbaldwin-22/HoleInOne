@@ -29,7 +29,7 @@ from ..config import settings
 from ..database import SessionLocal
 from ..models import LongVideoUpload, MirroredProdEvent
 
-log = logging.getLogger("golfreelz.mirror")
+log = logging.getLogger("teevision.mirror")
 
 CLIPS_DIR = Path(__file__).resolve().parents[2] / settings.upload_dir / "clips"
 

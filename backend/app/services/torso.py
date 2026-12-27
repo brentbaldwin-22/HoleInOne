@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 
-log = logging.getLogger("golfreelz.torso")
+log = logging.getLogger("teevision.torso")
 
 # Pose landmark indices. Stable across mediapipe versions.
 L_SHOULDER, R_SHOULDER, L_HIP, R_HIP = 11, 12, 23, 24

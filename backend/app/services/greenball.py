@@ -37,7 +37,7 @@ import numpy as np
 
 from .ball_vanish import BALL_MAX_AREA, BALL_MIN_AREA, _detections
 
-log = logging.getLogger("golfreelz.greenball")
+log = logging.getLogger("teevision.greenball")
 
 # HOW MANY ZONES THE CROP IS CUT INTO. Four, because that is what was
 # asked for and because it is the number at which a 2560px-wide green

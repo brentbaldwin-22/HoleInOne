@@ -36,7 +36,7 @@ from __future__ import annotations
 import logging
 import statistics
 
-log = logging.getLogger("golfreelz.clock_skew")
+log = logging.getLogger("teevision.clock_skew")
 
 #: Below this a disagreement is not worth calling a bias: it is
 #: inside what frame quantisation and ordinary NTP noise produce.

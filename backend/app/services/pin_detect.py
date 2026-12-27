@@ -41,7 +41,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
-log = logging.getLogger("golfreelz.pin")
+log = logging.getLogger("teevision.pin")
 
 # Putting-surface segmentation. Hue range is wide because greens read
 # very differently in flat morning light and hard noon sun; the TEXTURE
