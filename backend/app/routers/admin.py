@@ -24469,7 +24469,7 @@ def calibrate_green_camera(
     if isinstance(_book_in, dict):
         _kept = dict(cam.green_book or {})
         for _k in ("corners", "params", "turned", "feet_per_px",
-                   "pitch_px", "dims", "pairs"):
+                   "pitch_px", "dims", "pairs", "map"):
             if _k in _book_in:
                 _kept[_k] = _book_in[_k]
         _kept["fit_at"] = cam.green_homography["calibrated_at"]
@@ -24921,6 +24921,8 @@ async def upload_green_book(
     if _kept.get("dims") != [int(w), int(h)]:
         _kept.pop("corners", None)
         _kept.pop("params", None)
+        _kept.pop("pairs", None)
+        _kept.pop("map", None)
         _kept.pop("fit_at", None)
     _kept["url"] = f"/uploads/green_books/{_name}"
     _kept["dims"] = [int(w), int(h)]

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { apply, homographyFrom } from "./GreenBookCalibrator.jsx";
+import { apply, homographyFrom, TV_MAP_URL } from "./GreenBookCalibrator.jsx";
 
 /**
  * WHERE THE CALIBRATION PUTS THE BALL, ON THE GREEN MAP.
@@ -15,10 +15,10 @@ import { apply, homographyFrom } from "./GreenBookCalibrator.jsx";
  * plane, so a pair made from one would teach the fit something false.
  */
 export default function GreenMapModal({
-  adminPassword, cameraId, rest, onClose, onSaved,
+  adminPassword, cameraId, rest, pin, onClose, onSaved,
 }) {
   const [cal, setCal] = useState(null);
-  const [bookUrl, setBookUrl] = useState(null);
+  const bookUrl = TV_MAP_URL;
   const [err, setErr] = useState(null);
   const [moved, setMoved] = useState(null);     // true book px
   const [drag, setDrag] = useState(false);
@@ -33,11 +33,6 @@ export default function GreenMapModal({
         const r = await api.getGreenCalibration(adminPassword, cameraId);
         if (dead) return;
         setCal(r);
-        if (r?.book?.url) {
-          const res = await fetch(api.mediaUrl(r.book.url));
-          const blob = await res.blob();
-          if (!dead) setBookUrl(URL.createObjectURL(blob));
-        }
       } catch (e) {
         if (!dead) setErr(e?.message || String(e));
       }
@@ -51,7 +46,8 @@ export default function GreenMapModal({
   const H = Array.isArray(Hn3) ? Hn3.flat() : null;
   const dims = book?.dims;
   const fpp = Number(book?.feet_per_px);
-  const ready = !!(H && dims && fpp > 0 && rest);
+  const onTv = book?.map === "teevision";
+  const ready = !!(H && dims && fpp > 0 && rest && onTv);
   const turned = book?.turned !== false;
   const [bw, bh] = dims || [1, 1];
   const toFeet = (p) => ({ X: (p.x - bw / 2) * fpp, Y: (bh / 2 - p.y) * fpp });
@@ -61,8 +57,12 @@ export default function GreenMapModal({
   if (ready) {
     const w = apply(H, rest);            // the fit's own answer, in feet
     calcAt = toBook(w.x, w.y);
-    pinWorld = cal.calibration?.pin?.world || null;
-    if (pinWorld) pinAt = toBook(pinWorld[0], pinWorld[1]);
+    // The hole, from the point marked on the frame, through the same fit.
+    if (pin) {
+      const pw = apply(H, pin);
+      pinWorld = [pw.x, pw.y];
+      pinAt = toBook(pw.x, pw.y);
+    }
   }
   const ballAt = moved || calcAt;
   const feetTo = (p) => (p && pinWorld) ? (() => {
@@ -121,7 +121,10 @@ export default function GreenMapModal({
           const f = toFeet(q.book);
           return [+f.X.toFixed(1), +f.Y.toFixed(1)];
         }),
-        pin: cal.calibration?.pin || null,
+        pin: pinWorld
+          ? { image: [Math.round(pin.x), Math.round(pin.y)],
+              world: [+pinWorld[0].toFixed(1), +pinWorld[1].toFixed(1)] }
+          : (cal.calibration?.pin || null),
         book: {
           corners, pairs: all, params: null, turned,
           feet_per_px: fpp, pitch_px: book.pitch_px ?? null, dims,
@@ -149,11 +152,12 @@ export default function GreenMapModal({
         {cal && !ready && (
           <p className="small" style={{ color: "#fbbf24" }}>
             {!rest ? "Mark the ball at rest first."
-              : "This camera has no yardage-book page and scale stored, so there "
-                + "is no map to draw. Calibrate it from the yardage book first."}
+              : "This camera was not calibrated on the TeeVision green map, "
+                + "so there is nothing to draw it on yet. Calibrate it from "
+                + "the TeeVision map first."}
           </p>
         )}
-        {ready && bookUrl && (
+        {ready && (
           <>
             <p className="small muted" style={{ marginTop: 6 }}>
               The dot is where the calibration puts the ball. If that is not
@@ -171,8 +175,21 @@ export default function GreenMapModal({
                             transform: turned ? "rotate(180deg)" : "none" }} />
               {pinAt && (
                 <span style={{ position: "absolute", ...pct(pinAt),
-                               transform: "translate(-50%,-50%)", fontSize: 18 }}
-                      title="the flag">⚑</span>
+                               width: 0, height: 0 }}
+                      title="the hole">
+                  <span style={{ position: "absolute", left: -7, top: -7,
+                                 width: 14, height: 14, borderRadius: "50%",
+                                 background: "#111", border: "2px solid #fff",
+                                 boxShadow: "0 0 6px rgba(0,0,0,0.7)" }} />
+                  <span style={{ position: "absolute", left: -1, top: -34,
+                                 width: 2, height: 28, background: "#fff",
+                                 boxShadow: "0 0 2px rgba(0,0,0,0.9)" }} />
+                  <span style={{ position: "absolute", left: 1, top: -34,
+                                 width: 0, height: 0,
+                                 borderTop: "6px solid transparent",
+                                 borderBottom: "6px solid transparent",
+                                 borderLeft: "11px solid #ef4444" }} />
+                </span>
               )}
               {moved && calcAt && (
                 <span style={{ position: "absolute", ...pct(calcAt),
@@ -196,9 +213,9 @@ export default function GreenMapModal({
                     title="drag to where the ball really is" />
             </div>
             <div className="small" style={{ marginTop: 8 }}>
-              {d0 != null && <span>calibration says <b>{d0.toFixed(1)} ft</b> from the pin</span>}
+              {d0 != null && <span>calibration says <b>{d0.toFixed(1)} ft</b> from the hole</span>}
               {moved && d1 != null && (
-                <span> · you placed it <b>{d1.toFixed(1)} ft</b> from the pin
+                <span> · you placed it <b>{d1.toFixed(1)} ft</b> from the hole
                   ({shiftFt.toFixed(1)} ft from the calibration's spot)</span>
               )}
             </div>

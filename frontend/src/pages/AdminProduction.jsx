@@ -3380,7 +3380,7 @@ export function ClickToPlotModal({
     if (!restGreen) { setRestFeet(null); return undefined; }
     if (!pinGreen) {
       setRestFeet({ ok: false,
-                    reason: "mark the flag stick above and this becomes "
+                    reason: "mark the hole above and this becomes "
                             + "a distance" });
       return undefined;
     }
@@ -3427,8 +3427,8 @@ export function ClickToPlotModal({
     setPinTee(pt);
     setPlaceOnTee(null);
     if (!pinGreen) {
-      setPinNote("mark the flag on the green camera first — that is the "
-        + "view that can see the base of the stick");
+      setPinNote("mark the hole on the green camera first — that is the "
+        + "view that can see the cup");
       return;
     }
     try {
@@ -6054,7 +6054,7 @@ export function ClickToPlotModal({
                   }] : []),
                   ...(pinGreen ? [{
                     id: "pin", x: pinGreen.x, y: pinGreen.y, icon: "flag",
-                    title: "The flagstick. Drag it to the BASE of the stick — the tee view follows through the calibration, and it stays put for every swing on this hole.",
+                    title: "The hole, shown with its flagstick. Drag it onto the HOLE (the cup) — the tee view follows through the calibration, and it stays put for every swing on this hole.",
                   }] : []),
                 ]}
                 onHandleDrag={(id, pt) => {
@@ -6997,6 +6997,7 @@ export function ClickToPlotModal({
             adminPassword={adminPassword}
             cameraId={calInfo.green_camera_id}
             rest={restGreen}
+            pin={pinGreen}
             onSaved={() => { loadCalInfo(); setCalVersion((v) => v + 1); }}
             onClose={() => setMapOpen(false)}
           />
@@ -8978,7 +8979,7 @@ function WizardBody({
     leftImageUrl = navUrl || draft.addressImageUrl;
     leftFrameLabel =
       `Frame ${navFrame ?? "—"}${atTime()}`
-      + " · green camera — click the BASE of the flagstick";
+      + " · green camera — click the HOLE (the cup)";
   } else if (editing === "ball") {
     // The impact frame, with no frame-nav controls -- the operator is
     // placing a ball here, not choosing a frame.
@@ -9537,10 +9538,9 @@ function WizardBody({
         >
           <div className="tiny muted">
             {editing === "target_green"
-              ? "Click the BASE of the flagstick — where it meets the "
-                + "grass. The mapping describes the ground, so the top of "
-                + "the stick maps as if it were lying on it, which lands "
-                + "the target well past the hole."
+              ? "Click the HOLE (the cup). The mapping describes the "
+                + "ground, so a point up the stick maps as if it were lying "
+                + "on it and lands well past the hole."
               : "The flag, carried back to the tee frame by this hole's "
                 + "mapping. Mark on green camera to set it where you can "
                 + "see it; the tee frame is only for nudging the result."}
@@ -12087,7 +12087,7 @@ function FlagstickModal({ row, adminPassword, onClose, onSaved }) {
                   onClick={onClose}>Close ✕</button>
         </div>
         <div className="tiny muted" style={{ marginTop: 4 }}>
-          Click or drag the flag to the BASE of the stick. This is where
+          Click or drag the flag onto the HOLE (the cup). This is where
           the flag was on <b>{captured}</b> — it carries to every later
           swing until it is marked again on a more recent one, and it does
           not move the swings before it.
@@ -12346,7 +12346,7 @@ function DistanceToPinModal({ row, slot, adminPassword, onClose, onSaved }) {
         </div>
 
         <div className="tiny muted" style={{ marginTop: 4 }}>
-          Mark the BASE of the flagstick and the ball where it came to
+          Mark the HOLE (the cup) and the ball where it came to
           rest. Both are green-camera pixels; the camera's calibration
           turns them into feet. Click a marker to grab it, or use the
           toggle to choose which one a click drops.
@@ -23503,7 +23503,7 @@ export default function AdminProduction() {
                       disabled={!row.dual_camera}
                       onClick={() => setPinModal({ row })}
                       title={row.dual_camera
-                        ? "Mark the base of the flagstick on the green camera. It is dated with THIS swing's capture time and carries forward to every later swing until it is marked again — the calibration itself is done once per camera pair, on the Cameras page."
+                        ? "Mark the hole (the cup) on the green camera. It is dated with THIS swing's capture time and carries forward to every later swing until it is marked again — the calibration itself is done once per camera pair, on the Cameras page."
                         : "No green camera on this upload"}
                     >
                       ⚑ Set flagstick

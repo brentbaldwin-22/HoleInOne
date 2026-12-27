@@ -389,6 +389,11 @@ function Ctl({ label, value, min, max, step, onChange, onLess, onMore,
 }
 
 
+// THE TEEVISION GREEN MAP IS THE ONLY PAGE. It is drawn 32 grid squares
+// across at 50 px a square, and a square is a yard.
+export const TV_MAP_URL = `${import.meta.env.BASE_URL}green-maps/teevision-green-map.png`;
+const TV_MAP_FPP = 3 / 50;
+
 export default function GreenBookCalibrator({
   adminPassword, cam, frameSrc, onClose, onSaved,
 }) {
@@ -399,8 +404,7 @@ export default function GreenBookCalibrator({
   const [stored, setStored] = useState(null);
   const [loadingStored, setLoadingStored] = useState(true);
   const [grid, setGrid] = useState(null);
-  const [manualPitch, setManualPitch] = useState("");
-  // ── THE TWO PICTURES DISAGREE ABOUT WHICH WAY IS UP ──────────────
+    // ── THE TWO PICTURES DISAGREE ABOUT WHICH WAY IS UP ──────────────
   //
   // ALWAYS, AND BY CONSTRUCTION. The book is drawn overhead with the
   // FRONT of the green at the bottom. The green camera sits BEHIND the
@@ -445,21 +449,16 @@ export default function GreenBookCalibrator({
   const [pend, setPend] = useState({});             // half a pair
   const bookRef = useRef(null);
 
-  // The TeeVision green map shipped with the app (grid = 1 yard, like
-  // the printed book). Fetched into a File so it uploads like any page.
-  async function useTeeVisionMap() {
-    try {
-      const r = await fetch(
-        `${import.meta.env.BASE_URL}green-maps/teevision-green-map.png`);
-      if (!r.ok) throw new Error(String(r.status));
-      const f = new File([await r.blob()], "teevision-green-map.png",
-                         { type: "image/png" });
-      setBookFile(f);
-      setGrid(null);
-      setBookUrl(URL.createObjectURL(f));
-    } catch (e) {
-      setErr?.("could not load the TeeVision map: " + (e?.message || e));
-    }
+  // The TeeVision green map shipped with the app, fetched into a File so
+  // it uploads like any page.
+  async function loadTvMap() {
+    const r = await fetch(TV_MAP_URL);
+    if (!r.ok) throw new Error(String(r.status));
+    const f = new File([await r.blob()], "teevision-green-map.png",
+                       { type: "image/png" });
+    setBookFile(f);
+    setGrid(null);
+    setBookUrl(URL.createObjectURL(f));
   }
   const frameRef = useRef(null);
   // The frame's size ON SCREEN, which is not its size in pixels and
@@ -490,7 +489,18 @@ export default function GreenBookCalibrator({
         if (dead) return;
         setStored(r || null);
         const b = r?.book;
-        if (b?.url) {
+        // A page stored before the TeeVision map was the only one is a
+        // different picture with different pixels: its fit cannot be
+        // carried over, so the map is loaded fresh and the work redone.
+        if (b?.url && b.map !== "teevision") {
+          await loadTvMap();
+          return;
+        }
+        if (!b?.url) {
+          await loadTvMap();
+          return;
+        }
+        {
           const res = await fetch(api.mediaUrl(b.url));
           const blob = await res.blob();
           if (dead) return;
@@ -529,15 +539,7 @@ export default function GreenBookCalibrator({
     return () => window.removeEventListener("resize", measure);
   }, [frameSrc]);
 
-  const _mp = parseFloat(manualPitch);
-  // THE SCALE THAT WAS USED LAST TIME, when the detector finds no grid
-  // in a page it measured before. Without this an operator who typed a
-  // pitch once would be asked to type it again on every visit, and the
-  // second typing is a second chance to type it wrong.
-  const _storedFpp = Number(stored?.book?.feet_per_px);
-  const feetPerPx = grid ? grid.feetPerPx
-    : (Number.isFinite(_mp) && _mp > 0 ? 3 / _mp
-       : (Number.isFinite(_storedFpp) && _storedFpp > 0 ? _storedFpp : NaN));
+  const feetPerPx = TV_MAP_FPP;
   const scaleReady = Number.isFinite(feetPerPx) && feetPerPx > 0;
 
   const bookDims = bookRef.current?.naturalWidth
@@ -785,6 +787,7 @@ export default function GreenBookCalibrator({
           feet_per_px: feetPerPx,
           pitch_px: grid ? grid.pitchPx : null,
           dims: bookDims ? [bookDims.w, bookDims.h] : null,
+          map: "teevision",
         },
       });
       setResult(r);
@@ -818,8 +821,7 @@ export default function GreenBookCalibrator({
 
         <p className="small muted" style={{ marginTop: 6 }}>
           {!bookUrl
-            ? "Load a screenshot of the green's page. It is kept with this "
-              + "camera, so you only pick it once."
+            ? "Loading the TeeVision green map…"
             : (restored
                ? "This is where you left the page. Nudge it with the "
                  + "controls if a distance has been reading long or short, "
@@ -862,18 +864,6 @@ export default function GreenBookCalibrator({
           </p>
         )}
 
-        {!bookUrl && !loadingStored && (
-          <input type="file" accept="image/*" className="small"
-                 onChange={(e) => {
-                   const f = e.target.files?.[0];
-                   if (f) { setBookFile(f); setBookUrl(URL.createObjectURL(f)); }
-                 }} />
-        )}
-        {!bookUrl && !loadingStored && (
-          <button type="button" className="ghost small"
-                  style={{ width: "auto", marginTop: 6 }}
-                  onClick={useTeeVisionMap}>use the TeeVision green map</button>
-        )}
         {loadingStored && (
           <p className="small muted">Looking for this camera's page…</p>
         )}
@@ -1247,23 +1237,9 @@ export default function GreenBookCalibrator({
           <div className="row" style={{ gap: 12, marginTop: 10,
                                         alignItems: "center",
                                         flexWrap: "wrap" }}>
-            {grid ? (
-              <span className="small" style={{ color: "#3ee37a" }}>
-                ⊞ grid found: {grid.pitchPx} px per square = 1 yard
-              </span>
-            ) : (
-              <>
-                <span className="small" style={{ color: "#fbbf24" }}>
-                  no grid found
-                </span>
-                <span className="small">one square is</span>
-                <input className="small" style={{ width: 80 }}
-                       inputMode="decimal" placeholder="px"
-                       value={manualPitch}
-                       onChange={(e) => setManualPitch(e.target.value)} />
-                <span className="small">px</span>
-              </>
-            )}
+            <span className="small" style={{ color: "#3ee37a" }}>
+              ⊞ TeeVision green map · 1 grid square = 1 yard
+            </span>
             <label className="small">
               overlay{" "}
               <input type="range" min="0" max="0.95" step="0.05"
@@ -1277,29 +1253,15 @@ export default function GreenBookCalibrator({
             </label>
             <button className="ghost small" style={{ width: "auto" }}
                     onClick={resetParams}>start again</button>
-            <button type="button" className="ghost small"
-                    style={{ width: "auto" }}
-                    onClick={useTeeVisionMap}>use the TeeVision map</button>
             {/* A NEW PAGE MEANS NEW PIXELS, so the server drops the
                 stored corners when the dimensions change rather than
                 leaving an outline pinned to features that have moved. */}
-            <label className="tiny muted" style={{ cursor: "pointer" }}>
-              replace the page{" "}
-              <input type="file" accept="image/*" style={{ display: "none" }}
-                     onChange={(e) => {
-                       const f = e.target.files?.[0];
-                       if (!f) return;
-                       setBookFile(f);
-                       setGrid(null);
-                       setBookUrl(URL.createObjectURL(f));
-                     }} />
-            </label>
             <button type="button"
                     className={markPin ? "small" : "ghost small"}
                     style={{ width: "auto" }}
                     onClick={() => setMarkPin((v) => !v)}>
-              {markPin ? "click the flag on the frame"
-                       : (pin ? "⚑ move the flag" : "⚑ mark the flag")}
+              {markPin ? "click the hole on the frame"
+                       : (pin ? "⚑ move the hole" : "⚑ mark the hole")}
             </button>
           </div>
         )}

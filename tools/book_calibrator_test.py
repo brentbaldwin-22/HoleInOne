@@ -257,8 +257,10 @@ check("the page is read as a blob so the grid can still be measured",
 # AND THE SCALE SURVIVES TOO, so an operator who had to type a pitch
 # once is not asked to type it again -- the second typing being a
 # second chance to type it wrong.
-check("a typed scale is not asked for twice",
-      "stored?.book?.feet_per_px" in SRC)
+# THE SCALE IS NOT ASKED FOR AT ALL NOW: the TeeVision map is the only page
+# and its scale is a constant (a square is a yard), so nothing is typed.
+check("the scale is the TeeVision map's own, never typed",
+      "const feetPerPx = TV_MAP_FPP;" in SRC and "manualPitch" not in SRC)
 
 print("four corners cannot be checked by arithmetic, and it says so")
 # EIGHT EQUATIONS, EIGHT UNKNOWNS: a four-point fit passes through its
