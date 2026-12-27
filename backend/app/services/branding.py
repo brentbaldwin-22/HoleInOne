@@ -61,3 +61,23 @@ def logo_path() -> Path | None:
         ", ".join(str(p) for p in LOGO_CANDIDATES),
     )
     return None
+
+
+# The wordmark stamped on produced clips (the Forest & Gold TeeVision
+# wordmark, dark green on a transparent ground). Emails keep using
+# LOGO_CANDIDATES above. Same `dist` before `public` rule.
+OVERLAY_LOGO_CANDIDATES: tuple[Path, ...] = (
+    _REPO_ROOT / "frontend" / "dist" / "tv" / "teevision-wordmark.png",
+    _REPO_ROOT / "frontend" / "public" / "tv" / "teevision-wordmark.png",
+)
+
+
+def overlay_logo_path() -> Path | None:
+    """The logo for clip overlays; the old lockup only if it is missing."""
+    for p in OVERLAY_LOGO_CANDIDATES:
+        try:
+            if p.exists() and p.stat().st_size > 0:
+                return p
+        except OSError:  # pragma: no cover
+            pass
+    return logo_path()

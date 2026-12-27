@@ -295,8 +295,8 @@ def _find_brand_logo() -> Path | None:
     badge while `notifications`, which checked `dist`, put the real
     wordmark on every email out of the same build.
     """
-    from .branding import logo_path
-    return logo_path()
+    from .branding import overlay_logo_path
+    return overlay_logo_path()
 
 
 def render_right_panel(
