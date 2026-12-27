@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { Brand, Icon } from "../components/Brand.jsx";
 import { api } from "../api.js";
 import useAuth from "../hooks/useAuth.js";
+import useTeevision from "../design.js";
+import HomeTeeVision from "./HomeTeeVision.jsx";
 
 // The three prize games, in the order they matter to a player standing on
 // the tee: the one you could win today, the one you could win with one
@@ -73,7 +75,7 @@ const STEPS = [
   },
 ];
 
-export default function Home() {
+function ClassicHome() {
   const { user } = useAuth();
   const [showcase, setShowcase] = useState(null);
   const featuredVideoRef = useRef(null);
@@ -353,4 +355,10 @@ export default function Home() {
       </div>
     </div>
   );
+}
+
+// Forest & Gold is the default look (see design.js for the switch); the
+// previous page stays below it, unchanged, as the rollback.
+export default function Home() {
+  return useTeevision() ? <HomeTeeVision /> : <ClassicHome />;
 }

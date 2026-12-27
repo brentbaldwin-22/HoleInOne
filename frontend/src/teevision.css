@@ -1,0 +1,634 @@
+/* ============================================================
+   TEEVISION — FOREST & GOLD
+   ============================================================
+
+   The approved redesign, layered on top of styles.css.
+
+   TWO KINDS OF RULE LIVE HERE:
+
+   1. TOKENS, scoped to  :root[data-design="teevision"]  . They re-point
+      the sheet's existing custom properties (--primary, --ink, the
+      ground, the type) at the forest / champagne / ivory palette, so
+      every public page — registration, checkout, account, galleries —
+      follows without being edited. design.js stamps the attribute and
+      never stamps it on /admin or /operator, so the console is
+      untouched.
+
+   2. COMPONENT RULES, all prefixed  .tv-  , used only by the redesigned
+      home page, header logo and footer.
+
+   Roll back by setting TEEVISION_DEFAULT = false in design.js; nothing
+   in this file applies without the attribute (the .tv- rules need the
+   markup that only renders when the switch is on).
+
+   PALETTE (from the handoff)
+     forest  #183A29     section green  #183B2B     olive  #526B48
+     ivory   #F5F2E9     champagne      #C4A570
+   Signature orange #FF5722 is for shot tracers only; it is not used
+   as a UI colour here.
+   ============================================================ */
+
+:root[data-design="teevision"][data-mode] {
+  /* Ground and ink */
+  --linen: #f5f2e9;
+  --paper: #fbf9f3;
+  --paper-sunk: #ece7d8;
+  --ink: #172b23;
+  --ink-lead: #26392f;
+  --ink-soft: #46574d;
+  --ink-mute: #566659;
+  --ink-faint: #8a8c78;
+  --rule: #d9d2bf;
+  --rule-strong: #c4bba3;
+  --rule-ink: #183a29;
+
+  /* Forest is the one action colour. */
+  --primary: #183a29;
+  --primary-hover: #0f2a1d;
+  --primary-soft: #e3e9dd;
+  --on-primary: #f5f2e9;
+
+  /* The old "accent" slot is the hover / emphasis colour. Forest one
+     step lighter for a pressed-looking control; deep gold for text. */
+  --accent: #c4a570;
+  --accent-soft: #f1e9d6;
+  --on-accent: #172b23;
+  --accent-strong: #2a5a41;
+  --accent-deep: #183a29;
+  --accent-text: #7a5f25;
+
+  --disabled-bg: #d5dbcf;
+  --disabled-ink: #ffffff;
+
+  /* Statuses keep their meaning. */
+  --ok: #2f6b45;
+  --ok-soft: #e1ece3;
+
+  /* The six "band" tokens drew the old logo's stripes; they become the
+     forest → champagne ramp so any rule or still that spends them fits. */
+  --band-1: #183a29;
+  --band-2: #2a5a41;
+  --band-3: #526b48;
+  --band-4: #c4a570;
+  --band-5: #d6bd8a;
+  --band-6: #e4cf9c;
+  --band-1-soft: #e3e9dd;
+  --band-2-soft: #e5ebe1;
+  --band-3-soft: #e9eee3;
+  --band-4-soft: #f4ecd9;
+  --band-5-soft: #f6efdf;
+  --band-6-soft: #f8f2e3;
+
+  /* The "emerald" names are the brand ramp (see styles.css header). */
+  --emerald-50: #f1f4ee;
+  --emerald-100: #e3e9dd;
+  --emerald-200: #c8d5c2;
+  --emerald-300: #9bb293;
+  --emerald-400: #5e7f57;
+  --emerald-500: #2a5a41;
+  --emerald-600: #183a29;
+  --emerald-700: #0f2a1d;
+  --emerald-800: #0a1f15;
+
+  --radius: 4px;
+  --radius-field: 6px;
+
+  /* Georgia-style high-contrast serif for display, per the brief; the
+     body stays Work Sans, which index.html already loads. */
+  --display: Georgia, "Times New Roman", serif;
+}
+
+html[data-design="teevision"] body { background: var(--linen); }
+html[data-design="teevision"] h1,
+html[data-design="teevision"] h2,
+html[data-design="teevision"] h3 { font-weight: 400; }
+
+/* ---- The wordmark in the shared header (every page but the home hero) */
+.tv-logo { display: block; width: 210px; height: auto; max-width: 100%; }
+@media (max-width: 760px) {
+  .tv-logo { width: 134px; }
+}
+
+/* ============================================================
+   HOME PAGE
+   ============================================================ */
+
+.tv {
+  --tv-forest: #183a29;
+  --tv-section: #183b2b;
+  --tv-ivory: #f5f2e9;
+  --tv-champagne: #c4a570;
+  --tv-champagne-soft: #e4cf9c;
+  --tv-gold-ink: #7a5f25;
+  background: var(--tv-ivory);
+  color: #172b23;
+  font-family: var(--text);
+}
+.tv *, .tv *::before, .tv *::after { box-sizing: border-box; }
+.tv a { text-decoration: none; }
+.tv a:hover { text-decoration: none; }
+.tv a:focus-visible,
+.tv button:focus-visible {
+  outline: 3px solid var(--tv-forest);
+  outline-offset: 3px;
+}
+.tv-hero a:focus-visible, .tv-hero button:focus-visible,
+.tv-ace a:focus-visible, .tv-ace button:focus-visible {
+  outline-color: #f0dfa8;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.tv) { scroll-behavior: smooth; }
+}
+html:has(.tv) { scroll-padding-top: 80px; }
+
+.tv h1, .tv h2, .tv h3 {
+  font-family: var(--display);
+  font-weight: 400;
+  margin: 0;
+}
+
+/* ---- Buttons ---------------------------------------------------- */
+.tv .tv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 16px 26px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  font-family: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: filter 0.2s, transform 0.2s;
+}
+.tv .tv-btn:hover { filter: brightness(0.93); transform: translateY(-1px); }
+.tv .tv-btn-champagne { background: #e3d5ae; color: #233d2d; }
+.tv .tv-btn-forest { background: #1b3f2c; color: #fff; }
+.tv .tv-btn-ghost {
+  background: transparent;
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.7);
+}
+.tv .tv-btn-ghost:hover { background: rgba(255, 255, 255, 0.1); filter: none; }
+.tv-play { font-size: 12px; }
+
+.tv .tv-linkbtn {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.tv .tv-linkbtn:hover { background: none; color: inherit; opacity: 0.8; }
+
+/* ---- Hero -------------------------------------------------------- */
+.tv-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 680px;
+  color: #fff;
+  background-color: #14301f;
+  background-image:
+    linear-gradient(90deg, rgba(11, 39, 27, 0.86) 0%, rgba(16, 42, 28, 0.5) 42%, rgba(22, 46, 25, 0.08) 100%),
+    url("/tv/hero-landscape.webp");
+  background-size: cover;
+  background-position: center;
+}
+
+.tv-header {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 24px 6.4%;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.17);
+}
+.tv-wordmark { display: inline-flex; flex: none; width: 210px; }
+.tv-wordmark img { width: 100%; height: auto; display: block; }
+
+.tv-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 34px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.tv .tv-nav a, .tv .tv-account a { color: #fff; }
+.tv .tv-nav a:hover, .tv .tv-account a:hover { opacity: 0.75; }
+.tv-account {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #fff;
+}
+.tv .tv-nav-book {
+  flex: none;
+  padding: 13px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 2px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.2s;
+}
+.tv .tv-nav-book:hover { background: rgba(255, 255, 255, 0.12); }
+
+.tv .tv-menu-btn {
+  display: none;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: #fff;
+}
+.tv .tv-menu-btn:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+
+.tv-mobile-nav {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 8px 6.4% 20px;
+  background: #183c2d;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+}
+.tv-mobile-nav.open { display: flex; }
+.tv .tv-mobile-nav a,
+.tv .tv-mobile-nav .tv-linkbtn {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 500;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  text-align: left;
+  width: 100%;
+}
+.tv-mobile-sep { height: 10px; }
+
+.tv-hero-content {
+  position: relative;
+  z-index: 2;
+  max-width: 850px;
+  margin: auto 6.4%;
+  padding: 65px 0 95px;
+}
+.tv-eyebrow {
+  margin: 0 0 18px;
+  font-family: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+.tv-hero .tv-eyebrow { color: #e4cf9c; }
+.tv-eyebrow-gold { color: var(--tv-gold-ink); }
+.tv-eyebrow-champagne { color: #d9c79a; }
+
+.tv-hero h1 {
+  margin: 0 0 28px;
+  color: #fff;
+  font-size: clamp(3.3rem, 6.4vw, 7.2rem);
+  line-height: 0.99;
+  letter-spacing: -0.055em;
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.25);
+}
+.tv-hero h1 em { font-style: italic; font-weight: 400; color: #e4cf9c; }
+.tv-lead {
+  max-width: 560px;
+  margin: 0 0 30px;
+  font-size: 19px;
+  line-height: 1.65;
+  color: #f3f0e8;
+}
+.tv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+/* ---- Sections ---------------------------------------------------- */
+.tv-section {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 82px 5%;
+}
+.tv-intro { margin-bottom: 36px; text-align: center; }
+.tv-intro h2, .tv-course-heading h2 {
+  margin: 0 0 15px;
+  font-size: clamp(2.4rem, 4.7vw, 4.6rem);
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+}
+.tv-intro p:not(.tv-eyebrow) {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.6;
+  color: #45554b;
+}
+
+.tv-replay { max-width: 960px; margin: 0 auto; }
+.tv-video-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #17251c;
+}
+.tv-video-frame video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.tv-video-label {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  background: rgba(16, 26, 22, 0.8);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.tv-video-label i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff5722;
+}
+.tv-video-empty {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  color: #e4e8dc;
+}
+.tv-video-empty p { margin: 0; font-family: var(--display); font-size: 1.4rem; }
+.tv .tv-video-empty a { color: #e4cf9c; text-decoration: underline; }
+.tv-video-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  font-size: 13px;
+  color: #46574d;
+}
+.tv-shimmer {
+  background: linear-gradient(90deg, #e6e1cf 25%, #f2eee1 50%, #e6e1cf 75%);
+  background-size: 300% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+.tv-video-frame .tv-shimmer { width: 100%; height: 100%; }
+
+.tv-process {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 25px;
+  margin-top: 50px;
+}
+.tv-process article {
+  padding: 21px 12px 0 0;
+  border-top: 1px solid rgba(24, 58, 41, 0.3);
+}
+.tv-icon { display: block; line-height: 1; color: #a98a4c; }
+.tv-process h3 { margin: 14px 0 8px; font-size: 27px; }
+.tv-process p { margin: 0; font-size: 16px; line-height: 1.55; color: #3d4e44; }
+.tv-more { margin: 28px 0 0; text-align: center; font-size: 15px; color: #46574d; }
+.tv .tv-more a { color: #183a29; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+
+/* ---- The ace ----------------------------------------------------- */
+.tv-ace {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  align-items: center;
+  gap: 5vw;
+  min-height: 390px;
+  padding: 65px 10%;
+  overflow: hidden;
+  background: #183b2b;
+  color: #fff;
+}
+.tv-ace h2 {
+  margin: 0 0 18px;
+  color: #fff;
+  font-size: clamp(3.6rem, 6.5vw, 7rem);
+  line-height: 0.94;
+  letter-spacing: -0.045em;
+}
+.tv-ace h2 em { font-style: italic; color: #e6cd92; }
+.tv-ace .tv-ace-copy > p:not(.tv-eyebrow):not(.tv-fine) {
+  max-width: 480px;
+  margin: 0 0 26px;
+  font-size: 18px;
+  line-height: 1.65;
+  color: #d7e0d7;
+}
+.tv .tv-textlink {
+  color: #e6cd92;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.tv-fine { margin: 20px 0 0; font-size: 13px; color: #b9c8bc; }
+.tv-ace-visual {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 300px;
+  height: 300px;
+  justify-self: center;
+  color: #e5ce8a;
+  border: 1px solid rgba(229, 206, 138, 0.37);
+  border-radius: 50% 50% 49% 49%;
+  outline: 1px solid rgba(229, 206, 138, 0.22);
+  outline-offset: 10px;
+}
+.tv-ace-visual span {
+  margin-top: 19px;
+  font-size: 13px;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+}
+
+/* ---- Courses ----------------------------------------------------- */
+.tv-course-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 30px;
+}
+.tv-course-heading h2 { margin-bottom: 0; }
+.tv-course-heading > p {
+  max-width: 310px;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.6;
+  color: #45554b;
+}
+.tv-course-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 22px;
+}
+.tv-course-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 26px;
+  padding: 30px 30px 28px;
+  border: 1px solid rgba(100, 118, 98, 0.4);
+  border-top: 3px solid #c4a570;
+  background: #fbf9f3;
+}
+.tv-course-skel { min-height: 190px; }
+.tv-course-copy .tv-eyebrow { margin-bottom: 10px; font-size: 12px; }
+.tv-course-copy h3 {
+  margin: 0 0 6px;
+  font-size: 32px;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+}
+.tv-course-sub { margin: 0; color: #566659; }
+.tv-course-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tv-course-action strong { font-size: 30px; font-weight: 700; }
+.tv-course-action small { font-size: 13px; font-weight: 400; opacity: 0.65; }
+.tv-empty { font-size: 17px; color: #45554b; }
+.tv .tv-empty a { color: #183a29; text-decoration: underline; }
+
+/* ---- Footer (home + every public page) ----------------------------- */
+.tv-footer {
+  margin-top: 40px;
+  padding: 32px 0 8px;
+  border-top: 1px solid rgba(138, 155, 140, 0.45);
+  color: #3d4e44;
+  font-size: 14px;
+}
+.tv > .tv-footer { margin-top: 0; padding: 36px 6.4% 28px; }
+.tv-footer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.tv-footer-logo { display: inline-flex; width: 170px; flex: none; }
+.tv-footer-logo img { width: 100%; height: auto; display: block; }
+.tv-footer a { color: #183a29; }
+.tv-footer-up { text-decoration: underline; text-underline-offset: 4px; }
+.tv-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-top: 22px;
+}
+.tv-footer-links a { padding: 4px 0; }
+.tv-footer-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.tv-footer-fine { margin-top: 16px; font-size: 13px; color: #566659; }
+
+/* ---- Tablet ------------------------------------------------------ */
+@media (max-width: 1050px) {
+  .tv-hero { min-height: 620px; }
+  .tv-nav { gap: 22px; }
+  .tv-account { gap: 14px; }
+}
+
+/* ---- Phone: header collapses to the logo and a menu button ---------- */
+@media (max-width: 900px) {
+  .tv-nav, .tv-account, .tv .tv-nav-book { display: none; }
+  .tv .tv-menu-btn { display: inline-flex; margin-left: auto; }
+  .tv-header { padding: 16px 5%; gap: 12px; }
+  .tv-wordmark { width: 134px; }
+}
+
+@media (max-width: 760px) {
+  .tv-hero {
+    min-height: 600px;
+    background-image:
+      linear-gradient(180deg, rgba(11, 39, 27, 0.55) 0%, rgba(11, 39, 27, 0.78) 55%, rgba(11, 39, 27, 0.9) 100%),
+      url("/tv/hero-landscape-960.webp");
+    background-position: 58% center;
+  }
+  .tv-hero-content { margin: auto 6%; padding: 44px 0 56px; }
+  .tv-hero h1 { font-size: clamp(3.1rem, 13vw, 4.6rem); }
+  .tv-lead { font-size: 17px; line-height: 1.55; }
+  .tv-actions { flex-direction: column; align-items: stretch; }
+  .tv .tv-btn { width: 100%; }
+  .tv-section { padding: 52px 6%; }
+  .tv-intro { margin-bottom: 26px; }
+  .tv-intro h2, .tv-course-heading h2 { font-size: 2.65rem; }
+  .tv-video-meta { flex-direction: column; gap: 2px; font-size: 12px; }
+  .tv-process { grid-template-columns: 1fr; gap: 20px; margin-top: 30px; }
+  .tv-process article { padding: 17px 0 0; }
+  .tv-process h3 { font-size: 24px; }
+  .tv-ace { grid-template-columns: 1fr; padding: 48px 6%; gap: 32px; }
+  .tv-ace h2 { font-size: clamp(3.6rem, 17vw, 5rem); }
+  .tv-ace-visual { height: 170px; max-width: 170px; justify-self: center; margin: 6px 0 10px; }
+  .tv-ace-visual svg { transform: scale(0.62); }
+  .tv-course-heading { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .tv-course-heading > p { max-width: none; font-size: 16px; }
+  .tv-course-card { padding: 24px 22px; }
+  .tv-course-action { flex-direction: column; align-items: stretch; }
+  .tv-course-action strong { font-size: 26px; }
+  .tv-footer-top { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .tv-footer-logo { width: 134px; }
+  .tv > .tv-footer { padding: 30px 6% 24px; }
+}
+
+/* ---- Shared pages under the new tokens --------------------------------
+   Register's lead block was written for a dark slab (white text); it now
+   sits on ivory, so give it ink. */
+html[data-design="teevision"] .hero .small { color: var(--ink-soft) !important; }
+html[data-design="teevision"] .hero .small a { color: var(--primary) !important; }
+/* Header actions never wrap to two lines on a phone. */
+html[data-design="teevision"] .brand .btn,
+html[data-design="teevision"] .brand .ghost,
+html[data-design="teevision"] .brand .tag { white-space: nowrap; }
+@media (max-width: 430px) {
+  html[data-design="teevision"] .brand .tag { display: none; }
+}

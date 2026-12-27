@@ -4,6 +4,7 @@ import GolferMenu from "./GolferMenu.jsx";
 import useAuth from "../hooks/useAuth.js";
 import useSiteTheme from "../hooks/useSiteTheme.js";
 import { logoUrl } from "../theme.js";
+import useTeevision, { asset } from "../design.js";
 
 // The logo comes in one colourway per direction (blue/cyan, sunset red,
 // green/lime), and the site wears whichever an admin picked in /admin —
@@ -16,6 +17,9 @@ import { logoUrl } from "../theme.js";
 export function Brand({ subtitle, hideAccount }) {
   const { user, logout } = useAuth();
   const theme = useSiteTheme();
+  // Forest & Gold: the serif TeeVision wordmark (forest lettering, for
+  // the light ground every page except the home hero sits on).
+  const tv = useTeevision();
   return (
     <>
     <div className="brand" style={{ justifyContent: "space-between", width: "100%" }}>
@@ -25,11 +29,21 @@ export function Brand({ subtitle, hideAccount }) {
         to="/"
         style={{ display: "flex", alignItems: "center", gap: 14, textDecoration: "none", color: "inherit" }}
       >
-        <img
-          src={logoUrl(theme.direction)}
-          alt="TeeVision"
-          style={{ height: 62, width: "auto", display: "block" }}
-        />
+        {tv ? (
+          <img
+            src={asset("tv/teevision-wordmark.png")}
+            alt="TeeVision"
+            className="tv-logo"
+            width="1200"
+            height="348"
+          />
+        ) : (
+          <img
+            src={logoUrl(theme.direction)}
+            alt="TeeVision"
+            style={{ height: 62, width: "auto", display: "block" }}
+          />
+        )}
         {subtitle && <div className="tag">{subtitle}</div>}
       </Link>
       </div>

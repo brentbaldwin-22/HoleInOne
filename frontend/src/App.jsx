@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { Route, Routes, Link, useLocation } from "react-router-dom";
+import { applyDesign, teevisionOn } from "./design.js";
 import Register from "./pages/Register.jsx";
 import Confirmation from "./pages/Confirmation.jsx";
 import Gallery from "./pages/Gallery.jsx";
@@ -44,6 +46,8 @@ import AdminClaims from "./pages/AdminClaims.jsx";
 
 function ConditionalFooter() {
   const { pathname } = useLocation();
+  // The redesigned home page carries its own footer inside the page.
+  if (pathname === "/" && teevisionOn(pathname)) return null;
   // No footer on the in-page registration / camera flows or admin pages.
   if (pathname.startsWith("/admin")) return null;
   if (pathname.startsWith("/operator")) return null;
@@ -58,6 +62,10 @@ function ConditionalFooter() {
 }
 
 export default function App() {
+  // Keep <html data-design> in step with the route: staff pages are
+  // never restyled by the redesign.
+  const { pathname } = useLocation();
+  useEffect(() => { applyDesign(pathname); }, [pathname]);
   return (
     <>
       <Routes>
