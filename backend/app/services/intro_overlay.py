@@ -940,25 +940,21 @@ REPLAY_BANNER_HOLD_SEC = 1.8
 
 
 def render_replay_banner() -> "Image.Image | None":
-    """'INSTANT REPLAY / GREEN VIEW' plate shown across the cut to the replay."""
+    """'INSTANT REPLAY' plate shown across the cut to the replay."""
     if not HAS_PIL:
         return None
     big = _find_font(FONT_CANDIDATES_BOLD, 40)
-    small = _find_font(FONT_CANDIDATES_BOLD, 16)
-    t1, t2 = "INSTANT REPLAY", "GREEN VIEW"
-    w1, w2 = _measure(t1, big), _measure(t2, small)
-    pad_x, pad_y, gap = 30, 16, 6
-    w = max(w1, w2) + 2 * pad_x
+    t1 = "INSTANT REPLAY"
+    w1 = _measure(t1, big)
+    pad_x, pad_y = 30, 16
+    w = w1 + 2 * pad_x
     h1 = getattr(big, "size", 40)
-    h2 = getattr(small, "size", 16)
-    h = pad_y * 2 + h1 + gap + h2
+    h = pad_y * 2 + h1
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rectangle((0, 0, w, h), fill=PANEL_BOTTOM_BLUE)
     d.rectangle((0, 0, 8, h), fill=BRAND_GREEN)
     d.text(((w - w1) // 2 + 4, pad_y), t1, fill=TEXT_PRIMARY, font=big)
-    d.text(((w - w2) // 2 + 4, pad_y + h1 + gap), t2, fill=BRAND_GREEN,
-           font=small)
     return img
 
 
