@@ -31,7 +31,7 @@ _LOGO_CID = "teevision-logo"
 # text-only with no logo and only an INFO line to say so.
 # Shared with intro_overlay, which had its own list and a different
 # answer -- see services/branding.py.
-from .branding import LOGO_CANDIDATES as _LOGO_CANDIDATES  # noqa: E402
+from .branding import EMAIL_LOGO_CANDIDATES as _LOGO_CANDIDATES  # noqa: E402
 _LOGO_WIDTH_PX = 280          # 2x the 140px display width, for retina
 
 # The footer as TEXT, for the plain-text alternative.

@@ -63,6 +63,26 @@ def logo_path() -> Path | None:
     return None
 
 
+# The wordmark for the EMAIL FOOTER: the same Forest & Gold wordmark,
+# but FLATTENED ONTO AN OPAQUE LINEN PLATE rather than left transparent.
+#
+# That plate is the whole point. The wordmark is dark green on nothing,
+# which reads on a white page and all but vanishes in a mail client's
+# dark mode -- Outlook composites a transparent PNG straight onto its
+# near-black body, so the reader gets an empty gap where the sign-off
+# should be. Flattening onto linen makes the footer independent of
+# whatever background the client picks. Clips keep the transparent file
+# below, because they are composited onto video and a plate would show
+# as a box.
+#
+# Falls back to LOGO_CANDIDATES, so a build missing the new file signs
+# off with the old lockup rather than with nothing.
+EMAIL_LOGO_CANDIDATES: tuple[Path, ...] = (
+    _REPO_ROOT / "frontend" / "dist" / "tv" / "teevision-email-logo.png",
+    _REPO_ROOT / "frontend" / "public" / "tv" / "teevision-email-logo.png",
+) + LOGO_CANDIDATES
+
+
 # The wordmark stamped on produced clips (the Forest & Gold TeeVision
 # wordmark, dark green on a transparent ground). Emails keep using
 # LOGO_CANDIDATES above. Same `dist` before `public` rule.

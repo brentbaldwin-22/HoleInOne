@@ -83,7 +83,23 @@ if main.exists():
           (band.max(2) < 70).sum() > 2000,
           f"{int((band.max(2) < 70).sum())} px")
 
-print("\n5. the old name is gone from the asset tree")
+print("\n5. the email footer logo is opaque, so dark mode cannot eat it")
+# A mail client in dark mode composites a transparent PNG onto its own
+# near-black body, and the wordmark is dark green. If this file ever
+# goes back to RGBA the footer silently disappears for every reader on
+# dark mode -- no error, just a gap where the sign-off was.
+mail = PUB / "tv" / "teevision-email-logo.png"
+check("teevision-email-logo.png exists", mail.exists())
+if mail.exists():
+    im = Image.open(mail)
+    check("it has no alpha channel", im.mode == "RGB", im.mode)
+    a = np.asarray(im.convert("RGB")).astype(int)
+    check("its plate is the brand linen, not black",
+          a[2, 2].min() > 200, f"rgb{tuple(a[2, 2])}")
+    check("the wordmark is dark against it",
+          (a.max(2) < 90).sum() > 2000, f"{int((a.max(2) < 90).sum())} px")
+
+print("\n6. the old name is gone from the asset tree")
 check("no golfreelz-logo.png remains",
       not (PUB / "golfreelz-logo.png").exists())
 check("nothing still points at it",
