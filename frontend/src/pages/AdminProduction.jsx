@@ -6314,7 +6314,6 @@ export function ClickToPlotModal({
               from it — so it belongs beside the impact frame, which
               is the other number this screen exists to set. */}
           <PlotField
-            hide={cam === "green"}
             label="Flight time" icon="⏱"
             value={`${(flightParts ? flightParts.total : flightUsed).toFixed(2)}s`}
             accent={flightParts ? "#3ee37a" : undefined}
@@ -6460,7 +6459,6 @@ export function ClickToPlotModal({
           </PlotField>
 
           <PlotField
-            hide={cam === "tee"}
             label="Tee↔green sync" icon="⇄"
             info={"How far apart the two cameras' clocks are, which is "
                   + "what lets a tee frame and a green frame be talked "
