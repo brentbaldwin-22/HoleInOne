@@ -5188,6 +5188,238 @@ export function ClickToPlotModal({
   const firstTrackF = (swing.ball_track_frames || [])
     .filter((r) => r.found && r.x != null && r.y != null)
     .reduce((m, r) => (m == null || r.frame < m ? r.frame : m), null);
+  // Flight time and tee↔green sync sit on the picture itself, on every view.
+  const flightField = (
+          <PlotField
+            label="Flight time" icon="⏱"
+            value={`${(flightParts ? flightParts.total : flightUsed).toFixed(2)}s`}
+            accent={flightParts ? "#3ee37a" : undefined}
+            info={"How long the ball was in the air. When it is counted "
+                  + "off the two chains there is nothing here to nudge: "
+                  + "drawing or redrawing the flight arc does not change "
+                  + "it, because the arc is a picture of the gap and not "
+                  + "a measurement of it. It paces the arc, it is sent "
+                  + "with the produce, and the cut to the green is "
+                  + "reckoned from it."
+                  + (!flightParts && !arcFlightFrom && arcSec == null
+                    ? " Nothing has measured this shot, so the figure shown "
+                      + "is the default. Plot an ascent and a descent chain "
+                      + "and it is measured instead of guessed."
+                    : "")}
+            hint={flightParts
+              ? "counted off the two chains"
+              : (arcFlightFrom === "you"
+                ? "Set here. The arc is paced by it, and the clip cuts "
+                  + "to the green 1.5s before the ball lands."
+                : (arcFlightFrom
+                  ? `From ${arcFlightFrom}.`
+                  : (arcSec == null
+                    ? null
+                    : "Measured for this swing.")))}
+          >
+            {/* ── NOTHING TO ADJUST WHEN NOTHING IS GUESSED ────────
+                Two chains and an impact frame leave exactly one
+                unwatched stretch, and the delta measures that. Offering
+                ± a quarter second against a counted number invites an
+                operator to overwrite a measurement with an impression,
+                and the drawn arc cannot reach it either. */}
+            {/* ── THE DERIVATION, ON REQUEST ────────────────────────
+                Six lines of where the number came from, every swing,
+                every time. It is worth having when a flight time looks
+                wrong and is noise on the hundred that do not -- so it
+                folds away like the explanations do. `<details>` rather
+                than the field's ⓘ because this is about THIS swing and
+                that is about the feature, and running them together
+                would mean asking "what is flight time" to find out how
+                this one was counted. */}
+            {flightParts ? (
+              <details className="tiny muted" style={{ lineHeight: 1.6 }}>
+                <summary style={{ cursor: "pointer", opacity: 0.75 }}>
+                  how this was counted
+                </summary>
+                <div>
+                  ascent <b>{flightParts.ascent.toFixed(2)}s</b>
+                  {" + "}between <b>{flightParts.between.toFixed(2)}s</b>
+                  {" + "}descent <b>{flightParts.descent.toFixed(2)}s</b>
+                </div>
+                <div>
+                  f{impactFrame}→f{lastAscentFrame} on the tee,
+                  {" "}f{firstDescentFrame}→f{lastDescentFrame} on the green
+                </div>
+                <div>
+                  the gap between them crossed with {flightParts.deltaFrom}
+                </div>
+                {/* ── THE TWO INSTANTS, AS TIMES ────────────────────
+                    The difference is only as good as the two moments
+                    it is taken between, and neither was on screen.
+                    Both cameras stamp their first frame, so these are
+                    real clock times and an operator can tell at a
+                    glance whether they are minutes apart. */}
+                {(() => {
+                  const _a = clockAt(row.tee_recording_started_at,
+                                     flightParts.lastAscentWall);
+                  const _b = clockAt(row.green_recording_started_at,
+                                     flightParts.firstDescentWall);
+                  return _a && _b ? (
+                    <div>
+                      tee last has it at <b>{_a}</b>, green first sees it
+                      {" "}at <b>{_b}</b>
+                    </div>
+                  ) : null;
+                })()}
+                {/* WHAT THE RING NEVER WROTE, where it moved either
+                    instant. A frame's position in its file is the
+                    moment it happened only while nothing was dropped,
+                    and this is the correction being applied -- said
+                    out loud, because it is the difference between a
+                    counted flight and a wrong one. */}
+                {(Math.abs(flightParts.missedTee) >= 0.05
+                  || Math.abs(flightParts.missedGreen) >= 0.05) && (
+                  <div>
+                    including {flightParts.missedTee.toFixed(2)}s of tee
+                    {" "}and {flightParts.missedGreen.toFixed(2)}s of green
+                    {" "}the ring never wrote before those frames
+                  </div>
+                )}
+                {greenCutSec != null && (
+                  <div>
+                    cut to green at <b>{greenCutSec.toFixed(2)}s</b> —
+                    {" "}{GREEN_CUT_LEAD_SEC.toFixed(2)}s before f
+                    {firstDescentFrame}, where the green first sees it
+                  </div>
+                )}
+                {flightImpossible != null && (
+                  <div className="err-text" style={{ marginTop: 4 }}>
+                    <b>That is not a golf shot.</b> Nothing hangs for
+                    {" "}{flightParts.total.toFixed(2)}s, so one of the
+                    three numbers behind it is wrong — and the ascent is
+                    not one of them: it cancels out, so where the tee
+                    chain ends cannot move this total at all. What sets
+                    it is that the green first sees the ball
+                    {" "}<b>{flightImpossible.toFixed(2)}s</b> after the
+                    strike: f{firstDescentFrame} on the green against
+                    {" "}f{impactFrame} on the tee, with
+                    {" "}{Number(flightDelta).toFixed(2)}s between the
+                    cameras from {flightParts.deltaFrom}. Usually the
+                    descent is plotted on the ball at REST rather than
+                    arriving, or the two cameras' clocks are further
+                    apart than the stamps say — marking the strike on
+                    the green view settles which.
+                  </div>
+                )}
+              </details>
+            ) : (
+            <div style={{ display: "flex", gap: 6, alignItems: "center",
+                          justifyContent: "space-between" }}>
+              <button type="button" className="ghost small"
+                      style={{ width: "auto", padding: "0 10px" }}
+                      title="A quarter of a second less in the air — a lower, flatter shot."
+                      onClick={() => {
+                        const v = Math.max(1, flightUsed - 0.25);
+                        setArcFlight(v); setArcFlightFrom("you");
+                      }}>− 0.25s</button>
+              <span className="tiny muted">
+                cut to green at{" "}
+                {(greenCutSec != null
+                  ? greenCutSec
+                  : Math.max(0, flightUsed - 1.5)).toFixed(2)}s
+              </span>
+              <button type="button" className="ghost small"
+                      style={{ width: "auto", padding: "0 10px" }}
+                      title="A quarter of a second more in the air."
+                      onClick={() => {
+                        const v = Math.min(12, flightUsed + 0.25);
+                        setArcFlight(v); setArcFlightFrom("you");
+                      }}>+ 0.25s</button>
+            </div>
+            )}
+          </PlotField>
+  );
+  const syncField = (
+          <PlotField
+            label="Tee↔green sync" icon="⇄"
+            info={"How far apart the two cameras' clocks are, which is "
+                  + "what lets a tee frame and a green frame be talked "
+                  + "about as the same moment. Taken from the clips' own "
+                  + "stamps when it can be; marking the STRIKE on the "
+                  + "green — the same instant as the tee impact, not the "
+                  + "arrival — measures it directly."
+                  + (measuredDelta == null && greenImpactFrame == null
+                    ? ` Currently from the cameras' clocks (${
+                      rawDelta?.source || "?"})`
+                      + (rawDelta?.err != null
+                        ? `, good to ±${rawDelta.err.toFixed(2)}s.` : ".")
+                    : "")}
+            accent={measuredDelta == null ? undefined
+              : (measuredFlight != null && measuredFlight <= 0)
+                ? "#f87171" : "#3ee37a"}
+            value={measuredDelta != null
+              ? `${measuredDelta >= 0 ? "+" : ""}${measuredDelta.toFixed(2)}s`
+              : (rawDelta?.sec != null
+                ? `${rawDelta.sec >= 0 ? "+" : ""}${Number(rawDelta.sec).toFixed(2)}s`
+                : null)}
+            hint={measuredDelta != null
+              ? (measuredFlight != null
+                // A GAP OF ZERO OR LESS CANNOT HAVE HAPPENED, and
+                // printing it as a plain number reads like a result.
+                // measuredFlight is now first-descent minus
+                // last-ascent across the sync delta, so <= 0 means the
+                // green camera has the ball before the tee loses it --
+                // which usually means the green impact mark is on the
+                // arrival rather than the strike, and leaves everything
+                // derived from the delta quietly meaningless. Upload
+                // 909 showed the same symptom under the old
+                // impact->landing formula.
+                ? (measuredFlight <= 0
+                  ? `IMPOSSIBLE: the unseen gap works out to ${
+                    measuredFlight.toFixed(2)}s — the green picks the `
+                    + `ball up before the tee loses it. Check the green `
+                    + `impact mark is the STRIKE, not the arrival.`
+                  : `measured here — the tracer has ${
+                    measuredFlight.toFixed(2)}s to cross, tee f${
+                    lastAscentFrame} to green f${firstDescentFrame}`)
+                : "measured here from the two impact marks")
+              : (greenImpactFrame != null
+                ? `the strike is marked at green f${greenImpactFrame} — `
+                  + "set the tee impact too and these two measure the offset"
+                : ((rawDelta?.err != null
+                    ? ``
+                      // THE REASSURANCE IS THE NOISE. "Accurate enough
+                      // to leave this empty" is three lines telling the
+                      // operator to do nothing, on the common case, every
+                      // time. The warning stays, because that one asks
+                      // for something.
+                      + (rawDelta.err > 0.25
+                        ? "Too loose to pace a flight — mark the strike "
+                          + "on the green view to measure it instead."
+                        : "")
+                    : "")))}
+          >
+            <button type="button" className="ghost small"
+                    style={{ width: "100%" }}
+                    disabled={greenCurrent == null}
+                    onClick={() => {
+                      setGreenImpactFrame(greenCurrent);
+                      if (cam === "raw") setGreenViewFrame(greenCurrent);
+                    }}
+                    title="Step the GREEN view to the moment the club meets the ball — the swing is visible from there too — then press this. NOT where the ball lands: this is the same instant as the tee impact, seen from the other camera, and the two marks measure the offset between the clips. A mark on the arrival is a whole flight late and makes every number derived from the offset wrong.">
+              the strike, on the green{greenCurrent != null
+                ? ` (f${greenCurrent})` : ""}
+              {cam === "raw" && greenCurrent == null ? " — pause first" : ""}
+            </button>
+            {greenImpactFrame != null && (
+              <button type="button" className="btn ghost danger small"
+                      style={{ width: "100%", marginTop: 3 }}
+                      title={"Forget this mark and go back to the offset "
+                             + "measured from the cameras' own start "
+                             + "stamps."}
+                      onClick={() => setGreenImpactFrame(null)}>
+                ✕ clear ({`f${greenImpactFrame}`})
+              </button>
+            )}
+          </PlotField>
+  );
+
   return (
     <div
       role="dialog"
@@ -5574,7 +5806,7 @@ export function ClickToPlotModal({
           alignItems: "stretch", gap: 10,
         }}>
         <div style={{
-          flex: 1, minWidth: 0, minHeight: 0, display: "flex",
+          flex: 1, minWidth: 0, position: "relative", minHeight: 0, display: "flex",
           alignItems: "stretch", justifyContent: "center",
         }}>
           {cam === "raw" ? (
@@ -6117,6 +6349,19 @@ export function ClickToPlotModal({
               wizard) to populate them.
             </div>
           )}
+          {/* On the picture: flight time top-left, camera sync bottom-left. */}
+          <div style={{ position: "absolute", top: 8, left: 8, zIndex: 5,
+                        width: 230, maxHeight: "45%", overflowY: "auto",
+                        background: "var(--paper, #fff)", borderRadius: 8,
+                        boxShadow: "0 2px 10px rgba(0,0,0,0.35)" }}>
+            {flightField}
+          </div>
+          <div style={{ position: "absolute", bottom: 8, left: 8, zIndex: 5,
+                        width: 230, maxHeight: "45%", overflowY: "auto",
+                        background: "var(--paper, #fff)", borderRadius: 8,
+                        boxShadow: "0 2px 10px rgba(0,0,0,0.35)" }}>
+            {syncField}
+          </div>
         </div>
 
         {/* WHAT THIS SWING IS, down the right. The edit wizard's field
@@ -6302,244 +6547,7 @@ export function ClickToPlotModal({
             )}
           </PlotField>
 
-          {/* ── HOW LONG THE BALL IS IN THE AIR ──────────────────
-              IT WAS ONLY HERE WHILE AN ARC EXISTED, which meant it
-              vanished the moment the wizard was reopened: the arc's
-              points are saved with the swing and its handles are not,
-              so a clip came back with three hundred plotted frames
-              and no way to change how long they take.
 
-              IT IS NOT AN ARC SETTING. It paces the arc, it is sent
-              with the produce, and the cut to the green is reckoned
-              from it — so it belongs beside the impact frame, which
-              is the other number this screen exists to set. */}
-          <PlotField
-            label="Flight time" icon="⏱"
-            value={`${(flightParts ? flightParts.total : flightUsed).toFixed(2)}s`}
-            accent={flightParts ? "#3ee37a" : undefined}
-            info={"How long the ball was in the air. When it is counted "
-                  + "off the two chains there is nothing here to nudge: "
-                  + "drawing or redrawing the flight arc does not change "
-                  + "it, because the arc is a picture of the gap and not "
-                  + "a measurement of it. It paces the arc, it is sent "
-                  + "with the produce, and the cut to the green is "
-                  + "reckoned from it."
-                  + (!flightParts && !arcFlightFrom && arcSec == null
-                    ? " Nothing has measured this shot, so the figure shown "
-                      + "is the default. Plot an ascent and a descent chain "
-                      + "and it is measured instead of guessed."
-                    : "")}
-            hint={flightParts
-              ? "counted off the two chains"
-              : (arcFlightFrom === "you"
-                ? "Set here. The arc is paced by it, and the clip cuts "
-                  + "to the green 1.5s before the ball lands."
-                : (arcFlightFrom
-                  ? `From ${arcFlightFrom}.`
-                  : (arcSec == null
-                    ? null
-                    : "Measured for this swing.")))}
-          >
-            {/* ── NOTHING TO ADJUST WHEN NOTHING IS GUESSED ────────
-                Two chains and an impact frame leave exactly one
-                unwatched stretch, and the delta measures that. Offering
-                ± a quarter second against a counted number invites an
-                operator to overwrite a measurement with an impression,
-                and the drawn arc cannot reach it either. */}
-            {/* ── THE DERIVATION, ON REQUEST ────────────────────────
-                Six lines of where the number came from, every swing,
-                every time. It is worth having when a flight time looks
-                wrong and is noise on the hundred that do not -- so it
-                folds away like the explanations do. `<details>` rather
-                than the field's ⓘ because this is about THIS swing and
-                that is about the feature, and running them together
-                would mean asking "what is flight time" to find out how
-                this one was counted. */}
-            {flightParts ? (
-              <details className="tiny muted" style={{ lineHeight: 1.6 }}>
-                <summary style={{ cursor: "pointer", opacity: 0.75 }}>
-                  how this was counted
-                </summary>
-                <div>
-                  ascent <b>{flightParts.ascent.toFixed(2)}s</b>
-                  {" + "}between <b>{flightParts.between.toFixed(2)}s</b>
-                  {" + "}descent <b>{flightParts.descent.toFixed(2)}s</b>
-                </div>
-                <div>
-                  f{impactFrame}→f{lastAscentFrame} on the tee,
-                  {" "}f{firstDescentFrame}→f{lastDescentFrame} on the green
-                </div>
-                <div>
-                  the gap between them crossed with {flightParts.deltaFrom}
-                </div>
-                {/* ── THE TWO INSTANTS, AS TIMES ────────────────────
-                    The difference is only as good as the two moments
-                    it is taken between, and neither was on screen.
-                    Both cameras stamp their first frame, so these are
-                    real clock times and an operator can tell at a
-                    glance whether they are minutes apart. */}
-                {(() => {
-                  const _a = clockAt(row.tee_recording_started_at,
-                                     flightParts.lastAscentWall);
-                  const _b = clockAt(row.green_recording_started_at,
-                                     flightParts.firstDescentWall);
-                  return _a && _b ? (
-                    <div>
-                      tee last has it at <b>{_a}</b>, green first sees it
-                      {" "}at <b>{_b}</b>
-                    </div>
-                  ) : null;
-                })()}
-                {/* WHAT THE RING NEVER WROTE, where it moved either
-                    instant. A frame's position in its file is the
-                    moment it happened only while nothing was dropped,
-                    and this is the correction being applied -- said
-                    out loud, because it is the difference between a
-                    counted flight and a wrong one. */}
-                {(Math.abs(flightParts.missedTee) >= 0.05
-                  || Math.abs(flightParts.missedGreen) >= 0.05) && (
-                  <div>
-                    including {flightParts.missedTee.toFixed(2)}s of tee
-                    {" "}and {flightParts.missedGreen.toFixed(2)}s of green
-                    {" "}the ring never wrote before those frames
-                  </div>
-                )}
-                {greenCutSec != null && (
-                  <div>
-                    cut to green at <b>{greenCutSec.toFixed(2)}s</b> —
-                    {" "}{GREEN_CUT_LEAD_SEC.toFixed(2)}s before f
-                    {firstDescentFrame}, where the green first sees it
-                  </div>
-                )}
-                {flightImpossible != null && (
-                  <div className="err-text" style={{ marginTop: 4 }}>
-                    <b>That is not a golf shot.</b> Nothing hangs for
-                    {" "}{flightParts.total.toFixed(2)}s, so one of the
-                    three numbers behind it is wrong — and the ascent is
-                    not one of them: it cancels out, so where the tee
-                    chain ends cannot move this total at all. What sets
-                    it is that the green first sees the ball
-                    {" "}<b>{flightImpossible.toFixed(2)}s</b> after the
-                    strike: f{firstDescentFrame} on the green against
-                    {" "}f{impactFrame} on the tee, with
-                    {" "}{Number(flightDelta).toFixed(2)}s between the
-                    cameras from {flightParts.deltaFrom}. Usually the
-                    descent is plotted on the ball at REST rather than
-                    arriving, or the two cameras' clocks are further
-                    apart than the stamps say — marking the strike on
-                    the green view settles which.
-                  </div>
-                )}
-              </details>
-            ) : (
-            <div style={{ display: "flex", gap: 6, alignItems: "center",
-                          justifyContent: "space-between" }}>
-              <button type="button" className="ghost small"
-                      style={{ width: "auto", padding: "0 10px" }}
-                      title="A quarter of a second less in the air — a lower, flatter shot."
-                      onClick={() => {
-                        const v = Math.max(1, flightUsed - 0.25);
-                        setArcFlight(v); setArcFlightFrom("you");
-                      }}>− 0.25s</button>
-              <span className="tiny muted">
-                cut to green at{" "}
-                {(greenCutSec != null
-                  ? greenCutSec
-                  : Math.max(0, flightUsed - 1.5)).toFixed(2)}s
-              </span>
-              <button type="button" className="ghost small"
-                      style={{ width: "auto", padding: "0 10px" }}
-                      title="A quarter of a second more in the air."
-                      onClick={() => {
-                        const v = Math.min(12, flightUsed + 0.25);
-                        setArcFlight(v); setArcFlightFrom("you");
-                      }}>+ 0.25s</button>
-            </div>
-            )}
-          </PlotField>
-
-          <PlotField
-            label="Tee↔green sync" icon="⇄"
-            info={"How far apart the two cameras' clocks are, which is "
-                  + "what lets a tee frame and a green frame be talked "
-                  + "about as the same moment. Taken from the clips' own "
-                  + "stamps when it can be; marking the STRIKE on the "
-                  + "green — the same instant as the tee impact, not the "
-                  + "arrival — measures it directly."
-                  + (measuredDelta == null && greenImpactFrame == null
-                    ? ` Currently from the cameras' clocks (${
-                      rawDelta?.source || "?"})`
-                      + (rawDelta?.err != null
-                        ? `, good to ±${rawDelta.err.toFixed(2)}s.` : ".")
-                    : "")}
-            accent={measuredDelta == null ? undefined
-              : (measuredFlight != null && measuredFlight <= 0)
-                ? "#f87171" : "#3ee37a"}
-            value={measuredDelta != null
-              ? `${measuredDelta >= 0 ? "+" : ""}${measuredDelta.toFixed(2)}s`
-              : (rawDelta?.sec != null
-                ? `${rawDelta.sec >= 0 ? "+" : ""}${Number(rawDelta.sec).toFixed(2)}s`
-                : null)}
-            hint={measuredDelta != null
-              ? (measuredFlight != null
-                // A GAP OF ZERO OR LESS CANNOT HAVE HAPPENED, and
-                // printing it as a plain number reads like a result.
-                // measuredFlight is now first-descent minus
-                // last-ascent across the sync delta, so <= 0 means the
-                // green camera has the ball before the tee loses it --
-                // which usually means the green impact mark is on the
-                // arrival rather than the strike, and leaves everything
-                // derived from the delta quietly meaningless. Upload
-                // 909 showed the same symptom under the old
-                // impact->landing formula.
-                ? (measuredFlight <= 0
-                  ? `IMPOSSIBLE: the unseen gap works out to ${
-                    measuredFlight.toFixed(2)}s — the green picks the `
-                    + `ball up before the tee loses it. Check the green `
-                    + `impact mark is the STRIKE, not the arrival.`
-                  : `measured here — the tracer has ${
-                    measuredFlight.toFixed(2)}s to cross, tee f${
-                    lastAscentFrame} to green f${firstDescentFrame}`)
-                : "measured here from the two impact marks")
-              : (greenImpactFrame != null
-                ? `the strike is marked at green f${greenImpactFrame} — `
-                  + "set the tee impact too and these two measure the offset"
-                : ((rawDelta?.err != null
-                    ? ``
-                      // THE REASSURANCE IS THE NOISE. "Accurate enough
-                      // to leave this empty" is three lines telling the
-                      // operator to do nothing, on the common case, every
-                      // time. The warning stays, because that one asks
-                      // for something.
-                      + (rawDelta.err > 0.25
-                        ? "Too loose to pace a flight — mark the strike "
-                          + "on the green view to measure it instead."
-                        : "")
-                    : "")))}
-          >
-            <button type="button" className="ghost small"
-                    style={{ width: "100%" }}
-                    disabled={greenCurrent == null}
-                    onClick={() => {
-                      setGreenImpactFrame(greenCurrent);
-                      if (cam === "raw") setGreenViewFrame(greenCurrent);
-                    }}
-                    title="Step the GREEN view to the moment the club meets the ball — the swing is visible from there too — then press this. NOT where the ball lands: this is the same instant as the tee impact, seen from the other camera, and the two marks measure the offset between the clips. A mark on the arrival is a whole flight late and makes every number derived from the offset wrong.">
-              the strike, on the green{greenCurrent != null
-                ? ` (f${greenCurrent})` : ""}
-              {cam === "raw" && greenCurrent == null ? " — pause first" : ""}
-            </button>
-            {greenImpactFrame != null && (
-              <button type="button" className="btn ghost danger small"
-                      style={{ width: "100%", marginTop: 3 }}
-                      title={"Forget this mark and go back to the offset "
-                             + "measured from the cameras' own start "
-                             + "stamps."}
-                      onClick={() => setGreenImpactFrame(null)}>
-                ✕ clear ({`f${greenImpactFrame}`})
-              </button>
-            )}
-          </PlotField>
 
           <PlotField
             hide={cam === "tee"}
