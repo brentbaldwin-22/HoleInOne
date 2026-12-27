@@ -335,18 +335,9 @@ def render_right_panel(
         logo_h = target_h
         logo_scaled = logo.resize((logo_w, logo_h), Image.LANCZOS)
         width = logo_w + 2 * pad_x
-        # Rounded light plate — the logo is dark-on-light by design,
-        # so it needs a light fill underneath to stay legible against
-        # sky / grass video.
+        # No plate: the wordmark's own ground is transparent and sits
+        # straight on the picture.
         img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        # Linen, not white: the logo's own ground is #F8F4EC and it is
-        # opaque, so a white plate showed as a bright rim around it.
-        bg = Image.new("RGBA", (width, height), (248, 244, 236, 240))
-        mask = Image.new("L", (width, height), 0)
-        ImageDraw.Draw(mask).rounded_rectangle(
-            (0, 0, width - 1, height - 1), radius=12, fill=255,
-        )
-        img.paste(bg, (0, 0), mask)
         img.paste(logo_scaled, (pad_x, pad_y), logo_scaled)
         return img
 
