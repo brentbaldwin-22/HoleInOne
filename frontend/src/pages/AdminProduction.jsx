@@ -1891,8 +1891,10 @@ function ProducedTile({ clips, swings, onOpenViewer,
 // ask for: `info` goes behind the ⓘ, `hint` stays visible because it
 // is status about THIS swing ("seen stopped on f5174") rather than an
 // explanation of the feature.
-function PlotField({ label, value, hint, info, children, accent, icon }) {
+function PlotField({ label, value, hint, info, children, accent, icon, hide }) {
   const [showInfo, setShowInfo] = useState(false);
+  // Tee-view cards hide on the green view and vice versa (raw shows all).
+  if (hide) return null;
   return (
     <div style={{
       border: "1px solid var(--line)", borderRadius: 8, padding: "6px 9px",
@@ -6125,6 +6127,7 @@ export function ClickToPlotModal({
           flexDirection: "column", gap: 7, overflowY: "auto", minHeight: 0,
         }}>
           <PlotField
+            hide={cam === "green"}
             label="Tee spot" icon="⛳"
             value={ballAtRest ? `${ballAtRest.x}, ${ballAtRest.y}` : null}
             accent="#fde68a"
@@ -6173,6 +6176,7 @@ export function ClickToPlotModal({
             </div>
           )}
           <PlotField
+            hide={cam === "green"}
             label="Impact frame" icon="⧗"
             value={impactF != null ? `f${impactF}` : null}
             hint={impactF != null
@@ -6310,6 +6314,7 @@ export function ClickToPlotModal({
               from it — so it belongs beside the impact frame, which
               is the other number this screen exists to set. */}
           <PlotField
+            hide={cam === "green"}
             label="Flight time" icon="⏱"
             value={`${(flightParts ? flightParts.total : flightUsed).toFixed(2)}s`}
             accent={flightParts ? "#3ee37a" : undefined}
@@ -6455,6 +6460,7 @@ export function ClickToPlotModal({
           </PlotField>
 
           <PlotField
+            hide={cam === "tee"}
             label="Tee↔green sync" icon="⇄"
             info={"How far apart the two cameras' clocks are, which is "
                   + "what lets a tee frame and a green frame be talked "
@@ -6538,6 +6544,7 @@ export function ClickToPlotModal({
           </PlotField>
 
           <PlotField
+            hide={cam === "tee"}
             label="Descent" icon="⧖"
             value={cometPoints.length
               ? `${cometPoints.length} point${cometPoints.length === 1 ? "" : "s"}`
@@ -6647,6 +6654,7 @@ export function ClickToPlotModal({
           </PlotField>
 
           <PlotField
+            hide={cam === "tee"}
             label="Tee spot (green view)" icon="⛳"
             value={teeSpotGreen
               ? `${teeSpotGreen.x}, ${teeSpotGreen.y}` : null}
@@ -6686,6 +6694,7 @@ export function ClickToPlotModal({
           </PlotField>
 
           <PlotField
+            hide={cam === "tee"}
             label="Flag stick" icon="⚑"
             value={pinGreen ? `${pinGreen.x}, ${pinGreen.y}` : null}
             accent="#ef4444"
@@ -6725,6 +6734,7 @@ export function ClickToPlotModal({
               and it sits here because this is the view where the flag
               is already marked a panel above. */}
           <PlotField
+            hide={cam === "tee"}
             label="Ball at rest" icon="⬤"
             value={restGreen ? `${restGreen.x}, ${restGreen.y}` : null}
             info={"Step on until the ball has STOPPED, then click it "
@@ -6793,6 +6803,7 @@ export function ClickToPlotModal({
               where that is findable, because this is where the number
               is read. */}
           <PlotField
+            hide={cam === "tee"}
             label="Green calibration" icon="⟐"
             value={calInfo
               ? (calInfo.calibrated ? "ready" : "not set")
