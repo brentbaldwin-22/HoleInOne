@@ -437,6 +437,23 @@ export default function GreenBookCalibrator({
   const [err, setErr] = useState(null);
   const [result, setResult] = useState(null);
   const bookRef = useRef(null);
+
+  // The TeeVision green map shipped with the app (grid = 1 yard, like
+  // the printed book). Fetched into a File so it uploads like any page.
+  async function useTeeVisionMap() {
+    try {
+      const r = await fetch(
+        `${import.meta.env.BASE_URL}green-maps/teevision-green-map.png`);
+      if (!r.ok) throw new Error(String(r.status));
+      const f = new File([await r.blob()], "teevision-green-map.png",
+                         { type: "image/png" });
+      setBookFile(f);
+      setGrid(null);
+      setBookUrl(URL.createObjectURL(f));
+    } catch (e) {
+      setErr?.("could not load the TeeVision map: " + (e?.message || e));
+    }
+  }
   const frameRef = useRef(null);
   // The frame's size ON SCREEN, which is not its size in pixels and
   // changes with the window. The overlay is warped in frame pixels and
@@ -781,6 +798,11 @@ export default function GreenBookCalibrator({
                    if (f) { setBookFile(f); setBookUrl(URL.createObjectURL(f)); }
                  }} />
         )}
+        {!bookUrl && !loadingStored && (
+          <button type="button" className="ghost small"
+                  style={{ width: "auto", marginTop: 6 }}
+                  onClick={useTeeVisionMap}>use the TeeVision green map</button>
+        )}
         {loadingStored && (
           <p className="small muted">Looking for this camera's page…</p>
         )}
@@ -1058,6 +1080,9 @@ export default function GreenBookCalibrator({
             </label>
             <button className="ghost small" style={{ width: "auto" }}
                     onClick={resetParams}>start again</button>
+            <button type="button" className="ghost small"
+                    style={{ width: "auto" }}
+                    onClick={useTeeVisionMap}>use the TeeVision map</button>
             {/* A NEW PAGE MEANS NEW PIXELS, so the server drops the
                 stored corners when the dimensions change rather than
                 leaving an outline pinned to features that have moved. */}
