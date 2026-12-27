@@ -212,7 +212,6 @@ export default function HomeTeeVision() {
                   aria-label={featured.title
                     ? `Sample replay: ${featured.title}` : "Sample replay"}
                 />
-                <span className="tv-video-label"><i /> Sample replay</span>
               </>
             ) : (
               <div className="tv-video-empty">

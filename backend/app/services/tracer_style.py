@@ -33,8 +33,8 @@ import os
 # #FF5722 and #258AFF, as BGR triples.
 ORANGE_BGR = (34, 87, 255)
 BLUE_BGR = (255, 138, 37)
-# TeeVision gold, #C4A570 (the site's --accent), as BGR.
-GOLD_BGR = (112, 165, 196)
+# Signature Gold, #E5BC55, as BGR.
+GOLD_BGR = (85, 188, 229)
 
 #: Every style, by the name `GR_TRACER_STYLE` takes.
 STYLES: dict[str, dict] = {
@@ -66,7 +66,7 @@ STYLES: dict[str, dict] = {
     },
     "broadcast-gold": {
         "kind": "broadcast",
-        "label": "broadcast, TeeVision gold",
+        "label": "broadcast, signature gold",
         "bgr": GOLD_BGR,
         "w0": 15.0, "w1": 2.5,
         "opacity": 0.90,

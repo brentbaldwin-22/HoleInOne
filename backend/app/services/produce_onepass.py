@@ -156,8 +156,8 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
                               - REPLAY_BANNER_LEAD_SEC)
                     _panels = list(_panels) + [{
                         "path": _bp,
-                        "xy": "x='%s':y=(H-h)/2:eval=frame"
-                              % _x_expr_replay_banner(_t0)}]
+                        "xy": "x='%s':y=%d:eval=frame"
+                              % (_x_expr_replay_banner(_t0, pad=24), 24)}]
         else:
             # A clip without its panels is still a clip; one that
             # never rendered is not. Said out loud rather than
