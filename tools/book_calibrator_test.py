@@ -252,8 +252,10 @@ check("...and the turn with them", "setTurned(b.turned)" in SRC)
 # pixels back off a canvas, and a cross-origin image taints the canvas
 # -- which in dev is the difference between the detector working and
 # failing with no reason given.
-check("the page is read as a blob so the grid can still be measured",
-      "const blob = await res.blob();" in SRC)
+# THE PAGE IS THE BUNDLED MAP NOW, so there is no stored copy to read back
+# (and no grid to measure: the scale is a constant).
+check("the page shown is always the bundled map",
+      "await loadTvMap();" in SRC and "TV_MAP_URL" in SRC)
 # AND THE SCALE SURVIVES TOO, so an operator who had to type a pitch
 # once is not asked to type it again -- the second typing being a
 # second chance to type it wrong.

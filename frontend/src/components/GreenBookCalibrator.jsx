@@ -501,16 +501,15 @@ export default function GreenBookCalibrator({
           await loadTvMap();
           return;
         }
+        // ALWAYS THE BUNDLED MAP, never the copy on the server: that
+        // copy can be an older drawing (it was, for pages saved before
+        // the map was turned to match the camera). Saving uploads this
+        // one over it.
         if (!b?.url) {
           await loadTvMap();
           return;
         }
-        {
-          const res = await fetch(api.mediaUrl(b.url));
-          const blob = await res.blob();
-          if (dead) return;
-          setBookUrl(URL.createObjectURL(blob));
-        }
+        await loadTvMap();
         if (typeof b?.turned === "boolean") setTurned(b.turned);
         // THE CONTROLS ARE WHAT WAS SAVED, so they come back exactly.
         // A calibration stored before the controls existed has only
@@ -806,7 +805,8 @@ export default function GreenBookCalibrator({
     }
   }
 
-  const restored = Array.isArray(stored?.book?.corners) && !bookFile;
+  const restored = Array.isArray(stored?.book?.corners)
+    && isTvBook(stored.book);
   const CORNER = ["front L", "front R", "back R", "back L"];
   const pct = (v, n) => `${(v / n) * 100}%`;
   const scale = (disp && frameDims) ? disp.w / frameDims.w : 1;
