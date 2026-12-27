@@ -15,18 +15,14 @@
  * It is purely visual. Nothing here touches routes, the API, auth,
  * payment or any backend behaviour.
  *
- * STAFF PAGES NEVER GET IT. /admin and /operator keep the look they
- * have, so the console is not restyled by a marketing redesign.
+ * It covers the whole site, staff consoles included: those pages take
+ * the new colours and type through the shared tokens, nothing else.
  */
 import { useLocation } from "react-router-dom";
 
 export const TEEVISION_DEFAULT = true;
 
 const KEY = "teevision.design";
-
-function isStaffPath(pathname) {
-  return pathname.startsWith("/admin") || pathname.startsWith("/operator");
-}
 
 /** The visitor's choice, falling back to the default. Never throws. */
 export function teevisionChoice() {
@@ -46,7 +42,7 @@ export function teevisionChoice() {
 
 /** Is the new look in force on this path? */
 export function teevisionOn(pathname) {
-  return teevisionChoice() && !isStaffPath(pathname || "/");
+  return teevisionChoice();
 }
 
 /** Stamp <html data-design=…> so the stylesheet can follow. */
