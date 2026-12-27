@@ -632,3 +632,22 @@ html[data-design="teevision"] .brand .tag { white-space: nowrap; }
 @media (max-width: 430px) {
   html[data-design="teevision"] .brand .tag { display: none; }
 }
+
+/* Ghost buttons take the forest primary, which vanishes on the dark
+   video / modal bars. Wherever a bar sets white text (inline), its
+   ghost buttons (Close ✕ and friends) follow it. */
+html[data-design="teevision"] [style*="color: rgb(255, 255, 255)"] .ghost,
+html[data-design="teevision"] [style*="color: #fff"] .ghost,
+html[data-design="teevision"] [style*="color:#fff"] .ghost,
+html[data-design="teevision"] [style*="color: white"] .ghost {
+  color: #f5f2e9;
+  border-color: rgba(245, 242, 233, 0.55);
+  font-weight: 700;
+}
+html[data-design="teevision"] [style*="color: rgb(255, 255, 255)"] .ghost:hover,
+html[data-design="teevision"] [style*="color: #fff"] .ghost:hover,
+html[data-design="teevision"] [style*="color:#fff"] .ghost:hover,
+html[data-design="teevision"] [style*="color: white"] .ghost:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
