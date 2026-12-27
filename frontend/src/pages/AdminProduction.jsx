@@ -3305,10 +3305,7 @@ export function ClickToPlotModal({
     try {
       const out = await api.saveHolePin(adminPassword, row.id,
                                         { green: [pt.x, pt.y] });
-      setPinNote(out?.tee_xy
-        ? `flag saved for this hole — ${Math.round(out.tee_xy[0])}, `
-          + `${Math.round(out.tee_xy[1])} in the tee frame`
-        : (out?.reason || "flag saved for this hole"));
+      setPinNote(out?.tee_xy ? null : (out?.reason || null));
     } catch (e) {
       setPinNote(e?.message || String(e));
     }
@@ -3325,8 +3322,7 @@ export function ClickToPlotModal({
     // Marking where the ball stopped turns the green view replay on
     // (it can still be unticked).
     setGreenReplay(true);
-    setRestNote("ball at rest marked — green view replay turned on · "
-      + "Save & close to keep it");
+    setRestNote(null);
   }
 
   const loadCalInfo = useCallback(async () => {
@@ -3373,7 +3369,7 @@ export function ClickToPlotModal({
     setPlaceTeeSpot(false);
     try {
       await api.saveTeeSpot(adminPassword, row.id, { green: [pt.x, pt.y] });
-      setGArcNote("tee spot saved for this hole");
+      setGArcNote(null);
     } catch (e) {
       // SAVED ON SCREEN, NOT ON THE SERVER. The point stays where it
       // was dropped so the arc can be drawn right now, and the note
@@ -4433,7 +4429,7 @@ export function ClickToPlotModal({
     // chain's earliest point, so this says how far back the clip now
     // begins. It also says what the drawing was PACED against, because
     // "too slow" was the fault and the pace is the fix.
-    setGArcNote(
+    const _arcNote = (
       `drew ${out.frames.length} points over ${_kept.toFixed(2)}s`
       + (out.speed ? `, at the ${out.speed.toFixed(1)} px/frame the `
         + `measured descent is arriving at` : "")
@@ -4452,6 +4448,10 @@ export function ClickToPlotModal({
         ? ` — ${out.shortBy.toFixed(1)}s of the flight is before this `
           + `recording starts, so the curve begins in mid-air`
         : ""));
+    // Only what needs a decision is shown; the "drew N points…" recap
+    // is noise on a panel that has to fit without scrolling.
+    setGArcNote(out.cappedAtMax || out.ranOutOfCurve || out.shortBy > 0.05
+      ? _arcNote : null);
   }
 
   // The keep buttons draw directly now. An effect on `gArcKeep` also
@@ -6542,10 +6542,6 @@ export function ClickToPlotModal({
             value={cometPoints.length
               ? `${cometPoints.length} point${cometPoints.length === 1 ? "" : "s"}`
               : null}
-            hint={cometPoints.length > 1
-              ? `f${cometPoints[0].frame}–f${
-                cometPoints[cometPoints.length - 1].frame} on the green`
-              : "Where the ball comes down, plotted on the green view."}
           >
             <button type="button"
                     className={placeOnGreen === "plot" ? "small" : "ghost small"}
@@ -6643,14 +6639,6 @@ export function ClickToPlotModal({
                 -- and it looks exactly like a drawn arc, so adjusting
                 it and saving looked like it had worked when nothing
                 had been recorded at all. Said plainly instead. */}
-            {!gArcFrames.length && gArcPeak && (
-              <div className="tiny" style={{ marginTop: 4,
-                                             color: "var(--warn, #f59e0b)" }}>
-                The faint curve is where the flight would go. Nothing is
-                on the clip yet — press the button above, or just drag the
-                blue handle.
-              </div>
-            )}
             {gArcNote && (
               <div className="tiny muted" style={{ marginTop: 4 }}>
                 {gArcNote}
@@ -6663,7 +6651,6 @@ export function ClickToPlotModal({
             value={teeSpotGreen
               ? `${teeSpotGreen.x}, ${teeSpotGreen.y}` : null}
             accent="#f59e0b"
-            hint={teeSpotGreen ? "belongs to the hole" : null}
             info={"Where the golfer hits from, seen from the green, and "
                   + "the far end of the drawn flight. A tee box does not "
                   + "move, so this is marked once per hole — unlike the "
@@ -6689,7 +6676,7 @@ export function ClickToPlotModal({
                         clearGreenArc();
                         setTeeSpotGreen(null);
                         api.saveTeeSpot(adminPassword, row.id, { green: null })
-                          .then(() => setGArcNote("tee spot cleared for this hole"))
+                          .then(() => setGArcNote(null))
                           .catch((e) => setGArcNote(e?.message || String(e)));
                       }}
                       title="Forget the tee spot for this hole. Any drawn flight goes with it.">
@@ -6702,9 +6689,6 @@ export function ClickToPlotModal({
             label="Flag stick" icon="⚑"
             value={pinGreen ? `${pinGreen.x}, ${pinGreen.y}` : null}
             accent="#ef4444"
-            hint={pinTee
-              ? `tee frame ${pinTee.x}, ${pinTee.y} — belongs to the hole`
-              : (pinGreen ? "belongs to the hole" : null)}
             info={"The hole, as the green camera sees it. It belongs to "
                   + "the hole rather than the swing, but greens are "
                   + "re-cut daily — so a flag marked last week is "
@@ -6743,10 +6727,6 @@ export function ClickToPlotModal({
           <PlotField
             label="Ball at rest" icon="⬤"
             value={restGreen ? `${restGreen.x}, ${restGreen.y}` : null}
-            accent="#ffffff"
-            hint={restGreen && restGreenFrame != null
-              ? `seen stopped on f${restGreenFrame}`
-              : null}
             info={"Step on until the ball has STOPPED, then click it "
                   + "where it meets the green — not its middle. The "
                   + "calibration maps the ground, so a pixel up the side "
@@ -6796,7 +6776,7 @@ export function ClickToPlotModal({
                         setRestGreen(null);
                         setRestGreenFrame(null);
                         setRestFeet(null);
-                        setRestNote("cleared — Save & close to keep that");
+                        setRestNote(null);
                       }}
                       title="Forget this mark; the measurement falls back to the automatic touchdown point.">
                 ✕ clear the ball at rest
@@ -6822,15 +6802,7 @@ export function ClickToPlotModal({
             // somebody changes it, so the useful thing to show beside
             // "ready" is how old it is -- the first question anyone
             // asks of a distance that looks wrong.
-            hint={calInfo?.blocker
-              || (calInfo?.calibrated && calInfo?.calibrated_at
-                  ? `set ${String(calInfo.calibrated_at).slice(0, 10)}`
-                    + (calInfo.calibration_points
-                       ? ` from ${calInfo.calibration_points} points` : "")
-                    + (calInfo.calibration_has_book ? ", book page on file"
-                       : "")
-                    + " — stands for every swing until changed"
-                  : null)}
+            hint={calInfo?.blocker || null}
             info={"Distances come from a homography: known points on "
                   + "this green, measured on the ground, taught to the "
                   + "camera once. It is exact where those points are "
