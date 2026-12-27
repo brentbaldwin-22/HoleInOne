@@ -30,6 +30,7 @@ import { GreenCalibrationModal } from "./AdminCamerasOld.jsx";
 // green onto the real one until the outlines agree, and the book's
 // own grid supplies the feet that were previously typed from memory.
 import GreenBookCalibrator from "../components/GreenBookCalibrator.jsx";
+import GreenMapModal from "../components/GreenMapModal.jsx";
 import { VideoLightbox } from "../components/VideoLightbox.jsx";
 import { api } from "../api.js";
 import { Brand } from "../components/Brand.jsx";
@@ -3194,6 +3195,8 @@ export function ClickToPlotModal({
   const [calCam, setCalCam] = useState(null);
   const [calOpen, setCalOpen] = useState(false);
   const [bookOpen, setBookOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [calVersion, setCalVersion] = useState(0);
   // A GREEN FRAME FETCHED FOR THE CALIBRATOR. The green view keeps one
   // in `green`; the tee view has never loaded one, and the camera
   // being calibrated is the green camera either way.
@@ -3394,7 +3397,7 @@ export function ClickToPlotModal({
     }, 250);
     return () => { dead = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restGreen?.x, restGreen?.y, pinGreen?.x, pinGreen?.y, row.id]);
+  }, [restGreen?.x, restGreen?.y, pinGreen?.x, pinGreen?.y, row.id, calVersion]);
 
   async function setTeeSpotFromGreen(pt) {
     setTeeSpotGreen(pt);
@@ -5766,6 +5769,18 @@ export function ClickToPlotModal({
             <button
               type="button"
               className="ghost small"
+              disabled={!restGreen || !calInfo?.green_camera_id}
+              onClick={() => setMapOpen(true)}
+              style={{ width: "auto" }}
+              title={restGreen
+                ? "See where the calibration puts the resting ball on the green map; drag it if it is wrong to add a calibration point."
+                : "Mark the ball at rest first."}
+            >
+              ⟐ Show ball on green map
+            </button>
+            <button
+              type="button"
+              className="ghost small"
               onClick={onClose}
               style={{ width: "auto" }}
             >
@@ -6977,6 +6992,16 @@ export function ClickToPlotModal({
             teach a green its distances and not two that can disagree.
             Re-reads the state on close, because the whole reason to
             open it from here is that the feet beside it looked wrong. */}
+        {mapOpen && restGreen && calInfo?.green_camera_id && (
+          <GreenMapModal
+            adminPassword={adminPassword}
+            cameraId={calInfo.green_camera_id}
+            rest={restGreen}
+            onSaved={() => { loadCalInfo(); setCalVersion((v) => v + 1); }}
+            onClose={() => setMapOpen(false)}
+          />
+        )}
+
         {bookOpen && calCam && (
           <GreenBookCalibrator
             adminPassword={adminPassword}

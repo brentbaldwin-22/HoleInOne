@@ -159,7 +159,7 @@ function bestPitch(p, lo, hi) {
 // the backend's fit makes -- so the overlay an operator is looking at
 // and the matrix that gets saved are the same transform, and the
 // picture cannot agree with something the numbers do not.
-function homographyFrom(pairs) {
+export function homographyFrom(pairs) {
   const n = pairs.length;
   if (n < 4) return null;
   // Each pair gives two rows of A h = b, with h the first eight
@@ -204,7 +204,7 @@ function homographyFrom(pairs) {
   return [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1];
 }
 
-function apply(H, p) {
+export function apply(H, p) {
   const w = H[6] * p.x + H[7] * p.y + H[8];
   return { x: (H[0] * p.x + H[1] * p.y + H[2]) / w,
            y: (H[3] * p.x + H[4] * p.y + H[5]) / w };
