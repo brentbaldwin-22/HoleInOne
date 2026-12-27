@@ -6339,6 +6339,12 @@ def _measure_distance_rect(src_path: Path, frame_w: int, frame_h: int):
                     (_b >= 40) & (_b <= 120) & (_r <= 70)
                     & ((_b - _r) >= 20) & (_g <= 90)
                 )
+                # The plate is forest green now, RGB(24,58,41): dark,
+                # green over red and blue. Old navy clips still match above.
+                _m |= (
+                    (_g >= 38) & (_g <= 95) & (_r <= 55)
+                    & ((_g - _r) >= 18) & ((_g - _b) >= 8)
+                )
                 _m[int(frame_h * 0.45):, :] = False
                 _ncc, _lab, _st, _ = cv2.connectedComponentsWithStats(
                     _m.astype(np.uint8), connectivity=8,

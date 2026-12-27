@@ -43,12 +43,12 @@ except Exception:  # pragma: no cover
 
 
 # Brand palette
-BRAND_GREEN = (28, 168, 92, 255)
-PANEL_TOP_GRAY = (230, 232, 236, 255)   # light gray for the player-name section
-PANEL_BOTTOM_BLUE = (10, 26, 70, 245)   # deep navy for the course/info section
-TEXT_BLACK = (12, 16, 22, 255)
-TEXT_PRIMARY = (255, 255, 255, 255)
-TEXT_MUTED = (210, 218, 230, 255)
+BRAND_GREEN = (196, 165, 112, 255)   # TeeVision gold accent
+PANEL_TOP_GRAY = (245, 242, 233, 255)   # linen, for the player-name section
+PANEL_BOTTOM_BLUE = (24, 58, 41, 245)   # forest green, for the course/info section
+TEXT_BLACK = (23, 43, 35, 255)   # ink
+TEXT_PRIMARY = (245, 242, 233, 255)   # linen
+TEXT_MUTED = (205, 216, 200, 255)
 
 # Animation timing (seconds)
 # Padding off the top and sides for the intro panels. Named because
