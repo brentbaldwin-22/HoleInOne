@@ -13413,7 +13413,7 @@ def _d3_one_pass_at(*, db, row, slot, i, out, rep, src_path, green_path,
             plate_text=_plate.get("text"),
             plate_rest_at=_plate.get("rest_at_sec"),
             tail_dir=CLIPS_DIR / "_panels" / ("%d-%d" % (row.id, slot)),
-            replay=_replay)
+            replay=_replay, ball_lands=bool(landing))
         out_rep.update({k: v for k, v in _res.items() if k != "requested"})
         out_rep["attempt_sec"] = round(time.monotonic() - _t0, 3)
         # ── INTO THE PRODUCE'S OWN CLOCK ──────────────────────────
@@ -13488,7 +13488,7 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
                  comet_points, comet_first_frame, final, audio_at,
                  hole, course_name, par, yardage, player_name,
                  plate_text, plate_rest_at, tail_dir, timing=None,
-                 replay=None):
+                 replay=None, ball_lands=False):
     """Produce one clip in a single ffmpeg invocation, or say why not.
 
     THE CUTOVER'S ONE CALL SITE. Everything this needs is a local the
@@ -13588,7 +13588,8 @@ def _d3_one_pass(*, db, row, slot, src_path, green_path, t0, tee_video_dur,
             timing=timing,
             replay_start=(replay[0] if replay else None),
             replay_dur=(replay[1] if replay else None),
-            replay_points=(replay[2] if replay else None))
+            replay_points=(replay[2] if replay else None),
+            ball_lands=ball_lands)
         rep.update(_r)
         rep["requested"] = True
         rep["used"] = "one-pass" if _r.get("ok") else None

@@ -199,7 +199,8 @@ for _name, _pts in (("one point", [(10, 10)]),
 SRC = (ROOT / "backend" / "app" / "services"
        / "green_flight.py").read_text()
 ok_("all three comet paths ask the same question",
-    SRC.count("_rest_or_exit(by_frame, W, H, _r)") == 3
+    SRC.count("_rest_or_exit(by_frame, W, H, _r)")
+    + SRC.count("_rest_or_exit(\n            by_frame, W, H, _r") == 3
     and "_last_f = max(by_frame)\n        _rest_xy" not in SRC,
     "the layer path and the draw-on-video path must not disagree "
     "about whether the ball landed")

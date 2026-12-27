@@ -332,7 +332,7 @@ def _end_heading(by_frame, n: int = 3):
     return ((x1 - x0) / span, (y1 - y0) / span)
 
 
-def _rest_or_exit(by_frame, W, H, r):
+def _rest_or_exit(by_frame, W, H, r, allow_exit=True):
     """Did the ball land, or did it leave the picture?
 
     Returns `(by_frame, last_f, rest_xy)`. `rest_xy` is None when the
@@ -345,7 +345,9 @@ def _rest_or_exit(by_frame, W, H, r):
     """
     last_f = max(by_frame)
     rest_xy = by_frame[last_f]
-    if COMET_EXIT_FRAMES_TO_EDGE <= 0:
+    # A swing with a marked landing or resting ball does not leave the
+    # frame: its last point IS where the ball came down.
+    if not allow_exit or COMET_EXIT_FRAMES_TO_EDGE <= 0:
         return by_frame, last_f, rest_xy
     v = _end_heading(by_frame)
     if v is None:
@@ -946,7 +948,8 @@ def lead_in(points, cut_frame: int, fps: float, frame_w: int, frame_h: int,
 
 
 def comet_layer_frames(points, first_frame: int, size, n_frames: int,
-                       tail_frames: int = 15, style=None) -> dict:
+                       tail_frames: int = 15, style=None,
+                       allow_exit: bool = True) -> dict:
     """The comet as frames on demand, cropped, with nothing on disk.
 
     THE SAME PICTURE `render_comet_layer` WRITES, from the same
@@ -983,7 +986,8 @@ def comet_layer_frames(points, first_frame: int, size, n_frames: int,
             out["why"] = "no frame size"
             return out
         _r = max(3, int(round(W / 220)))
-        by_frame, _last_f, _rest_xy = _rest_or_exit(by_frame, W, H, _r)
+        by_frame, _last_f, _rest_xy = _rest_or_exit(
+            by_frame, W, H, _r, allow_exit=allow_exit)
         # WALKED FIRST, for the box and for the window. The same loop
         # `render_comet_layer` runs to find its first frame, asked for
         # the bounding box as well so the layer can be cropped to it.

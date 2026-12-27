@@ -53,7 +53,8 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
                audio_src=None, audio_start=0.0,
                clean_dir=None, upload_id=0, slot=0,
                cache_extra=None, timing=None, force=False,
-               replay_start=None, replay_dur=None, replay_points=None) -> dict:
+               replay_start=None, replay_dur=None, replay_points=None,
+               ball_lands=False) -> dict:
     """Produce one clip in a single ffmpeg invocation.
 
     `tracer` is what `render_tracer_video(..., layers_only=True)`
@@ -223,7 +224,8 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         # does not resolve its own and risk disagreeing.
         _cm = comet_layer_frames(comet_points, int(comet_first_frame),
                                  (width, height), _green_frames,
-                                 style=(tracer or {}).get("style"))
+                                 style=(tracer or {}).get("style"),
+                                 allow_exit=not ball_lands)
         if _cm.get("ok"):
             _zz = _zero(_cm["w"] * _cm["h"] * 4)
 
@@ -249,7 +251,8 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
             _rc = comet_layer_frames(replay_points or comet_points, _rf0,
                                      (width, height), _replay_frames,
                                      tail_frames=_replay_frames,
-                                     style=(tracer or {}).get("style"))
+                                     style=(tracer or {}).get("style"),
+                                     allow_exit=not ball_lands)
             if _rc.get("ok"):
                 _zr = _zero(_rc["w"] * _rc["h"] * 4)
                 _r0 = _n_main
@@ -276,6 +279,7 @@ def build_clip(*, out_path, tee_src, tee_start, tee_dur,
         height=height, fps=fps,
         extra={**(cache_extra or {}), "tail": round(_tail, 3),
                "replay_fx": 3 if _replay_frames else 0,
+               "ball_lands": bool(ball_lands),
                "replay": ([round(float(replay_start), 3),
                            round(float(replay_dur), 3)]
                           if _replay_frames else None)})
