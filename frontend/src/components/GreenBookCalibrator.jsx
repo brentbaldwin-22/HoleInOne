@@ -595,6 +595,18 @@ export default function GreenBookCalibrator({
                 s: d.naturalWidth * 0.3, rot: 0, tilt: 0 });
   }
 
+  // EVERYTHING BACK TO BLANK, in whichever mode: the clicked pairs, a
+  // half-made pair, the hole, a hand-moved corner and the placed outline.
+  function startAgain() {
+    setPairs([]);
+    setPend({});
+    setPin(null);
+    setMarkPin(false);
+    setErr(null);
+    setResult(null);
+    resetParams();
+  }
+
   // Back to the controls from a hand-moved corner. The estimate is
   // adopted only when it REPRODUCES the outline on screen -- within a
   // few pixels -- because a quad no camera could have made is not
@@ -1257,7 +1269,7 @@ export default function GreenBookCalibrator({
               {" "}turned to match the camera
             </label>
             <button className="ghost small" style={{ width: "auto" }}
-                    onClick={resetParams}>start again</button>
+                    onClick={startAgain}>start again</button>
             {/* A NEW PAGE MEANS NEW PIXELS, so the server drops the
                 stored corners when the dimensions change rather than
                 leaving an outline pinned to features that have moved. */}
