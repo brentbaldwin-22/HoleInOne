@@ -393,6 +393,11 @@ function Ctl({ label, value, min, max, step, onChange, onLess, onMore,
 // across at 50 px a square, and a square is a yard.
 export const TV_MAP_URL = `${import.meta.env.BASE_URL}green-maps/teevision-green-map.png`;
 const TV_MAP_FPP = 3 / 50;
+// A stored page is the TeeVision map if it says so, or if it has the
+// map's exact size -- pages saved while the map was only an option never
+// carried the flag.
+export const isTvBook = (b) => !!b && (b.map === "teevision"
+  || (Array.isArray(b.dims) && b.dims[0] === 1600 && b.dims[1] === 1550));
 
 export default function GreenBookCalibrator({
   adminPassword, cam, frameSrc, onClose, onSaved,
@@ -492,7 +497,7 @@ export default function GreenBookCalibrator({
         // A page stored before the TeeVision map was the only one is a
         // different picture with different pixels: its fit cannot be
         // carried over, so the map is loaded fresh and the work redone.
-        if (b?.url && b.map !== "teevision") {
+        if (b?.url && !isTvBook(b)) {
           await loadTvMap();
           return;
         }

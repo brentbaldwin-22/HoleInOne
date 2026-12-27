@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { apply, homographyFrom, TV_MAP_URL } from "./GreenBookCalibrator.jsx";
+import { apply, homographyFrom, isTvBook, TV_MAP_URL } from "./GreenBookCalibrator.jsx";
 
 /**
  * WHERE THE CALIBRATION PUTS THE BALL, ON THE GREEN MAP.
@@ -46,7 +46,7 @@ export default function GreenMapModal({
   const H = Array.isArray(Hn3) ? Hn3.flat() : null;
   const dims = book?.dims;
   const fpp = Number(book?.feet_per_px);
-  const onTv = book?.map === "teevision";
+  const onTv = isTvBook(book);
   const ready = !!(H && dims && fpp > 0 && rest && onTv);
   const turned = book?.turned !== false;
   const [bw, bh] = dims || [1, 1];
