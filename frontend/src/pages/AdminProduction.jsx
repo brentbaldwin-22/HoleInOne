@@ -1891,8 +1891,38 @@ function ProducedTile({ clips, swings, onOpenViewer,
 // ask for: `info` goes behind the ⓘ, `hint` stays visible because it
 // is status about THIS swing ("seen stopped on f5174") rather than an
 // explanation of the feature.
-function PlotField({ label, value, hint, info, children, accent, icon, hide }) {
+function PlotField({ label, value, hint, info, children, accent, icon, hide, bare, dark }) {
   const [showInfo, setShowInfo] = useState(false);
+  // BARE: just "Label: value" lettered over the picture, no box. The
+  // hint, the controls and the explanation sit behind the ⓘ.
+  if (!hide && bare) {
+    return (
+      <div style={{ position: "relative", color: dark ? "var(--ink, #111)" : "#fff",
+                    fontWeight: 700, fontSize: "0.95rem",
+                    textShadow: dark ? "none" : "0 1px 3px #000, 0 0 6px #000" }}>
+        <span>{bare}: <span style={{ color: dark ? undefined : (accent || "#fff") }}>{value || "not set"}</span></span>
+        <button type="button" onClick={() => setShowInfo((v) => !v)}
+                aria-label={`More about ${bare}`} aria-expanded={showInfo}
+                style={{ width: "auto", marginLeft: 6, padding: "0 4px",
+                         background: "none", border: "none", cursor: "pointer",
+                         font: "inherit", color: "inherit", textShadow: "inherit" }}>
+          ⓘ
+        </button>
+        {showInfo && (
+          <div style={{ position: "absolute", left: 0, bottom: "100%",
+                        marginBottom: 4, width: 250, maxHeight: 320,
+                        overflowY: "auto", padding: "7px 9px", borderRadius: 8,
+                        background: "var(--paper, #fff)", color: "var(--ink, #111)",
+                        fontWeight: 400, textShadow: "none",
+                        boxShadow: "0 2px 10px rgba(0,0,0,0.4)", zIndex: 8 }}>
+            {hint && <div className="tiny muted">{hint}</div>}
+            {info && <div className="tiny muted" style={{ marginTop: 4 }}>{info}</div>}
+            {children && <div style={{ marginTop: 6 }}>{children}</div>}
+          </div>
+        )}
+      </div>
+    );
+  }
   // Tee-view cards hide on the green view and vice versa (raw shows all).
   if (hide) return null;
   return (
@@ -5191,6 +5221,7 @@ export function ClickToPlotModal({
   // Flight time and tee↔green sync sit on the picture itself, on every view.
   const flightField = (
           <PlotField
+            bare="Flight Time"
             label="Flight time" icon="⏱"
             value={`${(flightParts ? flightParts.total : flightUsed).toFixed(2)}s`}
             accent={flightParts ? "#3ee37a" : undefined}
@@ -5337,6 +5368,7 @@ export function ClickToPlotModal({
   );
   const syncField = (
           <PlotField
+            bare="Tee ↔ Green Sync" dark
             label="Tee↔green sync" icon="⇄"
             info={"How far apart the two cameras' clocks are, which is "
                   + "what lets a tee frame and a green frame be talked "
@@ -6349,18 +6381,9 @@ export function ClickToPlotModal({
               wizard) to populate them.
             </div>
           )}
-          {/* On the picture: flight time top-left, camera sync bottom-left. */}
-          <div style={{ position: "absolute", top: 8, left: 8, zIndex: 5,
-                        width: 230, maxHeight: "45%", overflowY: "auto",
-                        background: "var(--paper, #fff)", borderRadius: 8,
-                        boxShadow: "0 2px 10px rgba(0,0,0,0.35)" }}>
+          {/* Flight time: lettering only, top-left of the picture. */}
+          <div style={{ position: "absolute", top: 10, left: 12, zIndex: 5 }}>
             {flightField}
-          </div>
-          <div style={{ position: "absolute", bottom: 8, left: 8, zIndex: 5,
-                        width: 230, maxHeight: "45%", overflowY: "auto",
-                        background: "var(--paper, #fff)", borderRadius: 8,
-                        boxShadow: "0 2px 10px rgba(0,0,0,0.35)" }}>
-            {syncField}
           </div>
         </div>
 
@@ -6883,7 +6906,9 @@ export function ClickToPlotModal({
         {/* The legend is a dozen lines of prose that was pushing the map
             up the screen on every open, long after the operator had read
             it once. Collapsed by default; the map gets the height. */}
-        <details style={{ marginTop: 6 }}>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "flex-start", gap: 12 }}>
+        <details style={{ marginTop: 6, flex: 1, minWidth: 0 }}>
         <summary className="tiny muted" style={{ cursor: "pointer" }}>
           How this map works (legend &amp; shortcuts)
         </summary>
@@ -6941,6 +6966,11 @@ export function ClickToPlotModal({
           calls) and updates the produced clip.
         </div>
         </details>
+        <div style={{ marginTop: 6, flex: "none", textAlign: "right",
+                      paddingRight: 12 }}>
+          {syncField}
+        </div>
+        </div>
 
         {/* THE CALIBRATOR, MOUNTED WHERE THE NUMBER IS READ. Same
             component the Cameras page uses, so there is one way to
