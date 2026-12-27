@@ -33,6 +33,8 @@ import os
 # #FF5722 and #258AFF, as BGR triples.
 ORANGE_BGR = (34, 87, 255)
 BLUE_BGR = (255, 138, 37)
+# TeeVision gold, #C4A570 (the site's --accent), as BGR.
+GOLD_BGR = (112, 165, 196)
 
 #: Every style, by the name `GR_TRACER_STYLE` takes.
 STYLES: dict[str, dict] = {
@@ -62,6 +64,14 @@ STYLES: dict[str, dict] = {
         "opacity": 0.90,
         "fade_frac": 0.22, "fade_floor": 0.10,
     },
+    "broadcast-gold": {
+        "kind": "broadcast",
+        "label": "broadcast, TeeVision gold",
+        "bgr": GOLD_BGR,
+        "w0": 15.0, "w1": 2.5,
+        "opacity": 0.90,
+        "fade_frac": 0.22, "fade_floor": 0.10,
+    },
     "broadcast-blue": {
         "kind": "broadcast",
         "label": "broadcast, TeeVision blue",
@@ -79,7 +89,7 @@ STYLES: dict[str, dict] = {
 #: faster than the glow -- 9.79s against 23.28s on one core, one
 #: alpha layer against a screen blend and a Gaussian -- is why the
 #: question was asked, not why it was answered.
-DEFAULT = "broadcast-orange"
+DEFAULT = "broadcast-gold"
 
 
 def names() -> list[str]:
