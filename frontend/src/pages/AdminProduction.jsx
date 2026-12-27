@@ -6374,7 +6374,7 @@ export function ClickToPlotModal({
           <PlotField
             hide={cam === "green"}
             label="Tee spot" icon="⛳"
-            value={ballAtRest ? `${ballAtRest.x}, ${ballAtRest.y}` : null}
+            value={ballAtRest ? "set" : null}
             accent="#fde68a"
             hint={ballAtRest ? null : "not set — click the tee view"}
             info={"Where the ball was hit from, on the tee view. Click "
@@ -6662,8 +6662,7 @@ export function ClickToPlotModal({
           <PlotField
             hide={cam === "tee"}
             label="Tee spot (green view)" icon="⛳"
-            value={teeSpotGreen
-              ? `${teeSpotGreen.x}, ${teeSpotGreen.y}` : null}
+            value={teeSpotGreen ? "set" : null}
             accent="#f59e0b"
             info={"Where the golfer hits from, seen from the green, and "
                   + "the far end of the drawn flight. A tee box does not "
@@ -6699,38 +6698,6 @@ export function ClickToPlotModal({
             )}
           </PlotField>
 
-          <PlotField
-            hide={cam === "tee"}
-            label="Flag stick" icon="⚑"
-            value={pinGreen ? `${pinGreen.x}, ${pinGreen.y}` : null}
-            accent="#ef4444"
-            info={"The hole, as the green camera sees it. It belongs to "
-                  + "the hole rather than the swing, but greens are "
-                  + "re-cut daily — so a flag marked last week is "
-                  + "describing where the cup WAS. Click the base of the "
-                  + "stick, not the flag: the flag blows."}
-          >
-            {!pinGreen && (
-              <button type="button"
-                      className={placeOnGreen === "pin" ? "small" : "ghost small"}
-                      style={{ width: "100%" }}
-                      disabled={!row.green_filename}
-                      onClick={() => {
-                        setCam("green");
-                        setPlaceOnGreen((v) => (v === "pin" ? null : "pin"));
-                      }}
-                      title="Click the BASE of the flagstick on the green view.">
-                {placeOnGreen === "pin"
-                  ? "click the flag base…" : "place it on green"}
-              </button>
-            )}
-            {pinNote && (
-              <div className="tiny" style={{ marginTop: 3, color: "#fbbf24" }}>
-                {pinNote}
-              </div>
-            )}
-          </PlotField>
-
           {/* ── WHERE THE BALL FINISHED ──────────────────────────────
               NOT THE LANDING. A descent chain ends where the ball
               stopped FALLING -- the pitch mark -- and the rollout is
@@ -6742,7 +6709,7 @@ export function ClickToPlotModal({
           <PlotField
             hide={cam === "tee"}
             label="Ball at rest" icon="⬤"
-            value={restGreen ? `${restGreen.x}, ${restGreen.y}` : null}
+            value={restGreen ? "set" : null}
             info={"Step on until the ball has STOPPED, then click it "
                   + "where it meets the green — not its middle. The "
                   + "calibration maps the ground, so a pixel up the side "
