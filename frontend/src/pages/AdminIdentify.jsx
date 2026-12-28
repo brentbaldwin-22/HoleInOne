@@ -7,6 +7,7 @@ import { Brand, Icon } from "../components/Brand.jsx";
 import { fmtDateTime } from "../time.js";
 import { visibleClips } from "./identifyWindow.js";
 import AdminNav from "../components/AdminNav.jsx";
+import { VideoLightbox } from "../components/VideoLightbox.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -56,18 +57,25 @@ const ROSTER_COLS = [
 
 /** Where "Hole 8" goes: the produced video when there is one,
  *  otherwise the Production Flow around when it should have been shot. */
-function HoleLinks({ holes }) {
+function HoleLinks({ holes, name, onWatch }) {
   if (!holes || holes.length === 0) return <span className="muted">—</span>;
   return holes.map((h, i) => (
     <span key={h.hole}>
       {i > 0 && <span className="muted"> | </span>}
       {h.clip_url ? (
-        <a href={h.clip_url} target="_blank" rel="noreferrer"
-           onClick={(e) => e.stopPropagation()}
-           title={`Hole ${h.hole} — produced video`}
-           style={{ color: "var(--primary)", fontWeight: 700 }}>
+        // OPENS IN THE CONSOLE'S VIEWER, over this page. Never a new tab.
+        <button type="button" className="ghost small"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onWatch({ url: h.clip_url, title: `${name} — Hole ${h.hole}` });
+                }}
+                title={`Hole ${h.hole} — play the produced video`}
+                style={{ width: "auto", padding: 0, font: "inherit",
+                         textTransform: "none", letterSpacing: 0,
+                         color: "var(--primary)", fontWeight: 700,
+                         textDecoration: "underline" }}>
           Hole {h.hole}
-        </a>
+        </button>
       ) : (
         <Link
           to={`/admin/production-flow?stage=raw${h.window
@@ -142,7 +150,7 @@ function ColumnHeader({ col, sort, setSort, query, setQuery }) {
 
 /** The roster as a table: a header menu per column (sort + search),
  *  and a box above that searches golfer and course together. */
-function RosterTable({ players, onPick }) {
+function RosterTable({ players, onPick, onWatch }) {
   const [general, setGeneral] = useState("");
   const [colQ, setColQ] = useState({});
   const [sort, setSort] = useState({ key: "tee", dir: "desc" });
@@ -203,7 +211,7 @@ function RosterTable({ players, onPick }) {
                 <td style={{ padding: "6px 10px" }}>{p.course_name}</td>
                 <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>{teeLabel(p.tee_time)}</td>
                 <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>
-                  <HoleLinks holes={p.holes} />
+                  <HoleLinks holes={p.holes} name={p.name} onWatch={onWatch} />
                 </td>
               </tr>
             ))}
@@ -352,6 +360,7 @@ export default function AdminIdentify() {
   // on hole change: an operator who has opened it is hunting, and
   // closing it under them on every Next is the opposite of helpful.
   const [showDayAll, setShowDayAll] = useState(false);
+  const [viewer, setViewer] = useState(null);   // produced video in the console viewer
   const [watch, setWatch] = useState(null);     // clip being played full-size
   // Bumped whenever the course or day changes, so stills still in
   // flight for the day you just left cannot land on the new grid.
@@ -543,7 +552,7 @@ export default function AdminIdentify() {
               Nobody has signed up yet.
             </p>
           ) : (
-            <RosterTable players={roster.players}
+            <RosterTable players={roster.players} onWatch={setViewer}
                          onPick={(p) => { setHoleIdx(0); setPlayer(p); }} />
           )}
           </div>
@@ -716,6 +725,11 @@ export default function AdminIdentify() {
       {/* The full clip, for when a frozen frame is not enough to tell
           two golfers in similar shirts apart. Through a portal, because
           the grid sits inside cards that would clip it. */}
+      {viewer && (
+        <VideoLightbox url={viewer.url} title={viewer.title}
+                       onClose={() => setViewer(null)} />
+      )}
+
       {watch && createPortal(
         <div className="clip-watch" onClick={() => setWatch(null)}>
           <video
