@@ -29,6 +29,130 @@ function localDateOf(iso) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+function teeDateObj(iso) {
+  return new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
+}
+
+function teeLabel(iso) {
+  const d = teeDateObj(iso);
+  return d.toLocaleString([], {
+    year: "numeric", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit",
+  });
+}
+
+const ROSTER_COLS = [
+  { key: "name", label: "Golfer", get: (p) => p.name || "" },
+  { key: "course", label: "Course", get: (p) => p.course_name || "" },
+  { key: "tee", label: "Tee time", get: (p) => teeDateObj(p.tee_time).getTime(),
+    text: (p) => teeLabel(p.tee_time) },
+  { key: "clips", label: "Swing clips", get: (p) => p.assigned || 0,
+    text: (p) => String(p.assigned || 0) },
+];
+
+/** The roster as a table: click a header to sort, type under it to
+ *  filter that column, or use the box above to search golfer + course. */
+function RosterTable({ players, onPick }) {
+  const [general, setGeneral] = useState("");
+  const [colQ, setColQ] = useState({});
+  const [sort, setSort] = useState({ key: "tee", dir: "desc" });
+
+  const norm = (v) => String(v).toLowerCase();
+  const text = (c, p) => (c.text ? c.text(p) : String(c.get(p)));
+  const g = norm(general).trim();
+  const rows = players.filter((p) => {
+    if (g && !(norm(p.name || "").includes(g) || norm(p.course_name || "").includes(g))) {
+      return false;
+    }
+    return ROSTER_COLS.every((c) => {
+      const q = norm(colQ[c.key] || "").trim();
+      return !q || norm(text(c, p)).includes(q);
+    });
+  });
+  const col = ROSTER_COLS.find((c) => c.key === sort.key);
+  rows.sort((a, b) => {
+    const x = col.get(a); const y = col.get(b);
+    const r = typeof x === "number" ? x - y : String(x).localeCompare(String(y), undefined, { sensitivity: "base" });
+    return sort.dir === "asc" ? r : -r;
+  });
+
+  const th = { textAlign: "left", padding: "6px 10px", whiteSpace: "nowrap" };
+  return (
+    <div>
+      <input
+        type="search"
+        value={general}
+        onChange={(e) => setGeneral(e.target.value)}
+        placeholder="Search golfer or course…"
+        aria-label="Search golfer or course"
+        style={{ maxWidth: 360, marginBottom: 10 }}
+      />
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr>
+              {ROSTER_COLS.map((c) => (
+                <th key={c.key} style={th} aria-sort={
+                  sort.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+                  <button type="button" className="ghost small"
+                          style={{ width: "auto", padding: 0, font: "inherit" }}
+                          onClick={() => setSort((s) => (
+                            s.key === c.key
+                              ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" }
+                              : { key: c.key, dir: c.key === "name" || c.key === "course" ? "asc" : "desc" }))}>
+                    {c.label}{sort.key === c.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
+                  </button>
+                </th>
+              ))}
+            </tr>
+            <tr>
+              {ROSTER_COLS.map((c) => (
+                <th key={c.key} style={{ ...th, paddingTop: 0 }}>
+                  <input
+                    type="search"
+                    value={colQ[c.key] || ""}
+                    onChange={(e) => setColQ((q) => ({ ...q, [c.key]: e.target.value }))}
+                    placeholder="Search…"
+                    aria-label={`Search ${c.label}`}
+                    style={{ width: "100%", minWidth: 90 }}
+                  />
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((p) => (
+              <tr key={p.id} onClick={() => onPick(p)} style={{ cursor: "pointer" }}
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === "Enter") onPick(p); }}>
+                <td style={{ padding: "6px 10px" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    {p.selfie_url
+                      ? <img src={p.selfie_url} alt="" style={{ width: 28, height: 28, borderRadius: "50%", objectFit: "cover" }} />
+                      : <span style={{ width: 28, height: 28 }} />}
+                    <b>{p.name}</b>
+                  </span>
+                </td>
+                <td style={{ padding: "6px 10px" }}>{p.course_name}</td>
+                <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>{teeLabel(p.tee_time)}</td>
+                <td style={{ padding: "6px 10px" }}>{p.assigned || 0}</td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr><td colSpan={4} className="small muted" style={{ padding: 12 }}>
+                No golfers match.
+              </td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p className="small muted" style={{ marginTop: 8 }}>
+        {rows.length} of {players.length} shown
+      </p>
+    </div>
+  );
+}
+
 /** No day picked means EVERY day: a window wide enough to hold them all. */
 function rangeWindow(localDate) {
   if (!localDate) {
@@ -411,31 +535,8 @@ export default function AdminIdentify() {
               the day a clip landed.
             </p>
           ) : (
-            <div className="pick-grid">
-              {roster.players.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="pick-tile"
-                  onClick={() => { setHoleIdx(0); setPlayer(p); }}
-                  title={`${p.name} — ${p.course_name}, ${localDateOf(p.tee_time)} — ${p.assigned} shot${p.assigned === 1 ? "" : "s"} so far`}
-                >
-                  {p.selfie_url ? (
-                    <img src={p.selfie_url} alt={p.name} />
-                  ) : (
-                    <span className="pick-empty">No photo</span>
-                  )}
-                  <span className="pick-time">
-                    {p.name}
-                    {p.assigned > 0 ? ` · ${p.assigned}` : ""}
-                    <br />
-                    <span style={{ fontWeight: 400, fontSize: "0.75em" }}>
-                      {courseId ? "" : `${p.course_name} · `}{localDateOf(p.tee_time)}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
+            <RosterTable players={roster.players}
+                         onPick={(p) => { setHoleIdx(0); setPlayer(p); }} />
           )}
         </div>
       )}
