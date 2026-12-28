@@ -477,7 +477,10 @@ export default function AdminProductionFlow() {
   // A day and a tee box. Both are server-side: the list is
   // paginated, so filtering what has already arrived would hide rows
   // from the page and leave the ones it wanted on the next one.
-  const [day, setDay] = useState("");
+  // ?day= opens pre-filtered: a course-local date, or a UTC window
+  // "<iso>/<iso>" (Player ID links here for where a swing should be).
+  const [day, setDay] = useState(
+    () => new URLSearchParams(window.location.search).get("day") || "");
   const [zone, setZone] = useState("");
   const [days, setDays] = useState([]);
   // RECORDINGS LEFT OUT BECAUSE THEIR VIDEO IS GONE, and which ones.
@@ -554,7 +557,11 @@ export default function AdminProductionFlow() {
   useEffect(() => {
     const want = STEPS[step].key;
     if (params.get("stage") !== want) {
-      setParams({ stage: want }, { replace: true });
+      setParams((prev) => {
+        const n = Object.fromEntries(prev);
+        n.stage = want;
+        return n;
+      }, { replace: true });
     }
   }, [step]);   // eslint-disable-line react-hooks/exhaustive-deps
   const polling = useRef(new Set());
@@ -2007,6 +2014,14 @@ export default function AdminProductionFlow() {
               <select value={day} className="small"
                       onChange={(e) => setDay(e.target.value)}>
                 <option value="">all days</option>
+                {day.includes("/") && (
+                  <option value={day}>
+                    {day.split("/").map((t) => new Date(t).toLocaleString([], {
+                      month: "short", day: "numeric",
+                      hour: "numeric", minute: "2-digit",
+                    })).join(" – ")}
+                  </option>
+                )}
                 {days.map((d) => (
                   <option key={d.day} value={d.day}>
                     {d.day} ({d.n})

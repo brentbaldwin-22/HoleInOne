@@ -225,6 +225,18 @@ def main():
     day_only = identify.roster(db, start=START, end=END)["players"]
     check("a day window keeps only that day's tee times",
           all(START <= p["tee_time"] < END for p in day_only))
+    rv = [p for p in everyone if p["course_id"] == river.id]
+    check("each golfer lists the course's par 3s in play order",
+          all([h["hole"] for h in p["holes"]] == [2, 8, 14, 17] for p in rv))
+    check("a hole with no produced video carries a window to look in",
+          all(h["window"] and h["window"][0] < h["window"][1]
+              for p in rv for h in p["holes"] if not h["clip_url"]))
+    owner = db.query(Participant).filter(Participant.id == rv[0]["id"]).one()
+    clip(MORNING, owner=owner.id, hole=8)
+    db.commit()
+    rv = [p for p in identify.roster(db, course_id=river.id)["players"] if p["id"] == owner.id]
+    paired = [h for p in rv for h in p["holes"] if h["clip_url"] and h["hole"] == 8]
+    check("a hole with a produced clip links to it", len(paired) >= 1, f"{len(paired)} linked")
     try:
         identify.roster(db, start=END, end=START); check("inverted window refused", False)
     except ValueError:

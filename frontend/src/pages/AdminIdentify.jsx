@@ -42,16 +42,106 @@ function teeLabel(iso) {
 }
 
 const ROSTER_COLS = [
-  { key: "name", label: "Golfer", get: (p) => p.name || "" },
-  { key: "course", label: "Course", get: (p) => p.course_name || "" },
+  { key: "name", label: "Golfer", get: (p) => p.name || "",
+    asc: "Sort A to Z", desc: "Sort Z to A" },
+  { key: "course", label: "Course", get: (p) => p.course_name || "",
+    asc: "Sort A to Z", desc: "Sort Z to A" },
   { key: "tee", label: "Tee time", get: (p) => teeDateObj(p.tee_time).getTime(),
-    text: (p) => teeLabel(p.tee_time) },
+    text: (p) => teeLabel(p.tee_time),
+    asc: "Oldest first", desc: "Newest first" },
   { key: "clips", label: "Swing clips", get: (p) => p.assigned || 0,
-    text: (p) => String(p.assigned || 0) },
+    text: (p) => (p.holes || []).map((h) => `Hole ${h.hole}`).join(" "),
+    asc: "Fewest first", desc: "Most first" },
 ];
 
-/** The roster as a table: click a header to sort, type under it to
- *  filter that column, or use the box above to search golfer + course. */
+/** Where "Hole 8" goes: the produced video when there is one,
+ *  otherwise the Production Flow around when it should have been shot. */
+function HoleLinks({ holes }) {
+  if (!holes || holes.length === 0) return <span className="muted">—</span>;
+  return holes.map((h, i) => (
+    <span key={h.hole}>
+      {i > 0 && <span className="muted"> | </span>}
+      {h.clip_url ? (
+        <a href={h.clip_url} target="_blank" rel="noreferrer"
+           onClick={(e) => e.stopPropagation()}
+           title={`Hole ${h.hole} — produced video`}
+           style={{ color: "var(--primary)", fontWeight: 700 }}>
+          Hole {h.hole}
+        </a>
+      ) : (
+        <Link
+          to={`/admin/production-flow?stage=raw${h.window
+            ? `&day=${encodeURIComponent(h.window.join("/"))}` : ""}`}
+          onClick={(e) => e.stopPropagation()}
+          className="muted"
+          title={`Hole ${h.hole} — not produced yet. Opens Production Flow around when it was shot.`}
+          style={{ textDecoration: "underline dotted" }}>
+          Hole {h.hole}
+        </Link>
+      )}
+    </span>
+  ));
+}
+
+/** One column header: click for sort + a search for that column only. */
+function ColumnHeader({ col, sort, setSort, query, setQuery }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const sorted = sort.key === col.key;
+  const active = open || sorted || !!query;
+  const item = (dir, label) => (
+    <button type="button" className="ghost small"
+            style={{ width: "100%", justifyContent: "flex-start", textAlign: "left",
+                     textTransform: "none", letterSpacing: 0, padding: "8px 10px" }}
+            onClick={() => { setSort({ key: col.key, dir }); setOpen(false); }}>
+      {dir === "asc" ? "↑" : "↓"} {label}
+      {sorted && sort.dir === dir ? " ✓" : ""}
+    </button>
+  );
+  return (
+    <th ref={ref} style={{ textAlign: "left", padding: "8px 10px", position: "relative",
+                           whiteSpace: "nowrap" }}
+        aria-sort={sorted ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button type="button" className="ghost small"
+              aria-haspopup="true" aria-expanded={open}
+              style={{ width: "auto", padding: 0, font: "inherit",
+                       color: active ? "var(--primary)" : undefined }}
+              onClick={() => setOpen((v) => !v)}>
+        {col.label}
+        {sorted ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}
+        {" "}<span aria-hidden="true" style={{ opacity: query ? 1 : 0.55 }}>⛛</span>
+      </button>
+      {open && (
+        <div style={{ position: "absolute", top: "100%", left: 0, zIndex: 20, width: 230,
+                      background: "var(--paper, #fff)", border: "1px solid var(--rule)",
+                      borderRadius: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
+                      padding: 6, whiteSpace: "normal" }}>
+          {item("asc", col.asc)}
+          {item("desc", col.desc)}
+          <hr style={{ margin: "6px 0", border: 0, borderTop: "1px solid var(--rule)" }} />
+          <input type="search" autoFocus value={query}
+                 onChange={(e) => setQuery(e.target.value)}
+                 placeholder="Search…" aria-label={`Search ${col.label}`}
+                 style={{ width: "100%" }} />
+        </div>
+      )}
+    </th>
+  );
+}
+
+/** The roster as a table: a header menu per column (sort + search),
+ *  and a box above that searches golfer and course together. */
 function RosterTable({ players, onPick }) {
   const [general, setGeneral] = useState("");
   const [colQ, setColQ] = useState({});
@@ -76,7 +166,6 @@ function RosterTable({ players, onPick }) {
     return sort.dir === "asc" ? r : -r;
   });
 
-  const th = { textAlign: "left", padding: "6px 10px", whiteSpace: "nowrap" };
   return (
     <div>
       <input
@@ -92,31 +181,9 @@ function RosterTable({ players, onPick }) {
           <thead>
             <tr>
               {ROSTER_COLS.map((c) => (
-                <th key={c.key} style={th} aria-sort={
-                  sort.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-                  <button type="button" className="ghost small"
-                          style={{ width: "auto", padding: 0, font: "inherit" }}
-                          onClick={() => setSort((s) => (
-                            s.key === c.key
-                              ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" }
-                              : { key: c.key, dir: c.key === "name" || c.key === "course" ? "asc" : "desc" }))}>
-                    {c.label}{sort.key === c.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
-                  </button>
-                </th>
-              ))}
-            </tr>
-            <tr>
-              {ROSTER_COLS.map((c) => (
-                <th key={c.key} style={{ ...th, paddingTop: 0 }}>
-                  <input
-                    type="search"
-                    value={colQ[c.key] || ""}
-                    onChange={(e) => setColQ((q) => ({ ...q, [c.key]: e.target.value }))}
-                    placeholder="Search…"
-                    aria-label={`Search ${c.label}`}
-                    style={{ width: "100%", minWidth: 90 }}
-                  />
-                </th>
+                <ColumnHeader key={c.key} col={c} sort={sort} setSort={setSort}
+                              query={colQ[c.key] || ""}
+                              setQuery={(v) => setColQ((q) => ({ ...q, [c.key]: v }))} />
               ))}
             </tr>
           </thead>
@@ -135,7 +202,9 @@ function RosterTable({ players, onPick }) {
                 </td>
                 <td style={{ padding: "6px 10px" }}>{p.course_name}</td>
                 <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>{teeLabel(p.tee_time)}</td>
-                <td style={{ padding: "6px 10px" }}>{p.assigned || 0}</td>
+                <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>
+                  <HoleLinks holes={p.holes} />
+                </td>
               </tr>
             ))}
             {rows.length === 0 && (
@@ -519,14 +588,6 @@ export default function AdminIdentify() {
 
       {roster && !player && (
         <div className="card">
-          <div className="inline" style={{ justifyContent: "space-between", width: "100%", marginBottom: 12 }}>
-            <h3 style={{ margin: 0 }}>Who played</h3>
-            <span className="small muted">
-              {roster.players.length} golfer{roster.players.length === 1 ? "" : "s"}
-              {courseId ? "" : " · all courses"}
-              {day ? "" : " · all days"}
-            </span>
-          </div>
 
           {roster.players.length === 0 ? (
             <p className="small muted">

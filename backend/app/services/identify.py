@@ -366,6 +366,39 @@ def roster(db: Session, course_id: int | None = None,
             .all()
         ):
             tally[pid] = n
+    # The produced video for each (golfer, hole): their latest clip on
+    # that hole that has a video. One query for the whole roster.
+    produced: dict[tuple[int, int], VideoClip] = {}
+    if ids:
+        for c_ in (
+            db.query(VideoClip)
+            .filter(VideoClip.participant_id.in_(ids), VideoClip.source_url.isnot(None))
+            .order_by(VideoClip.captured_at)
+            .all()
+        ):
+            produced[(c_.participant_id, c_.hole_number)] = c_
+
+    def _holes(p, tt, c):
+        try:
+            par3s = sorted({int(h) for h in (c.par3_holes or [])})
+        except (TypeError, ValueError):
+            par3s = []
+        # A course with none recorded still shows the holes they have clips on.
+        par3s = par3s or sorted({h for (pid, h) in produced if pid == p.id})
+        out = []
+        for h in par3s:
+            w = shot_window(tt.starts_at, h)
+            clip_ = produced.get((p.id, h))
+            out.append({
+                "hole": h,
+                "clip_url": clip_.source_url if clip_ else None,
+                # Where the footage should be, as UTC instants, for the
+                # Production Flow link when nothing is produced yet.
+                "window": ([w[0].isoformat() + "Z", w[1].isoformat() + "Z"]
+                           if w else None),
+            })
+        return out
+
     return {
         "players": [
             {
@@ -376,6 +409,7 @@ def roster(db: Session, course_id: int | None = None,
                 "course_id": c.id,
                 "course_name": c.name,
                 "assigned": tally.get(p.id, 0),
+                "holes": _holes(p, tt, c),
             }
             for p, tt, c in rows
         ],

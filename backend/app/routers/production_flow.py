@@ -1176,6 +1176,21 @@ def _day_bounds_utc(day: str):
     Returns (lo, hi) as naive UTC, half-open, or None when the date
     cannot be read.
     """
+    # A TIME WINDOW, "<iso>/<iso>" in UTC, for links that know roughly
+    # when a swing happened (Player ID -> the flow). Carried in the same
+    # `day` parameter so every endpoint that takes the filter takes this.
+    if "/" in (day or ""):
+        try:
+            from datetime import datetime as _dt
+            _a, _b2 = (x.strip() for x in day.split("/", 1))
+            _lo = _dt.fromisoformat(_a.replace("Z", "+00:00"))
+            _hi = _dt.fromisoformat(_b2.replace("Z", "+00:00"))
+            _lo = _lo.astimezone(timezone.utc).replace(tzinfo=None) if _lo.tzinfo else _lo
+            _hi = _hi.astimezone(timezone.utc).replace(tzinfo=None) if _hi.tzinfo else _hi
+            return (_lo, _hi) if _hi > _lo else None
+        except Exception as exc:  # noqa: BLE001
+            log.warning("flow: could not read the window %r (%s)", day, exc)
+            return None
     try:
         from datetime import datetime as _dt
         from zoneinfo import ZoneInfo
