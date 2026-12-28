@@ -35,7 +35,7 @@ export function Brand({ subtitle, hideAccount }) {
             alt="TeeVision"
             className="tv-logo"
             width="1200"
-            height="348"
+            height="376"
           />
         ) : (
           <img

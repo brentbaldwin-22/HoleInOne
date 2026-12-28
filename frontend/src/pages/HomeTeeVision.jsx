@@ -106,7 +106,7 @@ export default function HomeTeeVision() {
         <header className="tv-header">
           <Link to="/" className="tv-wordmark" aria-label="TeeVision home">
             <img src={asset("tv/teevision-wordmark-ivory.png")} alt=""
-                 width="1200" height="348" />
+                 width="1200" height="376" />
           </Link>
 
           <nav className="tv-nav" aria-label="Primary">

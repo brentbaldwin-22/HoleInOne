@@ -78,10 +78,11 @@ if main.exists():
     a = np.asarray(im.convert("RGB")).astype(int)
     check("its ground is the site's cream, not black",
           a[2, 2].min() > 200, f"rgb{tuple(a[2, 2])}")
-    band = a[int(a.shape[0] * 0.78):]
-    check("its first word is dark on that ground",
-          (band.max(2) < 70).sum() > 2000,
-          f"{int((band.max(2) < 70).sum())} px")
+    # The Forest & Gold wordmark is centred on its plate, with the arc
+    # above it, so look at the whole file rather than a bottom strip.
+    check("its lettering is dark on that ground",
+          (a.max(2) < 70).sum() > 2000,
+          f"{int((a.max(2) < 70).sum())} px")
 
 print("\n5. the email footer logo is opaque, so dark mode cannot eat it")
 # A mail client in dark mode composites a transparent PNG onto its own

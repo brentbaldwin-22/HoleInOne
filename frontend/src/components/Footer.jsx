@@ -11,7 +11,7 @@ function TeevisionFooter() {
         <Link to="/" className="tv-footer-logo" aria-label="TeeVision home"
               onClick={() => window.scrollTo({ top: 0 })}>
           <img src={asset("tv/teevision-wordmark.png")} alt=""
-               width="1200" height="348" />
+               width="1200" height="376" />
         </Link>
         <span className="tv-footer-tag">
           Every par-3 shot, traced and delivered.
