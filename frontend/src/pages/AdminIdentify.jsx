@@ -7,6 +7,7 @@ import { Brand, Icon } from "../components/Brand.jsx";
 import { fmtDateTime } from "../time.js";
 import { visibleClips } from "./identifyWindow.js";
 import AdminNav from "../components/AdminNav.jsx";
+import { VideoLightbox } from "../components/VideoLightbox.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -59,27 +60,47 @@ const ROSTER_COLS = [
 function HoleLinks({ holes, name, onWatch }) {
   // Every hole opens Production Flow in a viewer over this page.
   if (!holes || holes.length === 0) return <span className="muted">—</span>;
+  const sep = (i) => (i > 0 ? <span className="muted"> | </span> : null);
+  const iconBtn = { width: "auto", padding: "0 3px", font: "inherit",
+                    textTransform: "none", letterSpacing: 0,
+                    color: "var(--primary)" };
   return holes.map((h, i) => {
-    const q = h.clip_id
-      ? `stage=final&clip=${h.clip_id}&golfer=${encodeURIComponent(name || "")}`
-      : `stage=raw${h.window ? `&day=${encodeURIComponent(h.window.join("/"))}` : ""}`;
+    const flow = (q) => ({
+      src: `/admin/production-flow?embed=1&${q}`,
+      title: `${name} — Hole ${h.hole}`,
+    });
+    if (h.clip_id) {
+      // Produced: ▶ plays it right here, ✎ opens it in Production Flow.
+      return (
+        <span key={h.hole}>
+          {sep(i)}
+          <b>Hole {h.hole}</b>
+          <button type="button" className="ghost small" style={iconBtn}
+                  aria-label={`Play hole ${h.hole}`} title="Play the produced video"
+                  onClick={(e) => { e.stopPropagation();
+                    onWatch({ url: h.clip_url, title: `${name} — Hole ${h.hole}` }); }}>
+            ▶
+          </button>
+          <button type="button" className="ghost small" style={iconBtn}
+                  aria-label={`Edit hole ${h.hole} in Production Flow`}
+                  title="Open in Production Flow to view or edit"
+                  onClick={(e) => { e.stopPropagation();
+                    onWatch(flow(`stage=final&clip=${h.clip_id}&golfer=${encodeURIComponent(name || "")}`)); }}>
+            ✎
+          </button>
+        </span>
+      );
+    }
+    const q = `stage=raw${h.window ? `&day=${encodeURIComponent(h.window.join("/"))}` : ""}`;
     return (
       <span key={h.hole}>
-        {i > 0 && <span className="muted"> | </span>}
+        {sep(i)}
         <button type="button" className="ghost small"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onWatch({ src: `/admin/production-flow?embed=1&${q}`,
-                            title: `${name} — Hole ${h.hole}` });
-                }}
-                title={h.clip_id
-                  ? `Hole ${h.hole} — open this video in Production Flow`
-                  : `Hole ${h.hole} — not produced yet. Opens Production Flow around when it was shot.`}
+                onClick={(e) => { e.stopPropagation(); onWatch(flow(q)); }}
+                title={`Hole ${h.hole} — not produced yet. Opens Production Flow around when it was shot.`}
                 style={{ width: "auto", padding: 0, font: "inherit",
                          textTransform: "none", letterSpacing: 0,
-                         fontWeight: h.clip_id ? 700 : 400,
-                         color: h.clip_id ? "var(--primary)" : undefined,
-                         textDecoration: h.clip_id ? "underline" : "underline dotted" }}>
+                         textDecoration: "underline dotted" }}>
           Hole {h.hole}
         </button>
       </span>
@@ -721,7 +742,12 @@ export default function AdminIdentify() {
       {/* The full clip, for when a frozen frame is not enough to tell
           two golfers in similar shirts apart. Through a portal, because
           the grid sits inside cards that would clip it. */}
-      {viewer && (
+      {viewer && viewer.url && (
+        <VideoLightbox url={viewer.url} title={viewer.title}
+                       onClose={() => setViewer(null)} />
+      )}
+
+      {viewer && viewer.src && (
         <div role="dialog" aria-modal="true" aria-label={viewer.title}
              onClick={() => setViewer(null)}
              style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)",
