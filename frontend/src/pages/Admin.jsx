@@ -4,6 +4,7 @@ import { api, API_BASE } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import useSiteTheme from "../hooks/useSiteTheme.js";
 import { logoUrl } from "../theme.js";
+import useTeevision, { asset } from "../design.js";
 import { fmtDateTime } from "../time.js";
 import AdminNav from "../components/AdminNav.jsx";
 
@@ -29,6 +30,7 @@ function today() {
 
 export default function Admin() {
   const theme = useSiteTheme();
+  const tv = useTeevision();
   const [adminPassword, setAdminPassword] = useState(() => readStoredPassword());
   // TRUSTED UNTIL THE SERVER SAYS OTHERWISE. This started false, so
   // every page load began signed out and only the first successful
@@ -127,9 +129,10 @@ export default function Admin() {
               around the old banner's whitespace and would have cut the
               top and bottom off the current mark. */}
           <img
-            src={logoUrl(theme.direction)}
+            src={tv ? asset("tv/teevision-wordmark.png") : logoUrl(theme.direction)}
             alt="TeeVision"
-            style={{ height: 62, width: "auto", display: "block" }}
+            style={tv ? { width: 190, height: "auto", display: "block" }
+                      : { height: 62, width: "auto", display: "block" }}
           />
           <div className="tag">Operator Console</div>
         </div>

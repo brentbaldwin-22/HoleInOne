@@ -4,9 +4,11 @@ import { api, getOperatorToken, setOperatorToken } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import useSiteTheme from "../hooks/useSiteTheme.js";
 import { logoUrl } from "../theme.js";
+import useTeevision, { asset } from "../design.js";
 
 export default function OperatorDashboard() {
   const theme = useSiteTheme();
+  const tv = useTeevision();
   const nav = useNavigate();
   const [data, setData] = useState(null);
   const [participants, setParticipants] = useState(null);
@@ -59,9 +61,10 @@ export default function OperatorDashboard() {
               around the old banner's whitespace and would have cut the
               top and bottom off the current mark. */}
           <img
-            src={logoUrl(theme.direction)}
+            src={tv ? asset("tv/teevision-wordmark.png") : logoUrl(theme.direction)}
             alt="TeeVision"
-            style={{ height: 62, width: "auto", display: "block" }}
+            style={tv ? { width: 190, height: "auto", display: "block" }
+                      : { height: 62, width: "auto", display: "block" }}
           />
           <div className="tag">{data.course.name} · operator</div>
         </div>
