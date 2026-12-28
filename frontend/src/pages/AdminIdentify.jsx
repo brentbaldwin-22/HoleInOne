@@ -61,7 +61,7 @@ function HoleLinks({ holes, name, onWatch }) {
   if (!holes || holes.length === 0) return <span className="muted">—</span>;
   return holes.map((h, i) => {
     const q = h.clip_id
-      ? `stage=final&clip=${h.clip_id}`
+      ? `stage=final&clip=${h.clip_id}&golfer=${encodeURIComponent(name || "")}`
       : `stage=raw${h.window ? `&day=${encodeURIComponent(h.window.join("/"))}` : ""}`;
     return (
       <span key={h.hole}>

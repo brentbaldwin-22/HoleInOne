@@ -1179,6 +1179,29 @@ export default function AdminProductionFlow() {
     return seen;
   })();
 
+  // ── THE SWING A GOLFER IS LINKED TO (?clip=ID&golfer=NAME) ─────
+  // Player ID opens this page on one recording. The golfer's own clip,
+  // and the cut it came from, are outlined and labelled so they can be
+  // found among the other swings in the band.
+  const wantClip = Number(params.get("clip")) || 0;
+  const golferName = params.get("golfer") || "this golfer";
+  const targetClip = wantClip
+    ? [...(finals || []), ...(drafts || [])].find((x) => x.id === wantClip)
+    : null;
+  const mineStyle = (yes) => (yes ? {
+    outline: "3px solid #b8935a", outlineOffset: 2,
+    boxShadow: "0 0 0 6px rgba(184,147,90,0.25)" } : {});
+  const mineTag = (yes) => (yes ? (
+    <div ref={(el) => { if (el && !el.dataset.seen) {
+           el.dataset.seen = "1";
+           el.scrollIntoView({ block: "center", behavior: "smooth" }); } }}
+         className="small"
+         style={{ background: "#b8935a", color: "#fff", fontWeight: 700,
+                  padding: "3px 8px", borderRadius: 4, marginBottom: 6 }}>
+      ★ {golferName}'s swing
+    </div>
+  ) : null);
+
   const rawCard = (r, run, busy) => {
     // ── TWO DIFFERENT "DO NOT TOUCH THIS" ─────────────────────────
     //
@@ -1427,7 +1450,9 @@ export default function AdminProductionFlow() {
     const hand = k.detector === "manual";
     return (
     <div key={k.id} className="card tight"
-         style={{ margin: 0, opacity: making ? 0.55 : 1 }}>
+         style={{ margin: 0, opacity: making ? 0.55 : 1,
+                  ...mineStyle(!!targetClip && targetClip.audio_cut_id === k.id) }}>
+      {mineTag(!!targetClip && targetClip.audio_cut_id === k.id)}
       {making && (
         <div className="tiny" style={{ marginBottom: 4, padding: "3px 6px",
                                        borderRadius: 4,
@@ -1702,7 +1727,9 @@ export default function AdminProductionFlow() {
     return (
     <div key={c.id} className="card tight"
          style={{ margin: 0, opacity: makingNote ? 0.55 : done ? 0.8 : 1,
-                  pointerEvents: makingNote ? "none" : undefined }}>
+                  pointerEvents: makingNote ? "none" : undefined,
+                  ...mineStyle(c.id === wantClip) }}>
+      {mineTag(c.id === wantClip)}
       {makingNote}
       <div className="small">
         {/* THE SWING FIRST: it is what joins this card to the cut in
@@ -1830,7 +1857,8 @@ export default function AdminProductionFlow() {
           {c.group_label}
         </div>
       )}
-      <div className="card tight" style={{ margin: 0 }}>
+      <div className="card tight" style={{ margin: 0, ...mineStyle(c.id === wantClip) }}>
+        {mineTag(c.id === wantClip)}
         {c.url && (
           <video src={c.url} controls preload="metadata"
                  poster={c.thumbnail_url || undefined}
