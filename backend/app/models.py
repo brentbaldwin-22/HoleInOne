@@ -260,6 +260,17 @@ class VideoClip(Base):
     #     "model": str, "ts": iso8601
     #   }
     tracer_diagnostics: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+
+    # The written swing analysis, generated on demand from the tee
+    # footage and cached here. Stored rather than produced on page
+    # load because every read is a vision call we pay for and the
+    # answer never changes once the clip is final. Shape is whatever
+    # services/swing_review.analyse returns:
+    #   {ok, summary, good[], costing[], improve[], tempo{}, model}
+    #
+    # NOT the same thing as CameraEvent.swing_analysis, which is the
+    # rig's keep-or-discard verdict on the raw event.
+    swing_review: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     # ── WHERE THIS CLIP IS IN THE PRODUCTION FLOW ───────────────────
     #
     # A COLUMN, NOT AN INFERENCE. "Produced" has been read off

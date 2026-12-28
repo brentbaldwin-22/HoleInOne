@@ -105,6 +105,7 @@ from ..schemas import (
 )
 from ..services import notifications, storage, thanks, tracer_examples
 from ..services import identify, lens_zoom, revenue, shot_still, site_theme, tee_roi, workload
+from ..services import swing_review
 from ..services.matcher import match_clip
 from ..services.timeline import map_across, map_back, parse_gaps
 from ..services.qr import generate_qr_png
@@ -1701,6 +1702,52 @@ def list_all_clips(
                 ),
             }
         )
+    return out
+
+
+@router.post("/clips/{clip_id}/swing-review")
+def clip_swing_review(
+    clip_id: int, force: int = 0, db: Session = Depends(get_db),
+):
+    """Written analysis of the golfer's swing on a produced clip.
+
+    Generated on first request and stored on the row, so the second
+    open is instant and we pay for one vision call per clip rather
+    than one per page load. `force=1` regenerates.
+
+    Reads the TEE footage: the analysis is of a swing, and the green
+    camera never sees one.
+    """
+    clip = db.get(VideoClip, clip_id)
+    if not clip:
+        raise HTTPException(404, "clip not found")
+    if clip.swing_review and not force:
+        return clip.swing_review
+
+    ok, why = swing_review.available()
+    if not ok:
+        raise HTTPException(503, f"swing analysis unavailable: {why}")
+
+    # tee_clip_url first -- it is the tee segment alone, so there is no
+    # cut to the green for the analyser to work around.
+    src_url = clip.tee_clip_url or clip.tracer_url or clip.source_url
+    if not src_url:
+        raise HTTPException(400, "clip has no video to analyse")
+    src_name = src_url.split("?")[0].rsplit("/", 1)[-1]
+    if not storage.ensure_local(CLIPS_DIR, src_name):
+        raise HTTPException(404, f"source file {src_name} not found")
+
+    course_name = None
+    if clip.course_id:
+        c = db.get(Course, clip.course_id)
+        course_name = getattr(c, "name", None) if c else None
+
+    out = swing_review.analyse(
+        CLIPS_DIR / src_name, hole=clip.hole_number, course=course_name,
+    )
+    if out.get("ok"):
+        clip.swing_review = out
+        db.commit()
     return out
 
 

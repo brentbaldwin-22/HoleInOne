@@ -233,6 +233,8 @@ def _migrate() -> None:
             statements.append("ALTER TABLE video_clips ADD COLUMN long_upload_id INTEGER")
         if "tracer_diagnostics" not in clip_cols:
             statements.append("ALTER TABLE video_clips ADD COLUMN tracer_diagnostics JSON")
+        if "swing_review" not in clip_cols:
+            statements.append("ALTER TABLE video_clips ADD COLUMN swing_review JSON")
 
     # CameraEvent additions
     if "camera_events" in inspector.get_table_names():

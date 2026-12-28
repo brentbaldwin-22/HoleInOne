@@ -474,6 +474,16 @@ export const api = {
       // would have explained it.
       timeoutMs: 300000,
     }),
+  // Generated on first call and cached on the row, so this is slow
+  // once per clip and instant after. The timeout is generous because
+  // the first call is a motion scan plus a vision call on a shared
+  // CPU; a cached one returns immediately.
+  clipSwingReview: (key, clipId, force = false) =>
+    request(`/api/admin/clips/${clipId}/swing-review${force ? "?force=1" : ""}`, {
+      method: "POST",
+      adminPassword: key,
+      timeoutMs: 180000,
+    }),
   setClipBroadcast: (key, clipId, broadcast) =>
     request(`/api/admin/clips/${clipId}/broadcast`, {
       method: "POST",

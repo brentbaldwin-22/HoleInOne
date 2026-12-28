@@ -24,12 +24,60 @@ function isProduced(c) {
   return false;
 }
 
+const swingStyle = {
+  fontSize: "0.82rem",
+  lineHeight: 1.45,
+  marginTop: "0.55rem",
+  padding: "0.6rem 0.7rem",
+  borderRadius: 6,
+  border: "1px solid var(--line, rgba(128,128,128,0.3))",
+  background: "rgba(128,128,128,0.06)",
+};
+
 const diagStyle = {
   fontSize: "0.72rem",
   opacity: 0.75,
   marginTop: "0.35rem",
   fontFamily: "ui-monospace, SFMono-Regular, monospace",
 };
+
+function SwingPanel({ data }) {
+  if (!data) return null;
+  if (!data.ok) {
+    return (
+      <div style={swingStyle}>
+        <b>No analysis.</b> {data.error || "unknown error"}
+      </div>
+    );
+  }
+  const { tempo } = data;
+  const list = (title, items) =>
+    items && items.length ? (
+      <div style={{ marginTop: 10 }}>
+        <div style={{ fontWeight: 600, marginBottom: 3 }}>{title}</div>
+        <ul style={{ margin: 0, paddingLeft: 18 }}>
+          {items.map((t, i) => <li key={i} style={{ marginBottom: 2 }}>{t}</li>)}
+        </ul>
+      </div>
+    ) : null;
+  return (
+    <div style={swingStyle}>
+      {tempo && tempo.ratio ? (
+        <div className="tiny muted" style={{ marginBottom: 8 }}>
+          backswing <code>{tempo.backswing_sec}s</code> · downswing{" "}
+          <code>{tempo.downswing_sec}s</code> · tempo{" "}
+          <code>{tempo.ratio}:1</code>
+        </div>
+      ) : null}
+      {String(data.summary || "").split(/\n\n+/).map((p, i) => (
+        <p key={i} style={{ margin: i ? "7px 0 0" : 0 }}>{p}</p>
+      ))}
+      {list("What's working", data.good)}
+      {list("What's costing you", data.costing)}
+      {list("What to work on", data.improve)}
+    </div>
+  );
+}
 
 export default function AdminProducedClips() {
   const adminPassword =
@@ -65,6 +113,27 @@ export default function AdminProducedClips() {
   // framing looks the same whether the pan never ran, the cut was
   // never found, or the flag was never located — this says which.
   const [vertInfo, setVertInfo] = useState(null);
+  // Swing analysis per clip: { [clipId]: result }. Kept here rather
+  // than on the row so an open panel survives the list re-rendering
+  // around it.
+  const [swing, setSwing] = useState({});
+  const [swingBusy, setSwingBusy] = useState(null);
+
+  async function openSwing(clip) {
+    if (swing[clip.id]) {                 // open -> close, no refetch
+      setSwing((m) => ({ ...m, [clip.id]: null }));
+      return;
+    }
+    setSwingBusy(clip.id);
+    try {
+      const out = await api.clipSwingReview(adminPassword, clip.id);
+      setSwing((m) => ({ ...m, [clip.id]: out }));
+    } catch (e) {
+      setSwing((m) => ({ ...m, [clip.id]: { ok: false, error: e.message } }));
+    } finally {
+      setSwingBusy(null);
+    }
+  }
 
   async function toggleBroadcast(clip) {
     setBusyId(clip.id);
@@ -233,6 +302,18 @@ export default function AdminProducedClips() {
                   type="button"
                   className="ghost"
                   style={{ width: "auto" }}
+                  onClick={() => openSwing(c)}
+                  disabled={swingBusy === c.id}
+                  title="Read this golfer's swing — tempo measured off the video, then a written analysis. Generated once, then stored."
+                >
+                  {swingBusy === c.id
+                    ? "…"
+                    : swing[c.id] ? "Hide swing" : "Swing analysis"}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  style={{ width: "auto" }}
                   onClick={(e) => openVertical(c, e)}
                   disabled={busyId === c.id}
                   title={c.vertical_url
@@ -264,6 +345,7 @@ export default function AdminProducedClips() {
                   🗑
                 </button>
               </div>
+              {swing[c.id] ? <SwingPanel data={swing[c.id]} /> : null}
               {(() => {
                 // THE FOUR ANCHORS, ON EVERY CARD. This used to render
                 // only for whichever clip was rendered last, so the
