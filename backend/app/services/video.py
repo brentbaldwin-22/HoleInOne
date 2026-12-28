@@ -1576,6 +1576,7 @@ def probe_video_info(path: Path, use_cache: bool = True) -> dict:
                     "-select_streams", "v:0",
                     "-show_entries",
                     "stream=codec_name,r_frame_rate,nb_frames,width,height:"
+                    "stream_side_data=rotation:stream_tags=rotate:"
                     "format=duration",
                     "-of", "json", str(path),
                 ],
@@ -1604,6 +1605,26 @@ def probe_video_info(path: Path, use_cache: bool = True) -> dict:
                 info[key] = int(v) if v is not None else None
             except (TypeError, ValueError):
                 info[key] = None
+        # A PHONE HELD UPRIGHT writes a landscape-coded stream with a
+        # rotation flag, and every decoder here (ffmpeg, OpenCV) turns the
+        # picture by it. ffprobe's width/height are the CODED size, so
+        # without this a vertical upload was recorded as 1920x1080 while
+        # its frames come out 1080x1920 -- the edit stage was sized to the
+        # wrong shape and every plotted point landed in the wrong place.
+        try:
+            _rot = None
+            for _sd in (stream.get("side_data_list") or []):
+                if "rotation" in _sd:
+                    _rot = float(_sd["rotation"])
+            if _rot is None:
+                _t = (stream.get("tags") or {}).get("rotate")
+                _rot = float(_t) if _t is not None else None
+            if (_rot is not None and round(abs(_rot)) % 180 == 90
+                    and info["width"] and info["height"]):
+                info["width"], info["height"] = info["height"], info["width"]
+                info["rotation"] = int(round(_rot))
+        except (TypeError, ValueError):
+            pass
         dur = (data.get("format") or {}).get("duration")
         try:
             info["duration"] = float(dur) if dur is not None else None
