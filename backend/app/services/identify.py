@@ -330,6 +330,58 @@ def day(db: Session, course_id: int, start: datetime, end: datetime) -> dict:
     }
 
 
+def roster(db: Session, course_id: int | None = None,
+           start: datetime | None = None, end: datetime | None = None) -> dict:
+    """Every golfer who signed up, newest tee time first.
+
+    Course and window are both OPTIONAL filters; with neither it is
+    everyone, across every course and day. Deliberately light: no shirt
+    read and no clips, because a roster this wide must load at once --
+    the shirt, windows and footage come from day() once a player is
+    picked.
+    """
+    if start is not None and end is not None and end <= start:
+        raise ValueError("the end of the day must come after its start")
+    q = (
+        db.query(Participant, TeeTime, Course)
+        .join(TeeTime, Participant.tee_time_id == TeeTime.id)
+        .join(Course, TeeTime.course_id == Course.id)
+    )
+    if course_id is not None:
+        q = q.filter(TeeTime.course_id == course_id)
+    if start is not None:
+        q = q.filter(TeeTime.starts_at >= start)
+    if end is not None:
+        q = q.filter(TeeTime.starts_at < end)
+    rows = q.order_by(TeeTime.starts_at.desc(), Participant.id.desc()).all()
+
+    ids = [p.id for p, _, _ in rows]
+    tally: dict[int, int] = {}
+    if ids:
+        from sqlalchemy import func
+        for pid, n in (
+            db.query(VideoClip.participant_id, func.count(VideoClip.id))
+            .filter(VideoClip.participant_id.in_(ids))
+            .group_by(VideoClip.participant_id)
+            .all()
+        ):
+            tally[pid] = n
+    return {
+        "players": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "selfie_url": f"/uploads/{p.selfie_path}" if p.selfie_path else None,
+                "tee_time": tt.starts_at,
+                "course_id": c.id,
+                "course_name": c.name,
+                "assigned": tally.get(p.id, 0),
+            }
+            for p, tt, c in rows
+        ],
+    }
+
+
 def pair(db: Session, clip_id: int, participant_id: int) -> dict:
     """Put a name on a shot.
 

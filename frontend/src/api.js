@@ -397,6 +397,14 @@ export const api = {
       + `&end=${encodeURIComponent(end)}`,
       { adminPassword: key },
     ),
+  // Everyone who signed up. Course and window are both optional filters.
+  identifyRoster: (key, { courseId, start, end } = {}) => {
+    const q = new URLSearchParams();
+    if (courseId) q.set("course_id", courseId);
+    if (start) q.set("start", start);
+    if (end) q.set("end", end);
+    return request(`/api/admin/identify/roster?${q}`, { adminPassword: key });
+  },
   identifyDay: (key, { courseId, start, end }) =>
     request(
       `/api/admin/identify/day?course_id=${courseId}`

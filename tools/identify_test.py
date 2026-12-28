@@ -212,6 +212,24 @@ def main():
     check("returning the clip to the unidentified pile",
           db.get(VideoClip, shots[0].id).processing_status == ClipProcessingStatus.unassigned.value)
 
+    print("\nthe roster: everyone, narrowed only on request")
+    everyone = identify.roster(db)["players"]
+    check("no filters lists every golfer across courses and days",
+          {p["id"] for p in everyone} == {p.id for p in db.query(Participant).all()},
+          f"{len(everyone)} listed")
+    check("newest tee time first",
+          [p["tee_time"] for p in everyone] == sorted((p["tee_time"] for p in everyone), reverse=True))
+    only_river = identify.roster(db, course_id=river.id)["players"]
+    check("a course filter drops the other course",
+          all(p["course_id"] == river.id for p in only_river) and len(only_river) < len(everyone))
+    day_only = identify.roster(db, start=START, end=END)["players"]
+    check("a day window keeps only that day's tee times",
+          all(START <= p["tee_time"] < END for p in day_only))
+    try:
+        identify.roster(db, start=END, end=START); check("inverted window refused", False)
+    except ValueError:
+        check("inverted window refused", True)
+
     print("\nwhat it refuses")
     for label, fn in [
         ("a clip that does not exist", lambda: identify.pair(db, 999999, alex.id)),

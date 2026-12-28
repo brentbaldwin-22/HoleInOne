@@ -11,13 +11,6 @@ import AdminNav from "../components/AdminNav.jsx";
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
 
-/** Today on the OPERATOR's clock, as the value a date input wants. */
-function todayLocal() {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
 /**
  * One local calendar day as a pair of UTC instants.
  *
@@ -28,6 +21,22 @@ function todayLocal() {
  * is the one that draws the boundary. setDate() rather than +24h, so the
  * day a clock changes is still one day.
  */
+/** The local calendar day an instant falls on, as a date input's value. */
+function localDateOf(iso) {
+  // Stored datetimes are naive UTC, so read them as UTC.
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** No day picked means EVERY day: a window wide enough to hold them all. */
+function rangeWindow(localDate) {
+  if (!localDate) {
+    return { start: "2000-01-01T00:00:00Z", end: "2100-01-01T00:00:00Z" };
+  }
+  return dayWindow(localDate);
+}
+
 function dayWindow(localDate) {
   const start = new Date(`${localDate}T00:00`);
   const end = new Date(start);
@@ -134,7 +143,9 @@ export default function AdminIdentify() {
   // native date input cannot be typed into: it is a row of segments, and
   // the first digit makes the value briefly "", which React then writes
   // back over the segment being typed.
-  const [day, setDay] = useState(todayLocal);
+  const [day, setDay] = useState("");   // "" = every day
+  const [roster, setRoster] = useState(null);
+  const [dateKey, setDateKey] = useState(0);
   const [data, setData] = useState(null);
   const [player, setPlayer] = useState(null);   // the golfer being worked on
   const [busy, setBusy] = useState(null);       // clip id mid-request
@@ -157,7 +168,7 @@ export default function AdminIdentify() {
   useEffect(() => {
     (async () => {
       try {
-        setCourses(await api.identifyCourses(adminPassword, dayWindow(day)));
+        setCourses(await api.identifyCourses(adminPassword, rangeWindow(day)));
       } catch (e) {
         setError(e.message);
       }
@@ -165,19 +176,38 @@ export default function AdminIdentify() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day]);
 
-  async function load(cid = courseId, d = day) {
+  // The roster: everyone who signed up, narrowed by course and day only
+  // when those are set. Light: no clips, no shirts.
+  async function loadRoster(cid = courseId, d = day) {
+    try {
+      const w = d ? dayWindow(d) : {};
+      setRoster(await api.identifyRoster(adminPassword, { courseId: cid, ...w }));
+    } catch (e) {
+      setRoster(null);
+      setError(e.message);
+    }
+  }
+
+  // One golfer's footage: their course, on the day they teed off.
+  async function loadPlayer(p) {
     run.current += 1;
     setStills({});
-    if (!cid) { setData(null); return; }
+    if (!p) { setData(null); return; }
     setError(null);
     try {
-      const d2 = await api.identifyDay(adminPassword, { courseId: cid, ...dayWindow(d) });
+      const d2 = await api.identifyDay(adminPassword, {
+        courseId: p.course_id, ...dayWindow(localDateOf(p.tee_time)),
+      });
       setData(d2);
       loadStills(d2.clips || []);
     } catch (e) {
       setData(null);
       setError(e.message);
     }
+  }
+
+  async function load() {
+    await Promise.all([loadRoster(), loadPlayer(player)]);
   }
 
   /**
@@ -211,7 +241,8 @@ export default function AdminIdentify() {
     await Promise.all([worker(), worker(), worker()]);
   }
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [courseId, day]);
+  useEffect(() => { loadRoster(); /* eslint-disable-next-line */ }, [courseId, day]);
+  useEffect(() => { loadPlayer(player); /* eslint-disable-next-line */ }, [player?.id]);
 
   // The roster row the page is currently working on, re-read from the
   // freshest payload so its tally moves as clips are paired.
@@ -316,7 +347,7 @@ export default function AdminIdentify() {
       <div className="card">
         <h3>Player identification</h3>
         <p className="small muted">
-          Pick the course and the day, then a golfer, then the shots they hit.
+          Everyone who has signed up is listed; narrow by course or day if you want. Pick a golfer, then the shots they hit.
           Nothing matches a swing to a person automatically — the outfit photo
           is collected but no embedder reads it yet, so this is the step that
           puts a clip in someone's gallery.
@@ -329,7 +360,7 @@ export default function AdminIdentify() {
               value={courseId}
               onChange={(e) => { setPlayer(null); setCourseId(e.target.value); }}
             >
-              <option value="">Pick a course…</option>
+              <option value="">All courses</option>
               {(courses || []).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -342,44 +373,52 @@ export default function AdminIdentify() {
           </div>
           <div className="field" style={{ margin: 0 }}>
             <label>Day</label>
-            <input
-              type="date"
-              defaultValue={todayLocal()}
-              onChange={(e) => { if (e.target.value) { setPlayer(null); setDay(e.target.value); } }}
-            />
+            <div className="inline" style={{ gap: 8 }}>
+              <input
+                key={dateKey}
+                type="date"
+                defaultValue={day}
+                onChange={(e) => { setPlayer(null); setDay(e.target.value); }}
+              />
+              {day && (
+                <button type="button" className="ghost small" style={{ width: "auto" }}
+                        onClick={() => { setPlayer(null); setDay(""); setDateKey((k) => k + 1); }}>
+                  All days
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
       {error && <p className="err-text small">{error}</p>}
 
-      {data && !current && (
+      {roster && !player && (
         <div className="card">
           <div className="inline" style={{ justifyContent: "space-between", width: "100%", marginBottom: 12 }}>
             <h3 style={{ margin: 0 }}>Who played</h3>
             <span className="small muted">
-              {data.players.length} golfer{data.players.length === 1 ? "" : "s"}
-              {" · "}
-              {data.unidentified} of {data.clips.length} shot
-              {data.clips.length === 1 ? "" : "s"} unidentified
+              {roster.players.length} golfer{roster.players.length === 1 ? "" : "s"}
+              {courseId ? "" : " · all courses"}
+              {day ? "" : " · all days"}
             </span>
           </div>
 
-          {data.players.length === 0 ? (
+          {roster.players.length === 0 ? (
             <p className="small muted">
-              Nobody signed up at {data.course.name} on this day. If golfers
-              registered, check the date — a tee time is stored against the
-              instant it was booked for, not the day the clip landed.
+              Nobody signed up{courseId ? " at that course" : ""}{day ? " on that day" : ""}.
+              A tee time is stored against the instant it was booked for, not
+              the day a clip landed.
             </p>
           ) : (
             <div className="pick-grid">
-              {data.players.map((p) => (
+              {roster.players.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   className="pick-tile"
                   onClick={() => { setHoleIdx(0); setPlayer(p); }}
-                  title={`${p.name} — ${p.assigned} shot${p.assigned === 1 ? "" : "s"} so far`}
+                  title={`${p.name} — ${p.course_name}, ${localDateOf(p.tee_time)} — ${p.assigned} shot${p.assigned === 1 ? "" : "s"} so far`}
                 >
                   {p.selfie_url ? (
                     <img src={p.selfie_url} alt={p.name} />
@@ -389,6 +428,10 @@ export default function AdminIdentify() {
                   <span className="pick-time">
                     {p.name}
                     {p.assigned > 0 ? ` · ${p.assigned}` : ""}
+                    <br />
+                    <span style={{ fontWeight: 400, fontSize: "0.75em" }}>
+                      {courseId ? "" : `${p.course_name} · `}{localDateOf(p.tee_time)}
+                    </span>
                   </span>
                 </button>
               ))}

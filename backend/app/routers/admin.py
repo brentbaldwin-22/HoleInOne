@@ -1300,6 +1300,24 @@ def identify_courses(start: str, end: str, db: Session = Depends(get_db)):
         raise HTTPException(400, str(e))
 
 
+@router.get("/identify/roster")
+def identify_roster(
+    course_id: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """Every golfer who signed up; course and day are optional filters."""
+    try:
+        return identify.roster(
+            db, course_id,
+            identify.parse_instant(start, "start") if start else None,
+            identify.parse_instant(end, "end") if end else None,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.get("/identify/day")
 def identify_day(
     course_id: int,
