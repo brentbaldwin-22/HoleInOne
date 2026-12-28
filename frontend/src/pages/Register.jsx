@@ -6,6 +6,7 @@ import SelfieField from "../components/SelfieField.jsx";
 import useAuth from "../hooks/useAuth.js";
 import { formatUsPhone } from "../phone.js";
 
+import { liveLink } from "../components/VideoHost.jsx";
 // Today, and a sensible first guess at "now", both on the GOLFER's clock
 // -- they are standing at the course when they fill this in. Local
 // strings, not UTC: these feed <input type="date"/"time">, whose values
@@ -184,7 +185,7 @@ export default function Register() {
       </div>
 
       {course.livestream_url && (
-        <a href={course.livestream_url} target="_blank" rel="noreferrer" className="live-banner" style={{ textDecoration: "none" }}>
+        <a href={course.livestream_url} target="_blank" rel="noreferrer" onClick={liveLink(course.livestream_url, "Live now")} className="live-banner" style={{ textDecoration: "none" }}>
           <span className="dot" />
           <div>
             <div className="label">Live now</div>

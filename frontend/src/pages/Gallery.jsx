@@ -5,6 +5,7 @@ import { Brand, Icon } from "../components/Brand.jsx";
 import ClipPlayer from "../components/ClipPlayer.jsx";
 import PickYourShots from "../components/PickYourShots.jsx";
 
+import { liveLink } from "../components/VideoHost.jsx";
 function SwingReview({ data, busy, onRun }) {
   if (!data) {
     return (
@@ -177,7 +178,7 @@ export default function Gallery() {
       </div>
 
       {data.livestream_url && (
-        <a href={data.livestream_url} target="_blank" rel="noreferrer" className="live-banner" style={{ textDecoration: "none" }}>
+        <a href={data.livestream_url} target="_blank" rel="noreferrer" onClick={liveLink(data.livestream_url, "Live now")} className="live-banner" style={{ textDecoration: "none" }}>
           <span className="dot" />
           <div>
             <div className="label">Live now</div>

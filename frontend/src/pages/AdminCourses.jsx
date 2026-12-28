@@ -13,6 +13,7 @@ import { api } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import AdminNav from "../components/AdminNav.jsx";
 
+import { liveLink } from "../components/VideoHost.jsx";
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
 
@@ -417,6 +418,7 @@ function LivestreamEditor({ course, adminPassword, onSaved }) {
             href={course.livestream_url}
             target="_blank"
             rel="noreferrer"
+            onClick={liveLink(course.livestream_url, `${course.name} — live`)}
             style={{ flex: 1, textAlign: "center" }}
           >
             <LiveDot /> Watch live
