@@ -1202,6 +1202,55 @@ export default function AdminProductionFlow() {
     </div>
   ) : null);
 
+  // ── ASSIGN A PRODUCED SWING TO THE GOLFER (?pid=ID) ────────────
+  // Opened from Player ID, a draft or final card can be put on that
+  // golfer's round (or taken off). Same call Player ID's own pairing uses.
+  const pid = Number(params.get("pid")) || 0;
+  const [assigned, setAssigned] = useState({});   // clipId -> participant id | null
+  const [assignBusy, setAssignBusy] = useState(null);
+  const [assignErr, setAssignErr] = useState(null);
+  const owner = (c) => (c.id in assigned ? assigned[c.id] : c.participant_id);
+  const setOwner = async (c, to) => {
+    setAssignBusy(c.id); setAssignErr(null);
+    try {
+      if (to) await api.identifyPair(adminPassword, c.id, to);
+      else await api.identifyUnpair(adminPassword, c.id);
+      setAssigned((a) => ({ ...a, [c.id]: to }));
+    } catch (e) {
+      setAssignErr(e.message);
+    } finally {
+      setAssignBusy(null);
+    }
+  };
+  const assignBox = (c) => {
+    if (!pid) return null;
+    const who = owner(c);
+    const mine = who === pid;
+    return (
+      <div className="small" style={{ margin: "6px 0", padding: "6px 8px",
+             borderRadius: 6, border: "1px solid var(--rule)",
+             background: mine ? "rgba(24,58,41,0.08)" : undefined }}>
+        {mine ? <b>✓ On {golferName}'s round</b>
+          : who ? <span>On another golfer's round</span>
+          : <span className="muted">Not on anyone's round</span>}
+        {" "}
+        {mine ? (
+          <button type="button" className="ghost small" style={{ width: "auto" }}
+                  disabled={assignBusy === c.id}
+                  onClick={() => setOwner(c, null)}>Remove</button>
+        ) : (
+          <button type="button" className="small" style={{ width: "auto" }}
+                  disabled={assignBusy === c.id}
+                  onClick={() => setOwner(c, pid)}>
+            {who ? "Move to" : "Assign to"} {golferName}
+          </button>
+        )}
+        {assignErr && assignBusy === null && (
+          <div className="err-text tiny">{assignErr}</div>)}
+      </div>
+    );
+  };
+
   const rawCard = (r, run, busy) => {
     // ── TWO DIFFERENT "DO NOT TOUCH THIS" ─────────────────────────
     //
@@ -1730,6 +1779,7 @@ export default function AdminProductionFlow() {
                   pointerEvents: makingNote ? "none" : undefined,
                   ...mineStyle(c.id === wantClip) }}>
       {mineTag(c.id === wantClip)}
+      {assignBox(c)}
       {makingNote}
       <div className="small">
         {/* THE SWING FIRST: it is what joins this card to the cut in
@@ -1859,6 +1909,7 @@ export default function AdminProductionFlow() {
       )}
       <div className="card tight" style={{ margin: 0, ...mineStyle(c.id === wantClip) }}>
         {mineTag(c.id === wantClip)}
+        {assignBox(c)}
         {c.url && (
           <video src={c.url} controls preload="metadata"
                  poster={c.thumbnail_url || undefined}

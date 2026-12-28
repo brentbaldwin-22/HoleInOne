@@ -57,7 +57,7 @@ const ROSTER_COLS = [
 
 /** Where "Hole 8" goes: the produced video when there is one,
  *  otherwise the Production Flow around when it should have been shot. */
-function HoleLinks({ holes, name, onWatch }) {
+function HoleLinks({ holes, name, pid, onWatch }) {
   // Every hole opens Production Flow in a viewer over this page.
   if (!holes || holes.length === 0) return <span className="muted">—</span>;
   const sep = (i) => (i > 0 ? <span className="muted"> | </span> : null);
@@ -66,7 +66,7 @@ function HoleLinks({ holes, name, onWatch }) {
                     color: "var(--primary)" };
   return holes.map((h, i) => {
     const flow = (q) => ({
-      src: `/admin/production-flow?embed=1&${q}`,
+      src: `/admin/production-flow?embed=1&pid=${pid}&golfer=${encodeURIComponent(name || "")}&${q}`,
       title: `${name} — Hole ${h.hole}`,
     });
     if (h.clip_id) {
@@ -85,7 +85,7 @@ function HoleLinks({ holes, name, onWatch }) {
                   aria-label={`Edit hole ${h.hole} in Production Flow`}
                   title="Open in Production Flow to view or edit"
                   onClick={(e) => { e.stopPropagation();
-                    onWatch(flow(`stage=final&clip=${h.clip_id}&golfer=${encodeURIComponent(name || "")}`)); }}>
+                    onWatch(flow(`stage=final&clip=${h.clip_id}`)); }}>
             ✎
           </button>
         </span>
@@ -228,7 +228,7 @@ function RosterTable({ players, onPick, onWatch }) {
                 <td style={{ padding: "6px 10px" }}>{p.course_name}</td>
                 <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>{teeLabel(p.tee_time)}</td>
                 <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>
-                  <HoleLinks holes={p.holes} name={p.name} onWatch={onWatch} />
+                  <HoleLinks holes={p.holes} name={p.name} pid={p.id} onWatch={onWatch} />
                 </td>
               </tr>
             ))}
@@ -377,6 +377,7 @@ export default function AdminIdentify() {
   // on hole change: an operator who has opened it is hunting, and
   // closing it under them on every Next is the opposite of helpful.
   const [showDayAll, setShowDayAll] = useState(false);
+  const closeViewer = () => { setViewer(null); loadRoster(); };  // a swing may have been assigned
   const [viewer, setViewer] = useState(null);   // produced video in the console viewer
   const [watch, setWatch] = useState(null);     // clip being played full-size
   // Bumped whenever the course or day changes, so stills still in
@@ -744,12 +745,12 @@ export default function AdminIdentify() {
           the grid sits inside cards that would clip it. */}
       {viewer && viewer.url && (
         <VideoLightbox url={viewer.url} title={viewer.title}
-                       onClose={() => setViewer(null)} />
+                       onClose={closeViewer} />
       )}
 
       {viewer && viewer.src && (
         <div role="dialog" aria-modal="true" aria-label={viewer.title}
-             onClick={() => setViewer(null)}
+             onClick={closeViewer}
              style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)",
                       zIndex: 1000, padding: 24, display: "flex",
                       alignItems: "center", justifyContent: "center" }}>
@@ -762,7 +763,7 @@ export default function AdminIdentify() {
                           borderBottom: "1px solid var(--rule)" }}>
               <b>{viewer.title} · Production Flow</b>
               <button type="button" className="ghost small"
-                      onClick={() => setViewer(null)}>Close ✕</button>
+                      onClick={closeViewer}>Close ✕</button>
             </div>
             <iframe src={viewer.src} title={viewer.title}
                     style={{ flex: 1, border: 0, width: "100%" }} />
