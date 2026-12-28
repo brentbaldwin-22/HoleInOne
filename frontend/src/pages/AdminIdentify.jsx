@@ -358,17 +358,6 @@ export default function AdminIdentify() {
   const run = useRef(0);
   const [error, setError] = useState(null);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        setCourses(await api.identifyCourses(adminPassword, rangeWindow(day)));
-      } catch (e) {
-        setError(e.message);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day]);
-
   // The roster: everyone who signed up, narrowed by course and day only
   // when those are set. Light: no clips, no shirts.
   async function loadRoster(cid = courseId, d = day) {
@@ -540,67 +529,29 @@ export default function AdminIdentify() {
       <div className="card">
         <h3>Player identification</h3>
         <p className="small muted">
-          Everyone who has signed up is listed; narrow by course or day if you want. Pick a golfer, then the shots they hit.
+          Everyone who has signed up is listed; search or sort any column to narrow it. Pick a golfer, then the shots they hit.
           Nothing matches a swing to a person automatically — the outfit photo
           is collected but no embedder reads it yet, so this is the step that
           puts a clip in someone's gallery.
         </p>
 
-        <div className="inline" style={{ gap: 16, flexWrap: "wrap", marginTop: 14 }}>
-          <div className="field" style={{ margin: 0, minWidth: 280 }}>
-            <label>Course</label>
-            <select
-              value={courseId}
-              onChange={(e) => { setPlayer(null); setCourseId(e.target.value); }}
-            >
-              <option value="">All courses</option>
-              {(courses || []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.unidentified > 0
-                    ? ` — ${c.unidentified} golfer${c.unidentified === 1 ? "" : "s"} unidentified`
-                    : " — clear"}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field" style={{ margin: 0 }}>
-            <label>Day</label>
-            <div className="inline" style={{ gap: 8 }}>
-              <input
-                key={dateKey}
-                type="date"
-                defaultValue={day}
-                onChange={(e) => { setPlayer(null); setDay(e.target.value); }}
-              />
-              {day && (
-                <button type="button" className="ghost small" style={{ width: "auto" }}
-                        onClick={() => { setPlayer(null); setDay(""); setDateKey((k) => k + 1); }}>
-                  All days
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {error && <p className="err-text small">{error}</p>}
-
-      {roster && !player && (
-        <div className="card">
+        {roster && !player && (
+          <div style={{ marginTop: 14 }}>
 
           {roster.players.length === 0 ? (
             <p className="small muted">
-              Nobody signed up{courseId ? " at that course" : ""}{day ? " on that day" : ""}.
-              A tee time is stored against the instant it was booked for, not
-              the day a clip landed.
+              Nobody has signed up yet.
             </p>
           ) : (
             <RosterTable players={roster.players}
                          onPick={(p) => { setHoleIdx(0); setPlayer(p); }} />
           )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
+
+      {error && <p className="err-text small">{error}</p>}
+
 
       {data && current && (
         <div className="card">
