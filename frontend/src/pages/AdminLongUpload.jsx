@@ -13,6 +13,7 @@ import { AudioCutDebug } from "../components/AudioCutDebug.jsx";
 import { CutVerdicts } from "../components/CutVerdicts.jsx";
 import AdminNav from "../components/AdminNav.jsx";
 
+import { playLink, playVideo } from "../components/VideoHost.jsx";
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
 
@@ -76,8 +77,8 @@ function RawFile({ name, url, missing }) {
   if (!name) return <code>—</code>;
   if (url) {
     return (
-      <a href={url} target="_blank" rel="noreferrer"
-         title="Open the raw video this was cut from, in a new tab">
+      <a href={url} onClick={playLink(url, name)}
+         title="Play the raw video this was cut from">
         <code>{name}</code>
       </a>
     );

@@ -6,6 +6,7 @@ import { useInfiniteList } from "../hooks/useInfiniteList.js";
 import { fmtDateTime } from "../time.js";
 import AdminNav from "../components/AdminNav.jsx";
 
+import { playLink, playVideo } from "../components/VideoHost.jsx";
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
 
@@ -300,7 +301,7 @@ export default function AdminBroadcastClips() {
   async function openVertical(c, ev) {
     const force = !!(ev && ev.altKey);
     if (c.vertical_url && !force) {
-      window.open(c.vertical_url, "_blank");
+      playVideo(c.vertical_url, "Vertical clip");
       return;
     }
     setFileSharing((s) => ({ ...s, [c.id]: true }));
@@ -309,7 +310,7 @@ export default function AdminBroadcastClips() {
       setClips((cs) => (cs || []).map(
         (x) => (x.id === c.id ? { ...x, vertical_url: out.vertical_url } : x)
       ));
-      if (out.vertical_url) window.open(out.vertical_url, "_blank");
+      if (out.vertical_url) playVideo(out.vertical_url, "Vertical clip");
     } catch (e) {
       setError(e.message);
     } finally {

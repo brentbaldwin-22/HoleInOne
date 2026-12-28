@@ -37,6 +37,7 @@ import PlayerProfile from "./pages/PlayerProfile.jsx";
 import OperatorLogin from "./pages/OperatorLogin.jsx";
 import OperatorDashboard from "./pages/OperatorDashboard.jsx";
 import Footer from "./components/Footer.jsx";
+import VideoHost from "./components/VideoHost.jsx";
 import Home from "./pages/Home.jsx";
 import Watch from "./pages/Watch.jsx";
 import Review from "./pages/Review.jsx";
@@ -68,6 +69,7 @@ export default function App() {
   useEffect(() => { applyDesign(pathname); }, [pathname]);
   return (
     <>
+      <VideoHost />
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />

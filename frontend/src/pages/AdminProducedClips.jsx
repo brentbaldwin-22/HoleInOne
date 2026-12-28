@@ -14,6 +14,7 @@ import { useInfiniteList } from "../hooks/useInfiniteList.js";
 import { fmtDateTime } from "../time.js";
 import AdminNav from "../components/AdminNav.jsx";
 
+import { playLink, playVideo } from "../components/VideoHost.jsx";
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
 
@@ -156,7 +157,7 @@ export default function AdminProducedClips() {
     // style changes). Generation is one ffmpeg pass (~clip length).
     const force = !!(ev && ev.altKey);
     if (clip.vertical_url && !force) {
-      window.open(clip.vertical_url, "_blank");
+      playVideo(clip.vertical_url, "Vertical clip");
       return;
     }
     setBusyId(clip.id);
@@ -172,7 +173,7 @@ export default function AdminProducedClips() {
             ? { ...c, vertical_url: out.vertical_url } : c)
         ));
       }
-      if (out.vertical_url) window.open(out.vertical_url, "_blank");
+      if (out.vertical_url) playVideo(out.vertical_url, "Vertical clip");
     } catch (e) {
       setError(e.message);
     } finally {

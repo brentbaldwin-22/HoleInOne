@@ -141,6 +141,7 @@ import { AudioCutDebug } from "../components/AudioCutDebug.jsx";
 import { CutVerdicts } from "../components/CutVerdicts.jsx";
 import AdminNav from "../components/AdminNav.jsx";
 
+import { playLink, playVideo } from "../components/VideoHost.jsx";
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
 
@@ -10600,7 +10601,7 @@ export function SwingDetectPanel({ sd }) {
                   ) : !r.preview ? (
                     <span className="muted">—</span>
                   ) : r.preview.clip_url ? (
-                    <a href={r.preview.clip_url} target="_blank" rel="noreferrer">
+                    <a href={r.preview.clip_url} onClick={playLink(r.preview.clip_url, "Preview clip")}>
                       clip
                     </a>
                   ) : (
@@ -10977,7 +10978,7 @@ function SwingTestModal({ state, onClose, adminPassword, onRerun }) {
                         </div>
                         {produced?.url && (
                           <div className="tiny" style={{ marginTop: 3 }}>
-                            <a href={produced.url} target="_blank" rel="noreferrer">
+                            <a href={produced.url} onClick={playLink(produced.url, "Produced clip")}>
                               <b>open the produced clip →</b>
                             </a>
                             {" "}tee {produced.tee_window_sec?.join("–")}s + green{" "}
@@ -11586,7 +11587,7 @@ function SwingTestModal({ state, onClose, adminPassword, onRerun }) {
                                 </button>
                                 {produced?.url && (
                                   <div className="tiny" style={{ marginTop: 4 }}>
-                                    <a href={produced.url} target="_blank" rel="noreferrer">
+                                    <a href={produced.url} onClick={playLink(produced.url, "Produced clip")}>
                                       produced clip
                                     </a>
                                     {" "}— tee {produced.tee_window_sec?.join("–")}s
@@ -13487,7 +13488,7 @@ function SwingCard({ n, ascent, view, clip, colors, findOnly }) {
             </span>
           )}
           {findOnly ? null : url ? (
-            <a href={url} target="_blank" rel="noreferrer"
+            <a href={url} onClick={playLink(url, "Produced clip")}
                className="pill ok">▶ produced clip</a>
           ) : (
             <span className="pill warn"
@@ -15762,8 +15763,7 @@ export function AscentProduceModal({ state, adminPassword, onClose }) {
                           <span className="muted">—</span>
                         )}</td>
                         <td>{findOnly ? null : (c.clip_url
-                          ? <a href={c.clip_url} target="_blank"
-                               rel="noreferrer">clip</a>
+                          ? <a href={c.clip_url} onClick={playLink(c.clip_url, "Clip")}>clip</a>
                           : <span className="muted">
                               {c.reason || "not produced"}</span>)}</td>
                       </tr>
@@ -15899,7 +15899,7 @@ function BallScanModal({ state, adminPassword, onClose }) {
                     </div>
                   ))}
                 {c.clip_url ? (
-                  <> · <a href={c.clip_url} target="_blank" rel="noreferrer">
+                  <> · <a href={c.clip_url} onClick={playLink(c.clip_url, "Clip")}>
                     clip</a></>
                 ) : (
                   <span className="muted"> · {c.reason
