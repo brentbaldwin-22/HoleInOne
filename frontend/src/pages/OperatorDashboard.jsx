@@ -144,9 +144,10 @@ export default function OperatorDashboard() {
                       : <span className="pill err">Unpaid</span>}
                   </td>
                   <td>
-                    <a className="btn secondary small" href={p.gallery_url} target="_blank" rel="noreferrer">
-                      Gallery ↗
-                    </a>
+                    <Link className="btn secondary small"
+                          to={(() => { try { return new URL(p.gallery_url).pathname; } catch { return p.gallery_url; } })()}>
+                      Gallery
+                    </Link>
                   </td>
                 </tr>
               ))}

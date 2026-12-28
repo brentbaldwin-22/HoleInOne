@@ -199,15 +199,13 @@ export default function Me() {
                       <div className="small muted">{roundStatus(r)}</div>
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
-                      <a
+                      <Link
                         className="btn secondary small"
-                        href={r.gallery_url}
-                        target="_blank"
-                        rel="noreferrer"
+                        to={(() => { try { return new URL(r.gallery_url).pathname; } catch { return r.gallery_url; } })()}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        Public gallery ↗
-                      </a>
+                        Public gallery
+                      </Link>
                       <button className="ghost small" onClick={(e) => { e.stopPropagation(); openRound(r.participant_id); }}>
                         {open ? "Hide" : "View clips"}
                       </button>

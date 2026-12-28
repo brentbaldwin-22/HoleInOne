@@ -344,14 +344,12 @@ export default function AdminParticipants() {
                       <button className="secondary small" onClick={() => openClips(p)}>
                         View clips
                       </button>
-                      <a
+                      <Link
                         className="btn secondary small"
-                        href={`/g/${p.gallery_token}`}
-                        target="_blank"
-                        rel="noreferrer"
+                        to={`/g/${p.gallery_token}`}
                       >
-                        Gallery ↗
-                      </a>
+                        Gallery
+                      </Link>
                       <button className="ghost small" onClick={() => resend(p)} title="Re-send gallery link">
                         Resend
                       </button>

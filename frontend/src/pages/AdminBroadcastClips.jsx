@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import { useInfiniteList } from "../hooks/useInfiniteList.js";
@@ -23,6 +23,7 @@ const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
  * URL (adds &fullscreen=1).
  */
 function ChannelsSection({ adminPassword }) {
+  const navigate = useNavigate();
   const [channels, setChannels] = useState(null);
   const [copiedKey, setCopiedKey] = useState(null);
   const [sharedKey, setSharedKey] = useState(null);
@@ -109,10 +110,7 @@ function ChannelsSection({ adminPassword }) {
                 style={{ width: "auto" }}
                 disabled={!ch.count}
                 onClick={() =>
-                  window.open(
-                    `/watch?channel=${encodeURIComponent(ch.key)}`,
-                    "_blank",
-                  )
+                  navigate(`/watch?channel=${encodeURIComponent(ch.key)}`)
                 }
               >
                 ▶ Watch
