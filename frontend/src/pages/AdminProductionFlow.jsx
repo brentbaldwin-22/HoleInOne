@@ -1170,6 +1170,12 @@ export default function AdminProductionFlow() {
     // looked at. Narrowing is what the day and tee-box filters are
     // for, and they say so in the header where a row-level toggle
     // did not.
+    // ?clip=ID (from Player ID) narrows to the recording that clip came from.
+    const want = Number(params.get("clip"));
+    if (want) {
+      const hit = [...(finals || []), ...(drafts || [])].find((x) => x.id === want);
+      if (hit && hit.long_upload_id != null) return [hit.long_upload_id];
+    }
     return seen;
   })();
 
@@ -1989,8 +1995,9 @@ export default function AdminProductionFlow() {
 
   return (
     <div className="wrap wide">
-      <Brand subtitle="Operator Console" />
-      <AdminNav />
+      {/* ?embed=1: shown inside another page's viewer, so no site chrome. */}
+      {params.get("embed") !== "1" && <Brand subtitle="Operator Console" />}
+      {params.get("embed") !== "1" && <AdminNav />}
 
       <div className="card tight">
         <div className="row" style={{ justifyContent: "space-between",

@@ -7,7 +7,6 @@ import { Brand, Icon } from "../components/Brand.jsx";
 import { fmtDateTime } from "../time.js";
 import { visibleClips } from "./identifyWindow.js";
 import AdminNav from "../components/AdminNav.jsx";
-import { VideoLightbox } from "../components/VideoLightbox.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -58,37 +57,34 @@ const ROSTER_COLS = [
 /** Where "Hole 8" goes: the produced video when there is one,
  *  otherwise the Production Flow around when it should have been shot. */
 function HoleLinks({ holes, name, onWatch }) {
+  // Every hole opens Production Flow in a viewer over this page.
   if (!holes || holes.length === 0) return <span className="muted">—</span>;
-  return holes.map((h, i) => (
-    <span key={h.hole}>
-      {i > 0 && <span className="muted"> | </span>}
-      {h.clip_url ? (
-        // OPENS IN THE CONSOLE'S VIEWER, over this page. Never a new tab.
+  return holes.map((h, i) => {
+    const q = h.clip_id
+      ? `stage=final&clip=${h.clip_id}`
+      : `stage=raw${h.window ? `&day=${encodeURIComponent(h.window.join("/"))}` : ""}`;
+    return (
+      <span key={h.hole}>
+        {i > 0 && <span className="muted"> | </span>}
         <button type="button" className="ghost small"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onWatch({ url: h.clip_url, title: `${name} — Hole ${h.hole}` });
+                  onWatch({ src: `/admin/production-flow?embed=1&${q}`,
+                            title: `${name} — Hole ${h.hole}` });
                 }}
-                title={`Hole ${h.hole} — play the produced video`}
+                title={h.clip_id
+                  ? `Hole ${h.hole} — open this video in Production Flow`
+                  : `Hole ${h.hole} — not produced yet. Opens Production Flow around when it was shot.`}
                 style={{ width: "auto", padding: 0, font: "inherit",
                          textTransform: "none", letterSpacing: 0,
-                         color: "var(--primary)", fontWeight: 700,
-                         textDecoration: "underline" }}>
+                         fontWeight: h.clip_id ? 700 : 400,
+                         color: h.clip_id ? "var(--primary)" : undefined,
+                         textDecoration: h.clip_id ? "underline" : "underline dotted" }}>
           Hole {h.hole}
         </button>
-      ) : (
-        <Link
-          to={`/admin/production-flow?stage=raw${h.window
-            ? `&day=${encodeURIComponent(h.window.join("/"))}` : ""}`}
-          onClick={(e) => e.stopPropagation()}
-          className="muted"
-          title={`Hole ${h.hole} — not produced yet. Opens Production Flow around when it was shot.`}
-          style={{ textDecoration: "underline dotted" }}>
-          Hole {h.hole}
-        </Link>
-      )}
-    </span>
-  ));
+      </span>
+    );
+  });
 }
 
 /** One column header: click for sort + a search for that column only. */
@@ -726,8 +722,26 @@ export default function AdminIdentify() {
           two golfers in similar shirts apart. Through a portal, because
           the grid sits inside cards that would clip it. */}
       {viewer && (
-        <VideoLightbox url={viewer.url} title={viewer.title}
-                       onClose={() => setViewer(null)} />
+        <div role="dialog" aria-modal="true" aria-label={viewer.title}
+             onClick={() => setViewer(null)}
+             style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)",
+                      zIndex: 1000, padding: 24, display: "flex",
+                      alignItems: "center", justifyContent: "center" }}>
+          <div onClick={(e) => e.stopPropagation()}
+               style={{ width: "min(1500px, 100%)", height: "100%", display: "flex",
+                        flexDirection: "column", background: "var(--paper, #fff)",
+                        borderRadius: 10, overflow: "hidden" }}>
+            <div style={{ display: "flex", justifyContent: "space-between",
+                          alignItems: "center", padding: "8px 14px",
+                          borderBottom: "1px solid var(--rule)" }}>
+              <b>{viewer.title} · Production Flow</b>
+              <button type="button" className="ghost small"
+                      onClick={() => setViewer(null)}>Close ✕</button>
+            </div>
+            <iframe src={viewer.src} title={viewer.title}
+                    style={{ flex: 1, border: 0, width: "100%" }} />
+          </div>
+        </div>
       )}
 
       {watch && createPortal(

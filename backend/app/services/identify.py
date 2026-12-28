@@ -391,6 +391,7 @@ def roster(db: Session, course_id: int | None = None,
             clip_ = produced.get((p.id, h))
             out.append({
                 "hole": h,
+                "clip_id": clip_.id if clip_ else None,
                 "clip_url": clip_.source_url if clip_ else None,
                 # Where the footage should be, as UTC instants, for the
                 # Production Flow link when nothing is produced yet.
