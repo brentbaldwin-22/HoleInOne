@@ -200,6 +200,12 @@ class Participant(Base):
     # and a manual send from the admin closes the automatic one out.
     thanks_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     thanks_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # ONE analysis for the whole round, not one per clip. What is worth
+    # telling a golfer is what repeated across their par 3s, and that
+    # cannot be seen from any single swing. Generated on first open of
+    # the gallery and kept, so it costs one vision call per round.
+    # Shape is services/swing_review.analyse_round's return.
+    swing_review: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     tee_time: Mapped[TeeTime] = relationship(back_populates="participants")

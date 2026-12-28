@@ -5,6 +5,70 @@ import { Brand, Icon } from "../components/Brand.jsx";
 import ClipPlayer from "../components/ClipPlayer.jsx";
 import PickYourShots from "../components/PickYourShots.jsx";
 
+function SwingReview({ data, busy, onRun }) {
+  if (!data) {
+    return (
+      <div className="card" style={{ textAlign: "center", padding: 22 }}>
+        <h3 style={{ margin: "0 0 4px" }}>How you swung it today</h3>
+        <p className="small muted" style={{ margin: "0 0 14px" }}>
+          A read on your round from all your par 3s together — what
+          repeated, and what to work on.
+        </p>
+        <button type="button" onClick={onRun} disabled={busy}>
+          {busy ? "Reading your swings…" : "Analyse my swing"}
+        </button>
+        {busy && (
+          <p className="small muted" style={{ margin: "10px 0 0" }}>
+            This takes a moment. It only runs once.
+          </p>
+        )}
+      </div>
+    );
+  }
+  if (!data.ok) {
+    return (
+      <div className="card" style={{ padding: 22 }}>
+        <h3 style={{ margin: "0 0 6px" }}>How you swung it today</h3>
+        <p className="small muted" style={{ margin: 0 }}>
+          We couldn't read your swing this time{data.error ? ` — ${data.error}` : ""}.
+        </p>
+      </div>
+    );
+  }
+  const t = data.tempo || {};
+  const list = (title, items) =>
+    items && items.length ? (
+      <div style={{ marginTop: 14 }}>
+        <h4 style={{ margin: "0 0 5px" }}>{title}</h4>
+        <ul style={{ margin: 0, paddingLeft: 20 }}>
+          {items.map((x, i) => <li key={i} style={{ marginBottom: 4 }}>{x}</li>)}
+        </ul>
+      </div>
+    ) : null;
+  return (
+    <div className="card" style={{ padding: 22 }}>
+      <h3 style={{ margin: "0 0 2px" }}>How you swung it today</h3>
+      {t.mean ? (
+        <p className="small muted" style={{ margin: "0 0 12px" }}>
+          Tempo {t.mean}:1 across {t.n} swing{t.n === 1 ? "" : "s"}
+          {t.spread > 0 && <> · {t.low}:1 to {t.high}:1</>}
+          {" "}· tour average is about 3:1
+        </p>
+      ) : null}
+      {String(data.summary || "").split(/\n\n+/).map((p, i) => (
+        <p key={i} style={{ margin: i ? "9px 0 0" : 0 }}>{p}</p>
+      ))}
+      {list("What's working", data.good)}
+      {list("What's costing you", data.costing)}
+      {list("What to work on", data.improve)}
+      <p className="small muted" style={{ margin: "14px 0 0" }}>
+        Read from the tee camera behind you. Tempo is measured off the
+        video; the rest is what a coach can see from that angle.
+      </p>
+    </div>
+  );
+}
+
 export default function Gallery() {
   const { galleryToken } = useParams();
   const [data, setData] = useState(null);
@@ -14,6 +78,21 @@ export default function Gallery() {
   // "Still processing" empty state cannot sit under a grid of clips
   // waiting to be claimed.
   const [unclaimed, setUnclaimed] = useState(null);
+  // One analysis for the round. Null until asked for -- it is a paid
+  // vision call, so it runs when the golfer wants it, not on load.
+  const [swing, setSwing] = useState(null);
+  const [swingBusy, setSwingBusy] = useState(false);
+
+  async function loadSwing() {
+    setSwingBusy(true);
+    try {
+      setSwing(await api.gallerySwingReview(galleryToken));
+    } catch (e) {
+      setSwing({ ok: false, error: e.message });
+    } finally {
+      setSwingBusy(false);
+    }
+  }
 
   async function load() {
     try {
@@ -162,6 +241,10 @@ export default function Gallery() {
           </div>
         </div>
       ))}
+
+      {holes.length > 0 && (
+        <SwingReview data={swing} busy={swingBusy} onRun={loadSwing} />
+      )}
 
       {toast && <div className="toast">{toast}</div>}
     </div>

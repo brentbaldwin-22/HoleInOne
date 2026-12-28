@@ -327,6 +327,15 @@ export const api = {
   mediaUrl: (path) => (path ? `${API_BASE}${path}` : null),
 
   gallery: (token) => request(`/api/gallery/${token}`),
+  // One analysis for the whole round, not one per clip. Generated on
+  // the first call and kept, so this is slow once per round and
+  // instant after. The timeout covers reading several clips plus the
+  // vision call on a shared CPU.
+  gallerySwingReview: (token, force = false) =>
+    request(`/api/gallery/${token}/swing-review${force ? "?force=1" : ""}`, {
+      method: "POST",
+      timeoutMs: 240000,
+    }),
   // Picking your own shots. The candidate list is one group, cut on the
   // gaps between groups rather than a window around the tee time -- see
   // backend/app/services/clip_picker.py.

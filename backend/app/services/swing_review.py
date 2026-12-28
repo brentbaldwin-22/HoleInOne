@@ -249,15 +249,34 @@ def _tempo(keys: dict, fps: float) -> dict:
     }
 
 
+def _frame_plan(keys: dict, fps: float, n: int) -> list:
+    """Which frames to send.
+
+    Few frames go to the POSITIONS, not to an even sweep. Five evenly
+    spaced frames across this window land at 0.70/1.23/1.77/2.32/2.85
+    on the reference swing -- which misses impact at 2.00 entirely, the
+    single most informative frame there is. With enough frames an even
+    sweep reads as a timeline and is the better picture.
+    """
+    start = max(0, keys["takeaway"] - int(fps * 0.35))
+    end = keys["impact"] + int(fps * 0.85)
+    if n >= 8:
+        return [int(round(v)) for v in np.linspace(start, end, n)]
+    # Most informative first, so a smaller n simply takes fewer.
+    ranked = [
+        keys["impact"],                                     # impact
+        keys["top"],                                        # top
+        start,                                              # address
+        end,                                                # finish
+        (keys["takeaway"] + keys["top"]) // 2,              # mid-backswing
+    ]
+    return sorted(ranked[:n])
+
+
 def _crops(cap, box, keys: dict, fps: float, n: int) -> list[tuple[float, bytes]]:
     """(timestamp, jpeg) across the swing, cropped to the golfer."""
     x, y, bw, bh = box
-    # Weighted toward the swing itself but opening before address and
-    # closing on the finish, because the held finish is a third of what
-    # there is to say about a swing.
-    start = max(0, keys["takeaway"] - int(fps * 0.35))
-    end = keys["impact"] + int(fps * 0.85)
-    idxs = [int(round(v)) for v in np.linspace(start, end, n)]
+    idxs = _frame_plan(keys, fps, n)
     out = []
     for idx in idxs:
         cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
@@ -324,9 +343,95 @@ def _extract_json(text: str) -> dict | None:
         return None
 
 
+def read_swing(video_path: Path, n_frames: int = N_FRAMES) -> dict:
+    """Measure the swing in one tee clip and cut the frames for it.
+
+    Shared by the single-clip and whole-round paths so the measuring
+    is done one way only. Returns {"error": ...} instead of raising --
+    one unreadable clip must not sink a round of four.
+    """
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return {"error": "could not open the video"}
+    try:
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        if n < int(fps) or not w or not h:
+            return {"error": "clip too short to analyse"}
+
+        tee_end = _scene_cut(cap, n, fps)
+        box = _golfer_box(cap, tee_end, fps, w, h)
+        if not box:
+            return {"error": "could not find the golfer"}
+
+        whole, low = _motion_profiles(cap, box, tee_end)
+        keys = _key_frames(whole, low, fps)
+        if not keys:
+            return {"error": "could not find a swing in the tee view"}
+
+        frames = _crops(cap, box, keys, fps, n_frames)
+        if len(frames) < max(4, n_frames // 2):
+            return {"error": "could not read enough frames"}
+    finally:
+        cap.release()
+
+    return {
+        "fps": fps,
+        "keys_sec": {k: round(v / fps, 2) for k, v in keys.items()},
+        "tempo": _tempo(keys, fps),
+        "frames": frames,
+    }
+
+
+def _image_block(jpeg: bytes) -> dict:
+    return {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/jpeg",
+            "data": base64.standard_b64encode(jpeg).decode("ascii"),
+        },
+    }
+
+
+def _ask(system: str, content: list, max_tokens: int = 1600) -> dict:
+    """One vision call. Returns the parsed JSON or {"error": ...}."""
+    try:
+        client = Anthropic(max_retries=MAX_RETRIES)
+        resp = client.messages.create(
+            model=MODEL, max_tokens=max_tokens, system=system,
+            messages=[{"role": "user", "content": content}],
+        )
+        raw = "".join(
+            b.text for b in resp.content if getattr(b, "type", "") == "text"
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("swing_review: model call failed: %s", exc)
+        return {"error": f"model call failed: {exc}"}
+    data = _extract_json(raw)
+    if not data or "summary" not in data:
+        return {"error": "model did not return usable JSON"}
+    return data
+
+
+def _shaped(data: dict, **extra) -> dict:
+    out = {
+        "ok": True,
+        "summary": str(data.get("summary") or ""),
+        "good": [str(s) for s in (data.get("good") or [])][:6],
+        "costing": [str(s) for s in (data.get("costing") or [])][:4],
+        "improve": [str(s) for s in (data.get("improve") or [])][:4],
+        "model": MODEL,
+    }
+    out.update(extra)
+    return out
+
+
 def analyse(video_path: Path, hole: int | None = None,
             course: str | None = None) -> dict:
-    """Written analysis of the swing in `video_path`.
+    """Written analysis of the one swing in `video_path`.
 
     Returns {"ok": False, "error": ...} rather than raising: this hangs
     off a button and a failure should say why on the card, not 500.
@@ -335,91 +440,176 @@ def analyse(video_path: Path, hole: int | None = None,
     if not ok:
         return {"ok": False, "error": why}
 
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        return {"ok": False, "error": "could not open the video"}
-    try:
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-        n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        if n < int(fps) or not w or not h:
-            return {"ok": False, "error": "clip too short to analyse"}
+    read = read_swing(video_path, N_FRAMES)
+    if "error" in read:
+        return {"ok": False, "error": read["error"]}
+    tempo, keys, frames = read["tempo"], read["keys_sec"], read["frames"]
 
-        tee_end = _scene_cut(cap, n, fps)
-        box = _golfer_box(cap, tee_end, fps, w, h)
-        if not box:
-            return {"ok": False, "error": "could not find the golfer"}
-
-        whole, low = _motion_profiles(cap, box, tee_end)
-        keys = _key_frames(whole, low, fps)
-        if not keys:
-            return {"ok": False, "error": "could not find a swing in the tee view"}
-
-        tempo = _tempo(keys, fps)
-        frames = _crops(cap, box, keys, fps, N_FRAMES)
-        if len(frames) < 6:
-            return {"ok": False, "error": "could not read enough frames"}
-    finally:
-        cap.release()
-
-    where = []
-    if course:
-        where.append(course)
-    if hole is not None:
-        where.append(f"hole {hole}")
-
-    content: list[dict] = [{
+    where = [x for x in (course, f"hole {hole}" if hole is not None else None) if x]
+    content: list = [{
         "type": "text",
         "text": (
             f"{len(frames)} frames of one swing"
             + (f" at {' · '.join(where)}" if where else "")
-            + f", {fps:.0f}fps, down-the-line.\n\n"
+            + f", {read['fps']:.0f}fps, down-the-line.\n\n"
             f"MEASURED FROM THE VIDEO:\n"
             f"- backswing {tempo['backswing_sec']}s\n"
             f"- downswing {tempo['downswing_sec']}s\n"
             f"- ratio {tempo['ratio']}:1\n\n"
-            f"Address is around {keys['takeaway'] / fps:.2f}s, the top around "
-            f"{keys['top'] / fps:.2f}s, impact around {keys['impact'] / fps:.2f}s."
+            f"Takeaway {keys['takeaway']}s, top {keys['top']}s, "
+            f"impact {keys['impact']}s."
         ),
     }]
     for t, jpeg in frames:
         content.append({"type": "text", "text": f"{t:.2f}s:"})
-        content.append({
-            "type": "image",
-            "source": {
-                "type": "base64",
-                "media_type": "image/jpeg",
-                "data": base64.standard_b64encode(jpeg).decode("ascii"),
-            },
-        })
+        content.append(_image_block(jpeg))
 
-    try:
-        client = Anthropic(max_retries=MAX_RETRIES)
-        resp = client.messages.create(
-            model=MODEL,
-            max_tokens=1400,
-            system=_SYSTEM,
-            messages=[{"role": "user", "content": content}],
-        )
-        raw = "".join(
-            b.text for b in resp.content if getattr(b, "type", "") == "text"
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("swing_review: model call failed: %s", exc)
-        return {"ok": False, "error": f"model call failed: {exc}"}
+    data = _ask(_SYSTEM, content, max_tokens=1400)
+    if "error" in data:
+        return {"ok": False, "error": data["error"]}
+    return _shaped(data, tempo=tempo, frames_used=len(frames))
 
-    data = _extract_json(raw)
-    if not data or "summary" not in data:
-        return {"ok": False, "error": "model did not return usable JSON"}
 
+# ── THE WHOLE ROUND ────────────────────────────────────────────────
+#
+# Four par 3s, four swings, ONE analysis. Not four analyses stapled
+# together: the thing worth telling a golfer after a round is what
+# REPEATED, and that is invisible from any single swing. A fault that
+# shows up once is a bad swing; the same fault in all four is their
+# swing.
+#
+# Tempo is where this pays off most. A single ratio is a number with
+# no context. Four of them have a spread, and a golfer whose tempo
+# swings from 1.8 to 3.1 across a round has a different problem from
+# one who repeats 2.1 every time, even though their averages match.
+
+# Frames per swing in a round read. Five covers address, backswing,
+# top, impact and finish; four swings of twelve would be 48 images
+# for one answer, which costs real money and buys repetition.
+ROUND_FRAMES = 5
+
+
+def _spread(ratios: list) -> dict:
+    vals = [r for r in ratios if r]
+    if not vals:
+        return {}
+    lo, hi = min(vals), max(vals)
     return {
-        "ok": True,
-        "summary": str(data.get("summary") or ""),
-        "good": [str(s) for s in (data.get("good") or [])][:6],
-        "costing": [str(s) for s in (data.get("costing") or [])][:4],
-        "improve": [str(s) for s in (data.get("improve") or [])][:4],
-        "tempo": tempo,
-        "model": MODEL,
-        "frames_used": len(frames),
+        "mean": round(sum(vals) / len(vals), 2),
+        "low": lo, "high": hi,
+        "spread": round(hi - lo, 2),
+        "n": len(vals),
     }
+
+
+_ROUND_SYSTEM = (
+    "You are a PGA teaching professional writing one analysis of a "
+    "golfer's whole round for them to read after they played. They paid "
+    "for the videos; this comes with them.\n\n"
+    "WHAT YOU ARE LOOKING AT: several swings from one round, each from a "
+    "fixed camera behind the tee — a down-the-line view — cropped to the "
+    "golfer and enlarged. Frames are labelled with the hole they came "
+    "from and run in order within each swing.\n\n"
+    "WRITE ABOUT THE ROUND, NOT THE SWINGS ONE BY ONE. What you are "
+    "looking for is what REPEATS. A fault in one swing is a bad swing; "
+    "the same fault in every swing is their golf swing, and that is the "
+    "only thing worth them working on. Say plainly when something shows "
+    "up every time, and say when something varied from hole to hole — "
+    "inconsistency is itself the finding. You may name a hole as an "
+    "example, but do not walk through them in turn.\n\n"
+    "WHAT YOU MAY COMMENT ON, because it is visible from this angle: "
+    "setup posture and spine angle, knee flex, how the arms hang, the "
+    "shoulder turn, whether the head and spine angle hold through "
+    "impact, the shaft's steepness, extension through the ball, and the "
+    "balance and completeness of the finish.\n\n"
+    "WHAT YOU MUST NEVER STATE, because one camera behind the tee cannot "
+    "measure it: club path, face angle, attack angle, clubhead or ball "
+    "speed, smash factor, spin, weight distribution percentages, or any "
+    "rotation in degrees. Do not estimate them. Do not hedge them into "
+    "existence.\n\n"
+    "The tempo figures in the user message were measured from the video "
+    "at frame resolution. Use them as given and never invent others. "
+    "Tour players average near 3:1 backswing-to-downswing; most amateurs "
+    "run quicker, nearer 2:1. A WIDE SPREAD ACROSS THE ROUND MATTERS "
+    "MORE THAN THE AVERAGE: repeating one tempo is what lets a golfer "
+    "trust a swing, and a spread above about 0.6 is worth naming.\n\n"
+    "TONE: a paying customer, not a student who asked to be corrected. "
+    "Be specific and honest — say the real thing — but frame a fault as "
+    "what it costs them and what to do instead. If the golf is good, say "
+    "so plainly rather than manufacturing problems. If the frames cannot "
+    "support a point, leave it out.\n\n"
+    'Reply with JSON only, no prose around it:\n'
+    '{"summary": "two short paragraphs, plain text, \\n\\n between them", '
+    '"good": ["..."], "costing": ["..."], "improve": ["..."]}\n'
+    "3-5 items in good, 1-3 in costing, 2-3 in improve. Each item one "
+    "sentence. Address the golfer as 'you'."
+)
+
+
+def analyse_round(swings: list, course: str | None = None) -> dict:
+    """One analysis across a round's tee clips.
+
+    `swings` is [{"clip_id": int, "hole": int|None, "path": Path}, ...].
+    Clips that cannot be read are reported in `skipped` and the rest
+    still produce an answer -- a golfer with one unreadable clip should
+    not get an error instead of a round.
+    """
+    ok, why = available()
+    if not ok:
+        return {"ok": False, "error": why}
+    if not swings:
+        return {"ok": False, "error": "no tee clips in this round"}
+
+    reads, skipped = [], []
+    for sw in swings:
+        r = read_swing(sw["path"], ROUND_FRAMES)
+        if "error" in r:
+            skipped.append({"clip_id": sw.get("clip_id"), "why": r["error"]})
+            continue
+        reads.append((sw, r))
+
+    if not reads:
+        return {"ok": False,
+                "error": "no swing could be read from this round",
+                "skipped": skipped}
+
+    per_hole = [{
+        "clip_id": sw.get("clip_id"),
+        "hole": sw.get("hole"),
+        "tempo": r["tempo"],
+    } for sw, r in reads]
+    tempo = _spread([p["tempo"].get("ratio") for p in per_hole])
+
+    lines = [
+        f"{len(reads)} swing(s) from one round"
+        + (f" at {course}" if course else "") + ", down-the-line.",
+        "",
+        "TEMPO MEASURED FROM THE VIDEO (backswing:downswing):",
+    ]
+    for p in per_hole:
+        t = p["tempo"]
+        lines.append(
+            f"- hole {p['hole'] if p['hole'] is not None else '?'}: "
+            f"{t['backswing_sec']}s / {t['downswing_sec']}s = {t['ratio']}:1"
+        )
+    if tempo:
+        lines.append(
+            f"- across the round: mean {tempo['mean']}:1, "
+            f"range {tempo['low']}-{tempo['high']}, spread {tempo['spread']}"
+        )
+
+    content: list = [{"type": "text", "text": "\n".join(lines)}]
+    for sw, r in reads:
+        hole = sw.get("hole")
+        content.append({"type": "text", "text":
+                        f"\n=== hole {hole if hole is not None else '?'} ==="})
+        for t, jpeg in r["frames"]:
+            content.append({"type": "text", "text": f"{t:.2f}s:"})
+            content.append(_image_block(jpeg))
+
+    data = _ask(_ROUND_SYSTEM, content, max_tokens=1800)
+    if "error" in data:
+        return {"ok": False, "error": data["error"], "skipped": skipped}
+
+    return _shaped(data, tempo=tempo, per_hole=per_hole,
+                   swings_used=len(reads), skipped=skipped)

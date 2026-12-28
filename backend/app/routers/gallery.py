@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..database import get_db
 from ..models import ClipProcessingStatus, Course, Participant, VideoClip
 from ..schemas import ClipOut, GalleryOut, IssueFlag, ParticipantOut
-from ..services import clip_picker
+from ..services import clip_picker, storage, swing_review
+
+CLIPS_DIR = Path(__file__).resolve().parents[2] / settings.upload_dir / "clips"
 
 router = APIRouter(prefix="/api/gallery", tags=["gallery"])
 
@@ -139,3 +144,65 @@ def unclaim_clip(gallery_token: str, payload: dict = Body(...),
     if not clip_picker.unclaim(db, participant, clip_id):
         raise HTTPException(404, "clip not found in this gallery")
     return {"unclaimed": clip_id}
+
+
+# ── SWING ANALYSIS FOR THE ROUND ───────────────────────────────────
+
+# How many swings one analysis will read. A round is four par 3s, but
+# a golfer can claim several clips on one hole, and every extra swing
+# is images on a paid call for a flatter and flatter return.
+MAX_SWINGS = 6
+
+
+@router.post("/{gallery_token}/swing-review")
+def gallery_swing_review(
+    gallery_token: str, force: int = 0, db: Session = Depends(get_db),
+):
+    """One written analysis of the golfer's swing across the round.
+
+    Generated on the first request and kept on the participant, so a
+    round costs one vision call however many times the gallery is
+    opened. `force=1` regenerates.
+    """
+    participant = _get_participant(db, gallery_token)
+    if participant.swing_review and not force:
+        return participant.swing_review
+
+    ok, why = swing_review.available()
+    if not ok:
+        raise HTTPException(503, f"swing analysis unavailable: {why}")
+
+    clips = (
+        db.query(VideoClip)
+        .filter(
+            VideoClip.participant_id == participant.id,
+            VideoClip.processing_status == ClipProcessingStatus.assigned.value,
+        )
+        .order_by(VideoClip.hole_number.asc(), VideoClip.captured_at.asc())
+        .all()
+    )
+    if not clips:
+        raise HTTPException(400, "no clips in this round yet")
+
+    swings = []
+    for c in clips[:MAX_SWINGS]:
+        # tee_clip_url first: it is the tee segment alone, with no cut
+        # to the green for the analyser to work around.
+        url = c.tee_clip_url or c.tracer_url or c.source_url
+        if not url:
+            continue
+        name = url.split("?")[0].rsplit("/", 1)[-1]
+        if not storage.ensure_local(CLIPS_DIR, name):
+            continue
+        swings.append({"clip_id": c.id, "hole": c.hole_number,
+                       "path": CLIPS_DIR / name})
+    if not swings:
+        raise HTTPException(404, "none of this round's clip files could be found")
+
+    course = db.get(Course, participant.tee_time.course_id)
+    out = swing_review.analyse_round(
+        swings, course=(course.name if course else None))
+    if out.get("ok"):
+        participant.swing_review = out
+        db.commit()
+    return out

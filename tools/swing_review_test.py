@@ -125,6 +125,46 @@ for label, raw in (
     check(f"{label} parses", isinstance(got, dict) and got.get("summary") == "a")
 check("junk returns None", sr._extract_json("no json here") is None)
 
+print("\n7. few frames go to the positions, not an even sweep")
+# Five evenly spaced frames across the window land at
+# 0.70/1.23/1.77/2.32/2.85 on the reference swing, which misses impact
+# at 2.00 -- the single most informative frame there is. A round read
+# only gets five frames a swing, so this is the difference between
+# seeing contact and not.
+K = {"takeaway": 63, "top": 102, "impact": 120}
+for n in (2, 3, 4, 5):
+    plan = sr._frame_plan(K, FPS, n)
+    check(f"n={n} returns {n} frames", len(plan) == n, str(len(plan)))
+    check(f"  n={n} is in order", plan == sorted(plan))
+    check(f"  n={n} includes impact", K["impact"] in plan)
+    if n >= 3:
+        check(f"  n={n} includes the top", K["top"] in plan)
+check("a large n sweeps evenly instead",
+      len(set(np.diff(sr._frame_plan(K, FPS, 12)))) <= 2)
+
+print("\n8. tempo across a round reports the spread, not just the mean")
+# A golfer repeating 2.1 every hole and one swinging 1.5 to 3.1 have
+# the same average and completely different problems. The mean alone
+# hides that, so the spread is carried separately.
+steady = sr._spread([2.3, 2.3, 2.3, 2.3])
+wild = sr._spread([1.5, 2.1, 2.7, 2.9])
+check("these two rounds have the SAME mean",
+      steady["mean"] == wild["mean"] == 2.3,
+      f"{steady['mean']} vs {wild['mean']}")
+check("only the spread tells them apart",
+      steady["spread"] == 0.0 and wild["spread"] == 1.4,
+      f"{steady['spread']} vs {wild['spread']}")
+check("n counts the swings", wild["n"] == 4)
+check("missing ratios are dropped, not counted as zero",
+      sr._spread([2.0, None, 3.0]) == {"mean": 2.5, "low": 2.0, "high": 3.0,
+                                       "spread": 1.0, "n": 2},
+      str(sr._spread([2.0, None, 3.0])))
+check("no ratios at all returns empty", sr._spread([None, None]) == {})
+
+print("\n9. a round survives one unreadable clip")
+check("analyse_round with no swings refuses",
+      sr.analyse_round([]).get("ok") is False)
+
 print()
 if FAILED:
     print(f"FAILED ({len(FAILED)}): " + ", ".join(FAILED))

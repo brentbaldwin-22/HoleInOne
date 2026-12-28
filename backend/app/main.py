@@ -115,6 +115,8 @@ def _migrate() -> None:
         statements.append("ALTER TABLE participants ADD COLUMN thanks_due_at TIMESTAMP")
     if "thanks_sent_at" not in cols:
         statements.append("ALTER TABLE participants ADD COLUMN thanks_sent_at TIMESTAMP")
+    if "swing_review" not in cols:
+        statements.append("ALTER TABLE participants ADD COLUMN swing_review JSON")
     # Old schema had playing_order NOT NULL. The matcher no longer uses it,
     # so drop the constraint on Postgres (SQLite can't ALTER nullability
     # and enforces it loosely anyway).
