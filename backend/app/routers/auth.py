@@ -202,6 +202,7 @@ def my_round_clips(
                 "camera_type": c.camera_type,
                 "captured_at": c.captured_at,
                 "source_url": c.source_url,
+                "tracer_url": c.tracer_url,
                 "thumbnail_url": c.thumbnail_url,
                 "ball_in_cup": c.ball_in_cup,
             }

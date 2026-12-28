@@ -11,10 +11,14 @@ export default function ClipPlayer({ clip, courseName, golferName, yardage }) {
   // The hole's yardage only. Measured carry is gone: it was a guess
   // dressed as a number, and the hole's length is a fact.
   const yards = yardage;
+  // The traced render first, as the admin produced-clips page picks
+  // it. Today both columns hold the same file, so this is about
+  // asking for the right thing rather than fixing a broken link.
+  const src = clip.tracer_url || clip.source_url;
   return (
     <div className="clip-player">
       <video
-        src={clip.source_url}
+        src={src}
         poster={clip.thumbnail_url || undefined}
         controls
         playsInline

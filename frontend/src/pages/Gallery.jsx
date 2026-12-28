@@ -122,7 +122,9 @@ export default function Gallery() {
   }
 
   function share(clip) {
-    const url = clip.source_url;
+    // The traced render, same as the player shows. Sharing the raw
+    // segment would send someone the shot without the tracer on it.
+    const url = clip.tracer_url || clip.source_url;
     if (navigator.share) {
       navigator.share({ title: "My TeeVision shot", url }).catch(() => {});
     } else {
@@ -226,7 +228,11 @@ export default function Gallery() {
                     {c.camera_type.replace("_", " ")}
                   </div>
                   <div style={{ display: "flex", gap: 6 }}>
-                    <a className="btn secondary small" href={c.source_url} download>
+                    <a
+                      className="btn secondary small"
+                      href={c.tracer_url || c.source_url}
+                      download
+                    >
                       <Icon name="download" size={14} /> Save
                     </a>
                     <button className="secondary small" onClick={() => share(c)}>

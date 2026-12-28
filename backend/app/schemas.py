@@ -120,6 +120,11 @@ class ClipOut(BaseModel):
     camera_type: str
     captured_at: datetime
     source_url: str
+    # The traced render. On today's clips this holds the same filename
+    # as source_url, so naming it changes nothing -- but the gallery
+    # asking for the traced video by name beats it relying on that
+    # coincidence, and the two are separate columns.
+    tracer_url: Optional[str] = None
     thumbnail_url: Optional[str] = None
     # Carry, apex and ball speed are no longer surfaced: we cannot measure
     # them reliably, so publishing them was publishing a guess. The

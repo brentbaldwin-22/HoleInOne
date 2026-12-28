@@ -1048,6 +1048,16 @@ tr:last-child td { border-bottom: 0; }
 }
 .clip-overlay-top-right, .clip-overlay-bottom-right, .clip-overlay-ace {
   position: absolute;
+  /* THIS LINE IS WHY THE GALLERY WENT DARK. `.clip-overlay` above sets
+     `inset: 0`, and every corner badge carries BOTH classes. Setting
+     only `top` and `right` below leaves `bottom: 0; left: 0` in place,
+     so a badge stretched across nearly the whole video -- carrying its
+     near-opaque background with it. Two of them stacked read as a
+     black player with the clip just visible underneath, and because
+     the video was loading fine there was nothing in the console.
+     Reset the inherited edges first; the corner offsets then apply to
+     a shrink-wrapped box, which is what a badge is. */
+  inset: auto;
   font-size: 0.72rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
   padding: 5px 9px;
   background: rgba(11, 12, 16, 0.82); color: #fff;
