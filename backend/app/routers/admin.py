@@ -41186,6 +41186,7 @@ D3_DISTANCE_PLATE = True
 
 D3_LANDING_HOLD_SEC = 0.4    # tee tail after the ball touches down
 D3_MAX_EXTRA_TEE_SEC = 8.0   # ...but never hold on the tee this much longer
+D3_TEE_ONLY_TAIL_SEC = 1.0    # tee-only clip: held this long after the ball lands
 # HOW MUCH GREEN RUNS BEFORE THE BALL LANDS. The tee half is cut at the
 # instant the green picks up, so every tenth of a second here is a tenth
 # taken off the END of the tee tracer -- the part where the ball comes
@@ -42561,7 +42562,24 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
                 _flight = float(_flight) if _flight else None
             except (TypeError, ValueError):
                 _flight = None
-            if _flight and _flight > 0:
+            if _flight and _flight > 0 and green_path is None:
+                # NO GREEN CAMERA, NOTHING TO CUT TO. The cut lead above is
+                # for leaving the tee before the ball lands; with no green
+                # the tee view is the whole clip, so it runs through the
+                # flight to the landing and a short tail -- not to a cut
+                # that has nowhere to go.
+                t1 = max(t_impact + _flight + D3_TEE_ONLY_TAIL_SEC,
+                         t_tracer_end + D3_POST_TRACER_SEC,
+                         t_impact + D3_MIN_FOLLOW_THROUGH_SEC)
+                try:
+                    _sdur = float((probe_video_info(src_path) or {})
+                                  .get("duration") or 0.0)
+                except Exception:  # noqa: BLE001
+                    _sdur = 0.0
+                if _sdur > 0:
+                    t1 = max(min(t1, _sdur),
+                             t_impact + D3_MIN_FOLLOW_THROUGH_SEC)
+            elif _flight and _flight > 0:
                 t1 = max(t_impact + _flight - D3_CUTOVER_LEAD_SEC,
                          t_impact + D3_MIN_FOLLOW_THROUGH_SEC)
             else:
@@ -42986,7 +43004,8 @@ def _d3_fast_produce(row, src_path, db, rep, fps, progress=None,
             # used as a tee-side one. It is replaced by the thing it
             # was standing in for: a tee half never shorter than the
             # follow-through after the strike.
-            if _cutover_green is not None or green_path is not None:
+            # No green file means nothing to cut to: the tee runs on.
+            if green_path is not None:
                 # THROUGH THE ONE HELPER, not `+ delta`. See
                 # `_d3_green_to_tee`: the cutover is known on the
                 # green clock and this is the tee second that shares
