@@ -71,8 +71,7 @@ export const DIRECTIONS = [
 ];
 // LIGHT IS THE ONLY GROUND. The dark blocks are still in styles.css and
 // still correct; nothing selects them, because clean() below pins the
-// mode. Putting the choice back is this list plus the picker in
-// AppearanceCard — deliberately a small undo rather than a deletion.
+// mode. Putting the choice back means writing a picker again.
 export const MODES = [
   { key: "light", name: "Light" },
 ];

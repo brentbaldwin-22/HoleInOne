@@ -5,8 +5,7 @@
  * cached copy, in main.jsx), so this hook is not what makes the page
  * the right colour — the stylesheet does that. It exists for the few
  * components that need to KNOW the choice rather than just wear it:
- * the brand, which has a logo file per direction, and the admin
- * picker, which has to show what is currently set.
+ * the brand, which has a logo file per direction.
  *
  * One fetch serves every subscriber. A component mounting later gets
  * the settled value immediately instead of asking again.
@@ -14,7 +13,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../api.js";
-import { applyTheme, readCachedTheme, normalizeTheme } from "../theme.js";
+import { applyTheme, readCachedTheme } from "../theme.js";
 
 let current = readCachedTheme();
 let inflight = null;
@@ -24,12 +23,6 @@ const listeners = new Set();
 function publish(theme) {
   current = applyTheme(theme);
   for (const fn of listeners) fn(current);
-}
-
-/** Called by the admin picker once a change is saved. */
-export function setSiteTheme(theme) {
-  fetched = true;
-  publish(normalizeTheme(theme));
 }
 
 function loadOnce() {
