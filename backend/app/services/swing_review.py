@@ -754,7 +754,12 @@ _RETURNING = (
     "advice you already gave has failed to move it, so give a "
     "different way into it rather than the same sentence again.\n\n"
     "Where several observations are equally true, prefer the ones you "
-    "did not already make. A swing holds more than three points."
+    "did not already make. A swing holds more than three points.\n\n"
+    "DO NOT OPEN ON THE SAME MEASUREMENT TWO ROUNDS RUNNING unless it "
+    "is still plainly the standout. Tempo, how repeatable the swing "
+    "is, and the finish are three different readings and there is "
+    "more besides in the frames; a golfer who gets the same opening "
+    "paragraph every round has stopped being told anything."
 )
 
 
@@ -780,6 +785,10 @@ def _history_lines(history: list | None) -> list:
         else:
             line = f"- {head}: tempo not measured"
         out.append(line)
+        # Both lists, because repetition is as much about naming the
+        # same fault again as about prescribing the same drill.
+        for item in (h.get("costing") or [])[:2]:
+            out.append(f"    you called out: {item}")
         for item in (h.get("improve") or [])[:3]:
             out.append(f"    you told them: {item}")
     return out

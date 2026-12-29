@@ -1,18 +1,13 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..config import settings
 from ..database import get_db
-from ..models import (ClipProcessingStatus, Course, Participant, TeeTime,
-                      VideoClip)
+from ..models import ClipProcessingStatus, Course, Participant, VideoClip
 from ..schemas import ClipOut, GalleryOut, IssueFlag, ParticipantOut
-from ..services import clip_picker, storage, swing_review
+from ..services import clip_picker, swing_prewarm, swing_review
 
-CLIPS_DIR = Path(__file__).resolve().parents[2] / settings.upload_dir / "clips"
 
 router = APIRouter(prefix="/api/gallery", tags=["gallery"])
 
@@ -152,49 +147,6 @@ def unclaim_clip(gallery_token: str, payload: dict = Body(...),
 # How many swings one analysis will read. A round is four par 3s, but
 # a golfer can claim several clips on one hole, and every extra swing
 # is images on a paid call for a flatter and flatter return.
-MAX_SWINGS = 6
-
-
-# How many earlier rounds to put in front of the model. Three is
-# enough to see a trend and cheap in tokens; more and the prompt starts
-# competing with the frames for attention.
-HISTORY_ROUNDS = 3
-
-
-def _history_for(db: Session, participant: Participant) -> list:
-    """This golfer's earlier analysed rounds, newest first.
-
-    Matched on user_id, so it only follows a signed-in golfer. A
-    walk-up with no account gets a first-time analysis every time,
-    which is correct -- we have no way to know it is the same person.
-    """
-    if not participant.user_id:
-        return []
-    rows = (
-        db.query(Participant, TeeTime, Course)
-        .join(TeeTime, Participant.tee_time_id == TeeTime.id)
-        .join(Course, TeeTime.course_id == Course.id)
-        .filter(
-            Participant.user_id == participant.user_id,
-            Participant.id != participant.id,
-            Participant.swing_review.isnot(None),
-        )
-        .order_by(TeeTime.starts_at.desc())
-        .limit(HISTORY_ROUNDS)
-        .all()
-    )
-    out = []
-    for p, tee, course in rows:
-        review = p.swing_review or {}
-        if not review.get("ok"):
-            continue
-        out.append({
-            "when": tee.starts_at.date().isoformat() if tee.starts_at else None,
-            "course": course.name if course else None,
-            "tempo": review.get("tempo") or {},
-            "improve": review.get("improve") or [],
-        })
-    return out
 
 
 @router.post("/{gallery_token}/swing-review")
@@ -215,38 +167,13 @@ def gallery_swing_review(
     if not ok:
         raise HTTPException(503, f"swing analysis unavailable: {why}")
 
-    clips = (
-        db.query(VideoClip)
-        .filter(
-            VideoClip.participant_id == participant.id,
-            VideoClip.processing_status == ClipProcessingStatus.assigned.value,
-        )
-        .order_by(VideoClip.hole_number.asc(), VideoClip.captured_at.asc())
-        .all()
-    )
-    if not clips:
-        raise HTTPException(400, "no clips in this round yet")
-
-    swings = []
-    for c in clips[:MAX_SWINGS]:
-        # tee_clip_url first: it is the tee segment alone, with no cut
-        # to the green for the analyser to work around.
-        url = c.tee_clip_url or c.tracer_url or c.source_url
-        if not url:
-            continue
-        name = url.split("?")[0].rsplit("/", 1)[-1]
-        if not storage.ensure_local(CLIPS_DIR, name):
-            continue
-        swings.append({"clip_id": c.id, "hole": c.hole_number,
-                       "path": CLIPS_DIR / name})
-    if not swings:
-        raise HTTPException(404, "none of this round's clip files could be found")
-
-    course = db.get(Course, participant.tee_time.course_id)
-    out = swing_review.analyse_round(
-        swings, course=(course.name if course else None),
-        history=_history_for(db, participant))
-    if out.get("ok"):
-        participant.swing_review = out
-        db.commit()
+    out = swing_prewarm.generate_for(db, participant)
+    if not out.get("ok") and not out.get("summary"):
+        # Shape the refusals the builder reports as plain-language
+        # failures rather than a 200 the card has to decode.
+        why = out.get("error") or "could not read this round"
+        if "no clips" in why:
+            raise HTTPException(400, why)
+        if "could not be found" in why:
+            raise HTTPException(404, why)
     return out

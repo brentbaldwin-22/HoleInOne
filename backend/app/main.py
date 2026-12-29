@@ -57,7 +57,7 @@ from .routers import (
     admin, auth, broadcast, cameras, claims, gallery, operator,
     production_flow, public, reviews, webhooks,
 )
-from .services import storage, thanks
+from .services import storage, swing_prewarm, thanks
 
 # Our internal loggers (`golfreelz.tracer`, `golfreelz.admin`, etc.) default to
 # WARNING and uvicorn doesn't configure them, so INFO diagnostics were never
@@ -117,6 +117,9 @@ def _migrate() -> None:
         statements.append("ALTER TABLE participants ADD COLUMN thanks_sent_at TIMESTAMP")
     if "swing_review" not in cols:
         statements.append("ALTER TABLE participants ADD COLUMN swing_review JSON")
+    if "swing_review_due_at" not in cols:
+        statements.append(
+            "ALTER TABLE participants ADD COLUMN swing_review_due_at TIMESTAMP")
     # Old schema had playing_order NOT NULL. The matcher no longer uses it,
     # so drop the constraint on Postgres (SQLite can't ALTER nullability
     # and enforces it loosely anyway).
@@ -657,6 +660,10 @@ def _startup() -> None:
     cameras.start_camera_event_recovery_sweeper()
     # Send the thank-you / review email once its delay has elapsed.
     thanks.start_thanks_sweeper()
+    try:
+        swing_prewarm.start_sweeper()
+    except Exception as exc:  # noqa: BLE001
+        _glog.warning("startup: swing-review pre-build did not start: %s", exc)
     # Remove registrations that reached the card screen and were never
     # paid for. Left alone they showed on the roster as golfers, held a
     # place against the tee time for ever, and their gallery token could

@@ -206,6 +206,11 @@ class Participant(Base):
     # the gallery and kept, so it costs one vision call per round.
     # Shape is services/swing_review.analyse_round's return.
     swing_review: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # When the review should be built, so it is waiting rather than made
+    # while the golfer watches a spinner. Pushed back by every new clip,
+    # so it lands after the LAST one: stamped once on the first clip it
+    # would analyse a single swing and cache that for the round.
+    swing_review_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     tee_time: Mapped[TeeTime] = relationship(back_populates="participants")

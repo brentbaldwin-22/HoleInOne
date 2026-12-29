@@ -105,7 +105,7 @@ from ..schemas import (
 )
 from ..services import notifications, storage, thanks, tracer_examples
 from ..services import identify, lens_zoom, revenue, shot_still, site_theme, tee_roi, workload
-from ..services import swing_review
+from ..services import swing_prewarm, swing_review
 from ..services.matcher import match_clip
 from ..services.timeline import map_across, map_back, parse_gaps
 from ..services.qr import generate_qr_png
@@ -23436,6 +23436,11 @@ def upload_clip(
         and clip.processing_status == ClipProcessingStatus.assigned.value
     ):
         p = db.get(Participant, clip.participant_id)
+        if p:
+            # Restart the quiet period: the review is built after the
+            # LAST clip of the round, not the first.
+            swing_prewarm.schedule(p)
+            db.commit()
         if p and not p.gallery_ready_sent:
             p.gallery_ready_sent = True
             gallery_url = f"{settings.app_base_url}/g/{p.gallery_token}"

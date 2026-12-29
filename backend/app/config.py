@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     # How long after the gallery email the thank-you follows. Set to 0 to
     # turn the automatic send off entirely -- the admin button still works.
     thanks_delay_hours: float = 4.0
+    # Quiet period after a golfer's last clip before their swing review
+    # is built in the background. Long enough that the par 3s of one
+    # round -- which can be hours apart -- settle into a single build
+    # rather than one per hole. 0 turns the pre-build off; the gallery
+    # still makes one on demand.
+    swing_review_delay_min: float = 45.0
     # What a confirmed hole-in-one is worth, as it should read in the
     # email and on the claim page. A setting rather than a constant so
     # changing the prize does not mean changing code -- and empty falls

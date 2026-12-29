@@ -9,7 +9,7 @@ from ..config import settings
 from ..database import get_db
 from ..models import ClipProcessingStatus, Participant, VideoClip
 from ..schemas import IncomingClip
-from ..services import notifications, thanks
+from ..services import notifications, swing_prewarm, thanks
 from ..services.matcher import match_clip
 from ..services.stripe_service import WebhookNotVerifiable, verify_webhook
 
@@ -46,8 +46,22 @@ def shot_tracer_ingest(
     match_clip(db, clip)
 
     db.commit()
+    _schedule_swing_review(db, clip)
     _maybe_send_gallery_ready(db, clip)
     return {"clip_id": clip.id, "status": clip.processing_status, "participant_id": clip.participant_id}
+
+
+def _schedule_swing_review(db: Session, clip: VideoClip) -> None:
+    """Restart the quiet period so the review is built after the LAST
+    clip of the round, not this one."""
+    if (clip.participant_id is None
+            or clip.processing_status != ClipProcessingStatus.assigned.value):
+        return
+    participant = db.get(Participant, clip.participant_id)
+    if not participant:
+        return
+    swing_prewarm.schedule(participant)
+    db.commit()
 
 
 def _maybe_send_gallery_ready(db: Session, clip: VideoClip) -> None:

@@ -231,13 +231,16 @@ print("\n13. a returning golfer is given last time, not told to improvise")
 hist = sr._history_lines([
     {"when": "2026-11-02", "course": "RiverTowne",
      "tempo": {"mean": 2.1, "spread": 1.1, "low": 1.5, "high": 2.6, "n": 4},
-     "improve": ["Smooth the transition.", "Hold the finish.", "c", "d"]},
+     "improve": ["Smooth the transition.", "Hold the finish.", "c", "d"],
+     "costing": ["Tempo swung about.", "Rushed from the top.", "third"]},
     {"when": "2026-10-05", "course": "RiverTowne", "tempo": {}, "improve": []},
 ])
 blob = "\n".join(hist)
 check("the measured numbers are carried over", "2.1:1" in blob and "spread 1.1" in blob)
 check("so is what they were told to work on", "Smooth the transition." in blob)
 check("at most three of those per round", blob.count("you told them:") == 3)
+check("the faults it already named are carried too, not just the drills",
+      "you called out:" in blob)
 check("a round with no tempo still lists", "tempo not measured" in blob)
 check("prose from last time is NOT handed back",
       "summary" not in blob.lower())
@@ -248,6 +251,10 @@ check("the returning-golfer prompt forbids inventing progress",
       "NEVER INVENT A CHANGE" in sr._RETURNING)
 check("and forbids repeating the same drills",
       "SAME DRILLS" in sr._RETURNING.upper())
+check("and forbids opening on the same measurement twice running",
+      "SAME MEASUREMENT TWO ROUNDS RUNNING" in sr._RETURNING)
+check("at most two named faults carried per round",
+      blob.count("you called out:") == 2)
 
 print("\n14. tempo is no longer the only measured thing")
 # Tempo dominated every analysis because it was the only figure with
