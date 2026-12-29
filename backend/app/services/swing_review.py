@@ -288,6 +288,78 @@ def _tempo(keys: dict, fps: float) -> dict:
     }
 
 
+def _finish_hold(whole, keys: dict, fps: float):
+    """How long the golfer stays still once the ball has gone.
+
+    A held, balanced finish reads as motion dropping to the address
+    floor and STAYING there; coming out of the shot reads as never
+    settling. Taken from the signal already computed, so it costs
+    nothing and cannot disagree with the tempo taken from the same
+    signal. Returns {} when there is too little footage after impact
+    to say anything, rather than a number built on half a second.
+    """
+    sm = np.convolve(whole, np.ones(3) / 3.0, mode="same")
+    after = sm[keys["impact"]:]
+    if after.size < int(fps * 1.2):
+        return {}
+    lead = sm[:max(1, keys["takeaway"])]
+    floor = float(np.median(lead)) if lead.size > 2 else 0.0
+    quiet = floor + 0.10 * (float(sm.max()) - floor)
+    idx = np.nonzero(after <= quiet)[0]
+    if idx.size == 0:
+        # Never settles inside the footage we have.
+        return {"settle_sec": None, "held_sec": 0.0,
+                "cut_short": False}
+    settle = int(idx[0])
+    run = 0
+    for v in after[settle:]:
+        if v > quiet:
+            break
+        run += 1
+    return {
+        "settle_sec": round(settle / fps, 2),
+        "held_sec": round(run / fps, 2),
+        # The clip ending is not the golfer moving. Without this the
+        # model would read a short tee segment as a short finish.
+        "cut_short": settle + run >= after.size,
+    }
+
+
+def _swing_shape(whole, keys: dict, fps: float, n: int = 64):
+    """The swing's motion curve, resampled and normalised.
+
+    Two swings with the same shape here are the same swing made twice,
+    whatever their absolute speed. Compared across a round by
+    _repeatability. Not reported to the golfer directly.
+    """
+    a = keys["takeaway"]
+    b = min(whole.size, keys["impact"] + int(fps * 0.5))
+    seg = whole[a:b]
+    if seg.size < 8:
+        return None
+    x = np.interp(np.linspace(0, seg.size - 1, n), np.arange(seg.size), seg)
+    x = x - x.mean()
+    norm = float(np.linalg.norm(x))
+    return x / norm if norm > 0 else None
+
+
+def _repeatability(shapes: list) -> dict:
+    """How alike this round's swings are, 1.0 being identical.
+
+    Tempo answers "how fast"; this answers "the same way twice", and
+    they are not the same question -- two swings can share a ratio and
+    look nothing alike. Having it measured means tempo is no longer
+    the only number in the room.
+    """
+    good = [x for x in shapes if x is not None]
+    if len(good) < 2:
+        return {}
+    cors = [float(np.dot(good[i], good[j]))
+            for i in range(len(good)) for j in range(i + 1, len(good))]
+    return {"mean": round(sum(cors) / len(cors), 2),
+            "low": round(min(cors), 2), "n": len(good)}
+
+
 def _frame_plan(keys: dict, fps: float, n: int) -> list:
     """Which frames to send.
 
@@ -343,10 +415,14 @@ _SYSTEM = (
     "camera behind the tee — a down-the-line view — cropped to the golfer "
     "and enlarged. Frames run in order and each is labelled with its time.\n\n"
     "WHAT YOU MAY COMMENT ON, because it is visible from this angle: setup "
-    "posture and spine angle, knee flex, how the arms hang, the shoulder "
-    "turn, whether the head and spine angle hold through impact, the shaft's "
-    "steepness, extension through the ball, and the balance and completeness "
-    "of the finish.\n\n"
+    "posture and spine angle, stance width, knee flex and whether it "
+    "survives the backswing, how the arms hang, the takeaway's first move, "
+    "trail elbow and lead arm structure, the shoulder turn, how far the head "
+    "moves and whether its height holds, the shaft's steepness, whether the "
+    "hips slide or turn, early extension or standing up through the ball, "
+    "extension and release past it, trail foot work, and the balance and "
+    "completeness of the finish. Tempo is one thing among these, not the "
+    "point of the exercise.\n\n"
     "WHAT YOU MUST NEVER STATE, because one camera behind the tee cannot "
     "measure it: club path, face angle, attack angle, clubhead or ball speed, "
     "smash factor, spin, weight distribution percentages, or any rotation in "
@@ -418,6 +494,8 @@ def read_swing(video_path: Path, n_frames: int = N_FRAMES) -> dict:
         "fps": fps,
         "keys_sec": {k: round(v / fps, 2) for k, v in keys.items()},
         "tempo": _tempo(keys, fps),
+        "finish": _finish_hold(whole, keys, fps),
+        "shape": _swing_shape(whole, keys, fps),
         "frames": frames,
     }
 
@@ -614,21 +692,34 @@ _ROUND_SYSTEM = (
     "inconsistency is itself the finding. You may name a hole as an "
     "example, but do not walk through them in turn.\n\n"
     "WHAT YOU MAY COMMENT ON, because it is visible from this angle: "
-    "setup posture and spine angle, knee flex, how the arms hang, the "
-    "shoulder turn, whether the head and spine angle hold through "
-    "impact, the shaft's steepness, extension through the ball, and the "
-    "balance and completeness of the finish.\n\n"
+    "setup posture and spine angle, stance width, knee flex and whether "
+    "it survives the backswing, how the arms hang, the takeaway's first "
+    "move, trail elbow and lead arm structure, the shoulder turn, how "
+    "far the head moves and whether its height holds, the shaft's "
+    "steepness, whether the hips slide or turn, early extension or "
+    "standing up through the ball, extension and release past it, trail "
+    "foot work, and the balance and completeness of the finish. That is "
+    "a long list on purpose: there is far more in a swing than its "
+    "tempo, and a golfer who gets the same note every round stops "
+    "reading them.\n\n"
     "WHAT YOU MUST NEVER STATE, because one camera behind the tee cannot "
     "measure it: club path, face angle, attack angle, clubhead or ball "
     "speed, smash factor, spin, weight distribution percentages, or any "
     "rotation in degrees. Do not estimate them. Do not hedge them into "
     "existence.\n\n"
-    "The tempo figures in the user message were measured from the video "
-    "at frame resolution. Use them as given and never invent others. "
-    "Tour players average near 3:1 backswing-to-downswing; most amateurs "
-    "run quicker, nearer 2:1. A WIDE SPREAD ACROSS THE ROUND MATTERS "
-    "MORE THAN THE AVERAGE: repeating one tempo is what lets a golfer "
-    "trust a swing, and a spread above about 0.6 is worth naming.\n\n"
+    "THE MEASURED FIGURES ARE FACTS; USE THEM AS GIVEN AND NEVER INVENT "
+    "OTHERS. Tour players average near 3:1 backswing-to-downswing; most "
+    "amateurs run quicker, nearer 2:1, and a tempo spread above about "
+    "0.6 across a round is worth naming. A swing-to-swing likeness "
+    "below about 0.6 says the swing itself is not repeating, which is a "
+    "different and usually bigger problem than tempo. A finish that "
+    "never settles says they are falling out of the shot.\n\n"
+    "DO NOT DEFAULT TO TEMPO. It is one measurement of several and it "
+    "is not automatically the headline. Open with whatever is genuinely "
+    "most out of the ordinary for THIS round — and if the measurements "
+    "are all unremarkable, say so briefly and spend the space on what "
+    "you can see in the frames instead, which is most of what a coach "
+    "standing behind them would actually talk about.\n\n"
     "TONE: a paying customer, not a student who asked to be corrected. "
     "Be specific and honest — say the real thing — but frame a fault as "
     "what it costs them and what to do instead. If the golf is good, say "
@@ -726,14 +817,19 @@ def analyse_round(swings: list, course: str | None = None,
         "clip_id": sw.get("clip_id"),
         "hole": sw.get("hole"),
         "tempo": r["tempo"],
+        "finish": r.get("finish") or {},
     } for sw, r in reads]
     tempo = _spread([p["tempo"].get("ratio") for p in per_hole])
+    repeat = _repeatability([r.get("shape") for _, r in reads])
 
     lines = [
         f"{len(reads)} swing(s) from one round"
         + (f" at {course}" if course else "") + ", down-the-line.",
         "",
-        "TEMPO MEASURED FROM THE VIDEO (backswing:downswing):",
+        "MEASURED FROM THE VIDEO AT FRAME RESOLUTION. These are facts.",
+        "Everything else is yours to read from the frames.",
+        "",
+        "Tempo, backswing:downswing —",
     ]
     for p in per_hole:
         t = p["tempo"]
@@ -746,6 +842,31 @@ def analyse_round(swings: list, course: str | None = None,
             f"- across the round: mean {tempo['mean']}:1, "
             f"range {tempo['low']}-{tempo['high']}, spread {tempo['spread']}"
         )
+
+    held = [p for p in per_hole if p["finish"]]
+    if held:
+        lines += ["", "Finish, from contact until they stop moving —"]
+        for p in held:
+            f = p["finish"]
+            hole = p["hole"] if p["hole"] is not None else "?"
+            if f.get("settle_sec") is None:
+                lines.append(f"- hole {hole}: still moving when the clip ends")
+            else:
+                tail = " (clip ends here, so it may be longer)" if f.get("cut_short") else ""
+                lines.append(
+                    f"- hole {hole}: settled {f['settle_sec']}s after contact, "
+                    f"then still for {f['held_sec']}s{tail}"
+                )
+
+    if repeat:
+        lines += [
+            "",
+            f"Swing-to-swing likeness: {repeat['mean']} average, "
+            f"{repeat['low']} at worst, over {repeat['n']} swings. "
+            "1.00 would be the same swing made twice. This is the SHAPE "
+            "of the motion, not its speed — two swings can share a tempo "
+            "and look nothing alike.",
+        ]
 
     hist = _history_lines(history)
     if hist:

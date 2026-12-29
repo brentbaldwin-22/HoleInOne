@@ -249,6 +249,69 @@ check("the returning-golfer prompt forbids inventing progress",
 check("and forbids repeating the same drills",
       "SAME DRILLS" in sr._RETURNING.upper())
 
+print("\n14. tempo is no longer the only measured thing")
+# Tempo dominated every analysis because it was the only figure with
+# a number on it. These two come off the signal already computed, so
+# they cost nothing and cannot contradict the tempo taken from it.
+w, l = synth(takeaway=70, top=150, impact=190, n=520)
+keys = {"takeaway": 70, "top": 150, "impact": 190}
+fin = sr._finish_hold(w, keys, FPS)
+check("a held finish is measured", bool(fin) and fin.get("settle_sec") is not None,
+      str(fin))
+check("settling is reported after contact, not before",
+      fin.get("settle_sec", -1) >= 0)
+# Motion that never dies down is someone falling out of the shot.
+busy = w.copy(); busy[190:] = 2.0
+nofin = sr._finish_hold(busy, keys, FPS)
+check("a finish that never settles says so",
+      nofin.get("settle_sec") is None and nofin.get("held_sec") == 0.0,
+      str(nofin))
+# THE CLIP ENDING IS NOT THE GOLFER MOVING.
+short = sr._finish_hold(w[:230], keys, FPS)
+check("too little footage after impact returns nothing at all", short == {},
+      str(short))
+held_to_end = sr._finish_hold(w[:int(190 + FPS * 1.4)], keys, FPS)
+check("a finish cut off by the clip is flagged, not reported short",
+      held_to_end.get("cut_short") is True, str(held_to_end))
+
+print("\n15. swing-to-swing likeness is a different question from tempo")
+sh = lambda p, k: sr._swing_shape(p, k, FPS)
+k1 = {"takeaway": 70, "top": 150, "impact": 190}      # 80 back, 40 down
+same_a, _ = synth(takeaway=70, top=150, impact=190)
+same_b, _ = synth(takeaway=70, top=150, impact=190)
+twin = sr._repeatability([sh(same_a, k1), sh(same_b, k1)])
+check("two identical swings score ~1.0", twin.get("mean", 0) > 0.98, str(twin))
+# The same swing starting later is still the same swing. Resampling
+# is meant to normalise that away -- an earlier version of this test
+# shifted the start, called it a different shape and proved nothing.
+k_late = {"takeaway": 20, "top": 100, "impact": 140}
+late, _ = synth(takeaway=20, top=100, impact=140)
+shifted = sr._repeatability([sh(same_a, k1), sh(late, k_late)])
+check("the same swing made later still scores ~1.0",
+      shifted.get("mean", 0) > 0.98, str(shifted))
+# A genuinely different shape: the top sits in a different place
+# within the swing, so the motion curve differs.
+k_even = {"takeaway": 70, "top": 130, "impact": 190}  # 60 back, 60 down
+even, _ = synth(takeaway=70, top=130, impact=190)
+mixed = sr._repeatability([sh(same_a, k1), sh(even, k_even)])
+check("a differently shaped swing scores lower",
+      mixed.get("mean", 1) < 0.9, str(mixed))
+check("one swing alone cannot be compared with itself",
+      sr._repeatability([sh(same_a, k1)]) == {})
+check("unreadable swings are dropped, not scored as zero",
+      sr._repeatability([sh(same_a, k1), None, sh(same_b, k1)]).get("n") == 2)
+
+print("\n16. the prompt no longer leans on tempo")
+check("the round prompt says not to default to tempo",
+      "DO NOT DEFAULT TO TEMPO" in sr._ROUND_SYSTEM)
+check("it knows what a low likeness score means",
+      "likeness" in sr._ROUND_SYSTEM and "0.6" in sr._ROUND_SYSTEM)
+for name, prompt in (("round", sr._ROUND_SYSTEM), ("single", sr._SYSTEM)):
+    check(f"the {name} prompt offers more than a handful of topics",
+          prompt.count(",") > 20 and "early extension" in prompt)
+    check(f"the {name} prompt still forbids what the camera cannot see",
+          "club path" in prompt and "smash factor" in prompt)
+
 print()
 if FAILED:
     print(f"FAILED ({len(FAILED)}): " + ", ".join(FAILED))
