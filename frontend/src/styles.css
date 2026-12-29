@@ -1059,29 +1059,29 @@ tr:last-child td { border-bottom: 0; }
   gap: 18px 14px;
 }
 .clip-grid figure { margin: 0; min-width: 0; }
-/* STACKED, NOT SIDE BY SIDE. On one row the distance plus three
-   buttons overflow a 240px tile, so the buttons wrapped on the clips
-   that had a distance and stayed inline on the ones that did not --
-   the tiles ended up at different heights with nothing lining up.
-   Two fixed rows always align. */
+/* One row: distance left, icon buttons right. The labels came off so
+   it fits -- "Save"/"Share" plus the distance overflowed a 240px tile
+   and wrapped onto a second line. Each button keeps a title and an
+   aria-label, so the icons are still named on hover and to a screen
+   reader. */
 .clip-grid figcaption {
   margin-top: 7px;
-  display: flex; flex-direction: column; gap: 5px;
+  display: flex; align-items: center; gap: 8px;
 }
-/* Holds its line even when empty, so a tee-only clip with nothing to
-   report does not ride up and break the row. */
-/* line-height pinned and min-height matched to it: left to the
-   natural line box, an empty span came out ~6px shorter than a filled
-   one and the buttons under the tiles without a distance sat higher
-   than the rest. */
-.clip-grid .clip-dist { line-height: 1.4; min-height: 1.4em; }
-.clip-grid .clip-actions { display: flex; gap: 4px; }
-.clip-grid figcaption .btn, .clip-grid figcaption button {
-  white-space: nowrap;
-  font-size: 0.66rem;
-  padding: 4px 9px;
-  gap: 4px;
+.clip-grid .clip-dist { line-height: 1.4; min-height: 1.4em; min-width: 0; }
+/* Pushed right on its own rather than by space-between, so it stays
+   put on a clip with no distance to report. */
+.clip-grid .clip-actions { display: flex; gap: 4px; margin-left: auto; }
+/* Square and icon-sized. .ghost zeroes its side padding globally,
+   which on an icon-only button leaves the glyph with no box at all. */
+.clip-grid .clip-actions .btn,
+.clip-grid .clip-actions button {
+  min-height: 0;
+  padding: 5px;
+  width: 26px; height: 26px;
+  gap: 0;
 }
+.clip-grid .clip-actions .ghost { padding-left: 5px; padding-right: 5px; }
 
 .clip-overlay, .watch-overlay {
   position: absolute; inset: 0;

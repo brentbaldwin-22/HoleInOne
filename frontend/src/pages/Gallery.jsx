@@ -233,14 +233,26 @@ export default function Gallery() {
                       className="btn secondary small"
                       href={c.tracer_url || c.source_url}
                       download
+                      title="Save"
+                      aria-label="Save this clip"
                     >
-                      <Icon name="download" size={13} /> Save
+                      <Icon name="download" size={14} />
                     </a>
-                    <button className="secondary small" onClick={() => share(c)}>
-                      <Icon name="share" size={13} /> Share
+                    <button
+                      className="secondary small"
+                      onClick={() => share(c)}
+                      title="Share"
+                      aria-label="Share this clip"
+                    >
+                      <Icon name="share" size={14} />
                     </button>
-                    <button className="ghost small" onClick={() => flag(c.id)}>
-                      <Icon name="flag" size={13} />
+                    <button
+                      className="ghost small"
+                      onClick={() => flag(c.id)}
+                      title="Report a problem"
+                      aria-label="Report a problem with this clip"
+                    >
+                      <Icon name="flag" size={14} />
                     </button>
                   </span>
                 </figcaption>
