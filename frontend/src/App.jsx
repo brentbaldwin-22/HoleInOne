@@ -26,7 +26,6 @@ import AdminCourses from "./pages/AdminCourses.jsx";
 import AdminShowcase from "./pages/AdminShowcase.jsx";
 import Login from "./pages/Login.jsx";
 import Signup from "./pages/Signup.jsx";
-import Me from "./pages/Me.jsx";
 import CoursePicker from "./pages/CoursePicker.jsx";
 import SampleGallery from "./pages/SampleGallery.jsx";
 import Legal from "./pages/Legal.jsx";
@@ -74,7 +73,9 @@ export default function App() {
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
-        <Route path="/me" element={<Me />} />
+        {/* One profile page. /me is it, resolved to whoever is
+            signed in; /p/:userId is the same page shared. */}
+        <Route path="/me" element={<PlayerProfile />} />
         <Route path="/courses" element={<CoursePicker />} />
         <Route path="/sample" element={<SampleGallery />} />
         <Route path="/legal/:doc" element={<Legal />} />

@@ -171,15 +171,25 @@ def public_profile(user_id: int, db: Session = Depends(get_db)):
             "tag": tag,
         })
 
-    # Recent rounds
+    # Rounds, newest first. NOT the five most recent: the profile
+    # filters this list by course, and with five a golfer who plays one
+    # club most weeks would pick their other course and be shown an
+    # empty list while its chip sat right above saying they had played
+    # there. rounds_q is already loaded for the stats above, so the
+    # extra rows cost no query.
+    per_round_clips = {}
+    for clip, _course in clip_q:
+        per_round_clips[clip.participant_id] = \
+            per_round_clips.get(clip.participant_id, 0) + 1
     recent = [
         {
             "participant_id": p.id,
             "course": c.name,
             "tee_time": tt.starts_at,
             "gallery_token": p.gallery_token,
+            "clips": per_round_clips.get(p.id, 0),
         }
-        for (p, tt, c) in rounds_q[:5]
+        for (p, tt, c) in rounds_q[:60]
     ]
 
     return {

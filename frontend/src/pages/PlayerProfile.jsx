@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import useAuth from "../hooks/useAuth.js";
@@ -16,18 +16,35 @@ function StatTile({ label, value, unit }) {
 }
 
 export default function PlayerProfile() {
-  const { userId } = useParams();
+  const { userId: routeUserId } = useParams();
   // This page is public and gets shared, so a stranger reaching it is the
   // whole point of the sign-up card at the bottom. Somebody signed in is
   // not that stranger.
   const { user, loading: authLoading } = useAuth();
+  const nav = useNavigate();
+  // ONE PAGE, TWO ROUTES. /p/:userId is the public profile anyone can
+  // open; /me is the same page resolved to whoever is signed in. They
+  // were two components showing the same rounds in different shapes,
+  // which is two things to keep in step and one of them always behind.
+  const mine = !routeUserId;
+  const userId = routeUserId || user?.id;
+  const owner = !!user && String(user.id) === String(userId);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   // -1 = not playing. Otherwise the index of the clip on screen.
   const [reelAt, setReelAt] = useState(-1);
+  const [courseFilter, setCourseFilter] = useState(null);
+
+  // /me needs a signed-in user; /p/:id never does.
+  useEffect(() => {
+    if (mine && !authLoading && !user) {
+      nav(`/login?next=${encodeURIComponent("/me")}`, { replace: true });
+    }
+  }, [mine, authLoading, user, nav]);
 
   useEffect(() => {
+    if (!userId) return;
     api.publicProfile(userId).then(setData).catch((e) => setError(e.message));
   }, [userId]);
 
@@ -60,6 +77,14 @@ export default function PlayerProfile() {
   }
 
   const s = data.stats;
+  const allRounds = data.recent_rounds || [];
+  const roundsPerCourse = allRounds.reduce((acc, r) => {
+    acc[r.course] = (acc[r.course] || 0) + 1;
+    return acc;
+  }, {});
+  const rounds = courseFilter
+    ? allRounds.filter((r) => r.course === courseFilter)
+    : allRounds;
 
   return (
     <div className="wrap">
@@ -74,7 +99,12 @@ export default function PlayerProfile() {
           {s.courses_played.length > 0 && ` · ${s.courses_played.length} course${s.courses_played.length === 1 ? "" : "s"}`}
         </p>
         <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-          <button onClick={share} className="btn small" style={{ width: "auto" }}>
+          {owner && (
+            <Link to="/courses" className="btn small" style={{ width: "auto" }}>
+              Register for a new round
+            </Link>
+          )}
+          <button onClick={share} className="btn secondary small" style={{ width: "auto" }}>
             <Icon name="share" size={14} /> {copied ? "Copied!" : "Share profile"}
           </button>
         </div>
@@ -86,12 +116,24 @@ export default function PlayerProfile() {
         <StatTile label="Closest to pin" value={s.closest_ctp_feet} unit="ft" />
       </div>
 
+      {/* The chips ARE the filter. A separate dropdown would be a
+          second list of the same courses, sitting next to this one and
+          free to disagree with it. */}
       {s.courses_played.length > 0 && (
         <div className="card">
           <h3 style={{ marginBottom: 10 }}>Courses played</h3>
           <div className="chip-row">
             {s.courses_played.map((c) => (
-              <span key={c} className="chip" style={{ cursor: "default" }}>{c}</span>
+              <button
+                key={c}
+                type="button"
+                className={`chip${courseFilter === c ? " selected" : ""}`}
+                aria-pressed={courseFilter === c}
+                onClick={() => setCourseFilter((f) => (f === c ? null : c))}
+              >
+                {c}
+                {roundsPerCourse[c] ? ` · ${roundsPerCourse[c]}` : ""}
+              </button>
             ))}
           </div>
         </div>
@@ -185,11 +227,20 @@ export default function PlayerProfile() {
         document.body,
       )}
 
-      {data.recent_rounds.length > 0 && (
+      {allRounds.length > 0 && (
         <div className="card">
-          <h3 style={{ marginBottom: 10 }}>Recent rounds</h3>
+          <div className="inline" style={{ justifyContent: "space-between", width: "100%", marginBottom: 10 }}>
+            <h3 style={{ margin: 0 }}>
+              {courseFilter ? `Rounds at ${courseFilter}` : "Recent rounds"}
+            </h3>
+            {courseFilter && (
+              <button type="button" className="ghost small" onClick={() => setCourseFilter(null)}>
+                Show all {allRounds.length}
+              </button>
+            )}
+          </div>
           <div className="stack">
-            {data.recent_rounds.map((r) => (
+            {rounds.map((r) => (
               <Link
                 key={r.participant_id}
                 to={`/g/${r.gallery_token}`}
@@ -200,6 +251,7 @@ export default function PlayerProfile() {
                   <b>{r.course}</b>
                   <div className="small muted">
                     {new Date(r.tee_time).toLocaleString([], { month: "short", day: "numeric", year: "numeric" })}
+                    {r.clips != null && ` · ${r.clips} clip${r.clips === 1 ? "" : "s"}`}
                   </div>
                 </div>
                 <span className="muted">→</span>
