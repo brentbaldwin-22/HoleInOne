@@ -116,24 +116,18 @@ export default function PlayerProfile() {
         <StatTile label="Closest to pin" value={s.closest_ctp_feet} unit="ft" />
       </div>
 
-      {/* The chips ARE the filter. A separate dropdown would be a
-          second list of the same courses, sitting next to this one and
-          free to disagree with it. */}
+      {/* Display only. The filter is the dropdown on the rounds card:
+          two controls for one value is clutter, and whichever one you
+          did not touch looks broken. */}
       {s.courses_played.length > 0 && (
         <div className="card">
           <h3 style={{ marginBottom: 10 }}>Courses played</h3>
           <div className="chip-row">
             {s.courses_played.map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={`chip${courseFilter === c ? " selected" : ""}`}
-                aria-pressed={courseFilter === c}
-                onClick={() => setCourseFilter((f) => (f === c ? null : c))}
-              >
+              <span key={c} className="chip" style={{ cursor: "default" }}>
                 {c}
                 {roundsPerCourse[c] ? ` · ${roundsPerCourse[c]}` : ""}
-              </button>
+              </span>
             ))}
           </div>
         </div>
@@ -229,14 +223,29 @@ export default function PlayerProfile() {
 
       {allRounds.length > 0 && (
         <div className="card">
-          <div className="inline" style={{ justifyContent: "space-between", width: "100%", marginBottom: 10 }}>
-            <h3 style={{ margin: 0 }}>
-              {courseFilter ? `Rounds at ${courseFilter}` : "Recent rounds"}
-            </h3>
-            {courseFilter && (
-              <button type="button" className="ghost small" onClick={() => setCourseFilter(null)}>
-                Show all {allRounds.length}
-              </button>
+          <div className="inline" style={{ justifyContent: "space-between", width: "100%", marginBottom: 10, gap: 12, flexWrap: "wrap" }}>
+            <h3 style={{ margin: 0 }}>Rounds</h3>
+            {/* Every course they have played, and "All courses" to
+                clear. Only when there is more than one -- a dropdown
+                offering a single choice is furniture. */}
+            {s.courses_played.length > 1 ? (
+              <select
+                value={courseFilter || ""}
+                onChange={(e) => setCourseFilter(e.target.value || null)}
+                aria-label="Filter rounds by course"
+                style={{ width: "auto", minWidth: 180 }}
+              >
+                <option value="">All courses · {allRounds.length}</option>
+                {s.courses_played.map((c) => (
+                  <option key={c} value={c}>
+                    {c} · {roundsPerCourse[c] || 0}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="small muted">
+                {allRounds.length} round{allRounds.length === 1 ? "" : "s"}
+              </span>
             )}
           </div>
           <div className="stack">
