@@ -165,6 +165,30 @@ print("\n9. a round survives one unreadable clip")
 check("analyse_round with no swings refuses",
       sr.analyse_round([]).get("ok") is False)
 
+print("\n10. the tool schema is the contract _shaped reads")
+# These two drifted apart once already, as a prompt asking for JSON
+# and a reader expecting keys. Now the schema is enforced by the API,
+# so a rename here must fail loudly rather than come back at a golfer
+# as "we couldn't read your swing".
+schema = sr._TOOL["input_schema"]
+check("tool is named for the forced tool_choice",
+      sr._TOOL["name"] == "swing_review")
+check("every key _shaped reads is required by the schema",
+      set(schema["required"]) == {"summary", "good", "costing", "improve"},
+      str(sorted(schema["required"])))
+check("required keys are all declared as properties",
+      set(schema["required"]) <= set(schema["properties"]))
+check("summary is a string, the three lists are arrays",
+      schema["properties"]["summary"]["type"] == "string"
+      and all(schema["properties"][k]["type"] == "array"
+              for k in ("good", "costing", "improve")))
+# _shaped must survive a reply that the schema permits but is thin.
+thin = sr._shaped({"summary": "x", "good": [], "costing": [], "improve": []})
+check("_shaped accepts a sparse but valid reply", thin["ok"] is True)
+check("_shaped coerces missing lists rather than raising",
+      sr._shaped({"summary": "x"})["good"] == [])
+check("_shaped records which model wrote it", thin["model"] == sr.MODEL)
+
 print()
 if FAILED:
     print(f"FAILED ({len(FAILED)}): " + ", ".join(FAILED))

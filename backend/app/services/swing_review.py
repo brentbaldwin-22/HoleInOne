@@ -321,11 +321,9 @@ _SYSTEM = (
     "fault as what it costs them and what to do instead, never as a verdict "
     "on them. If the swing is good, say so plainly rather than manufacturing "
     "problems. If the frames are too unclear to read something, leave it out.\n\n"
-    'Reply with JSON only, no prose around it:\n'
-    '{"summary": "two short paragraphs, plain text, \\n\\n between them", '
-    '"good": ["..."], "costing": ["..."], "improve": ["..."]}\n'
-    "3-5 items in good, 1-3 in costing, 2-3 in improve. Each item one "
-    "sentence. Address the golfer as 'you'."
+    "Return your answer with the swing_review tool. 3-5 items in good, "
+    "1-3 in costing, 2-3 in improve. Each item one sentence. Address "
+    "the golfer as 'you'."
 )
 
 
@@ -396,24 +394,83 @@ def _image_block(jpeg: bytes) -> dict:
     }
 
 
+# ASKING FOR JSON IN A PROMPT IS A REQUEST; A TOOL SCHEMA IS A
+# CONTRACT. Asking produced "model did not return usable JSON" in
+# production -- one message covering a fenced block, a sentence of
+# preamble, a truncated object and a reply that parsed but was keyed
+# differently, with no way to tell which. Forced tool use removes the
+# whole class: the model cannot answer in prose, and the SDK hands
+# back a parsed dict.
+_TOOL = {
+    "name": "swing_review",
+    "description": "Return the written analysis of the golfer's swing.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "summary": {
+                "type": "string",
+                "description": (
+                    "Two short paragraphs of plain text, separated by a "
+                    "blank line. No markdown, no headings."
+                ),
+            },
+            "good": {
+                "type": "array", "items": {"type": "string"},
+                "description": "3-5 one-sentence items: what is working.",
+            },
+            "costing": {
+                "type": "array", "items": {"type": "string"},
+                "description": "1-3 one-sentence items: what is costing shots.",
+            },
+            "improve": {
+                "type": "array", "items": {"type": "string"},
+                "description": "2-3 one-sentence items: what to work on.",
+            },
+        },
+        "required": ["summary", "good", "costing", "improve"],
+    },
+}
+
+
 def _ask(system: str, content: list, max_tokens: int = 1600) -> dict:
-    """One vision call. Returns the parsed JSON or {"error": ...}."""
+    """One vision call. Returns the filled tool input or {"error": ...}."""
     try:
         client = Anthropic(max_retries=MAX_RETRIES)
         resp = client.messages.create(
             model=MODEL, max_tokens=max_tokens, system=system,
+            tools=[_TOOL],
+            tool_choice={"type": "tool", "name": _TOOL["name"]},
             messages=[{"role": "user", "content": content}],
-        )
-        raw = "".join(
-            b.text for b in resp.content if getattr(b, "type", "") == "text"
         )
     except Exception as exc:  # noqa: BLE001
         log.warning("swing_review: model call failed: %s", exc)
         return {"error": f"model call failed: {exc}"}
+
+    for b in resp.content:
+        if getattr(b, "type", "") == "tool_use" and b.name == _TOOL["name"]:
+            data = b.input if isinstance(b.input, dict) else {}
+            if data.get("summary"):
+                return data
+            break
+
+    # Fallbacks below are for a reply that came back some other way.
+    # Each error says which thing went wrong, because the single
+    # message that covered all of them was the reason this took a
+    # deploy to diagnose instead of a glance at the log.
+    raw = "".join(
+        b.text for b in resp.content if getattr(b, "type", "") == "text"
+    )
     data = _extract_json(raw)
-    if not data or "summary" not in data:
-        return {"error": "model did not return usable JSON"}
-    return data
+    if data and data.get("summary"):
+        return data
+    if getattr(resp, "stop_reason", None) == "max_tokens":
+        log.warning("swing_review: truncated at max_tokens=%s", max_tokens)
+        return {"error": "the analysis ran past its length limit"}
+    log.warning(
+        "swing_review: unusable reply, stop_reason=%s, text=%r",
+        getattr(resp, "stop_reason", None), raw[:600],
+    )
+    return {"error": "the model did not answer in the expected shape"}
 
 
 def _shaped(data: dict, **extra) -> dict:
@@ -464,7 +521,7 @@ def analyse(video_path: Path, hole: int | None = None,
         content.append({"type": "text", "text": f"{t:.2f}s:"})
         content.append(_image_block(jpeg))
 
-    data = _ask(_SYSTEM, content, max_tokens=1400)
+    data = _ask(_SYSTEM, content, max_tokens=1600)
     if "error" in data:
         return {"ok": False, "error": data["error"]}
     return _shaped(data, tempo=tempo, frames_used=len(frames))
@@ -538,11 +595,9 @@ _ROUND_SYSTEM = (
     "what it costs them and what to do instead. If the golf is good, say "
     "so plainly rather than manufacturing problems. If the frames cannot "
     "support a point, leave it out.\n\n"
-    'Reply with JSON only, no prose around it:\n'
-    '{"summary": "two short paragraphs, plain text, \\n\\n between them", '
-    '"good": ["..."], "costing": ["..."], "improve": ["..."]}\n'
-    "3-5 items in good, 1-3 in costing, 2-3 in improve. Each item one "
-    "sentence. Address the golfer as 'you'."
+    "Return your answer with the swing_review tool. 3-5 items in good, "
+    "1-3 in costing, 2-3 in improve. Each item one sentence. Address "
+    "the golfer as 'you'."
 )
 
 
@@ -607,7 +662,7 @@ def analyse_round(swings: list, course: str | None = None) -> dict:
             content.append({"type": "text", "text": f"{t:.2f}s:"})
             content.append(_image_block(jpeg))
 
-    data = _ask(_ROUND_SYSTEM, content, max_tokens=1800)
+    data = _ask(_ROUND_SYSTEM, content, max_tokens=2000)
     if "error" in data:
         return {"ok": False, "error": data["error"], "skipped": skipped}
 
