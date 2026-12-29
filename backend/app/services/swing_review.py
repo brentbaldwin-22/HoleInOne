@@ -640,7 +640,62 @@ _ROUND_SYSTEM = (
 )
 
 
-def analyse_round(swings: list, course: str | None = None) -> dict:
+# VARIETY THAT COMES FROM INVENTION IS WORTHLESS. A golfer's swing
+# does not change much between rounds, so an honest second analysis
+# WILL land on the same fault -- and dressing that up as something new
+# is how a coaching product starts lying. The way to tell a returning
+# golfer something they have not heard is to tell them what CHANGED,
+# which needs last time's numbers, not a louder instruction to vary.
+_RETURNING = (
+    "THIS GOLFER HAS PLAYED BEFORE, AND YOU ARE GIVEN WHAT THEY WERE "
+    "TOLD LAST TIME. They have paid again. An analysis that reads like "
+    "the last one is worth nothing to them.\n\n"
+    "LEAD WITH WHAT CHANGED. The tempo figures on both rounds were "
+    "measured from video, so compare them directly and say whether the "
+    "spread tightened or widened. If something they were told to work "
+    "on has actually improved, SAY THAT FIRST — it is the most useful "
+    "sentence you can write and it is why they came back.\n\n"
+    "NEVER INVENT A CHANGE. If the numbers barely moved, say plainly "
+    "that it looks much the same, and be useful about why it might not "
+    "have shifted yet. A golfer told they improved when they did not "
+    "will stop believing any of this, and they will be right to.\n\n"
+    "DO NOT HAND BACK THE SAME DRILLS. If a fault is still there, the "
+    "advice you already gave has failed to move it, so give a "
+    "different way into it rather than the same sentence again.\n\n"
+    "Where several observations are equally true, prefer the ones you "
+    "did not already make. A swing holds more than three points."
+)
+
+
+def _history_lines(history: list | None) -> list:
+    """Earlier rounds, compact, for the prompt.
+
+    Only the measured tempo and what the golfer was told to work on.
+    Not the prose: handing a model its own last answer invites it to
+    paraphrase instead of look.
+    """
+    out = []
+    for h in history or []:
+        head = " · ".join(
+            str(x) for x in (h.get("when"), h.get("course")) if x
+        ) or "an earlier round"
+        t = h.get("tempo") or {}
+        if t.get("mean") is not None:
+            line = f"- {head}: tempo {t['mean']}:1"
+            if t.get("spread"):
+                line += f", spread {t['spread']} ({t.get('low')} to {t.get('high')})"
+            if t.get("n"):
+                line += f" over {t['n']} swings"
+        else:
+            line = f"- {head}: tempo not measured"
+        out.append(line)
+        for item in (h.get("improve") or [])[:3]:
+            out.append(f"    you told them: {item}")
+    return out
+
+
+def analyse_round(swings: list, course: str | None = None,
+                  history: list | None = None) -> dict:
     """One analysis across a round's tee clips.
 
     `swings` is [{"clip_id": int, "hole": int|None, "path": Path}, ...].
@@ -692,6 +747,9 @@ def analyse_round(swings: list, course: str | None = None) -> dict:
             f"range {tempo['low']}-{tempo['high']}, spread {tempo['spread']}"
         )
 
+    hist = _history_lines(history)
+    if hist:
+        lines += ["", "EARLIER ROUNDS BY THIS GOLFER (most recent first):"] + hist
     content: list = [{"type": "text", "text": "\n".join(lines)}]
     for sw, r in reads:
         hole = sw.get("hole")
@@ -701,9 +759,11 @@ def analyse_round(swings: list, course: str | None = None) -> dict:
             content.append({"type": "text", "text": f"{t:.2f}s:"})
             content.append(_image_block(jpeg))
 
-    data = _ask(_ROUND_SYSTEM, content, max_tokens=2000)
+    system = _ROUND_SYSTEM + ("\n\n" + _RETURNING if hist else "")
+    data = _ask(system, content, max_tokens=2000)
     if "error" in data:
         return {"ok": False, "error": data["error"], "skipped": skipped}
 
     return _shaped(data, tempo=tempo, per_hole=per_hole,
-                   swings_used=len(reads), skipped=skipped)
+                   swings_used=len(reads), skipped=skipped,
+                   compared_with=len(history or []))

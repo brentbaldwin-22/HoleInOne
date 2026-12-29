@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db
-from ..models import ClipProcessingStatus, Course, Participant, VideoClip
+from ..models import (ClipProcessingStatus, Course, Participant, TeeTime,
+                      VideoClip)
 from ..schemas import ClipOut, GalleryOut, IssueFlag, ParticipantOut
 from ..services import clip_picker, storage, swing_review
 
@@ -154,6 +155,48 @@ def unclaim_clip(gallery_token: str, payload: dict = Body(...),
 MAX_SWINGS = 6
 
 
+# How many earlier rounds to put in front of the model. Three is
+# enough to see a trend and cheap in tokens; more and the prompt starts
+# competing with the frames for attention.
+HISTORY_ROUNDS = 3
+
+
+def _history_for(db: Session, participant: Participant) -> list:
+    """This golfer's earlier analysed rounds, newest first.
+
+    Matched on user_id, so it only follows a signed-in golfer. A
+    walk-up with no account gets a first-time analysis every time,
+    which is correct -- we have no way to know it is the same person.
+    """
+    if not participant.user_id:
+        return []
+    rows = (
+        db.query(Participant, TeeTime, Course)
+        .join(TeeTime, Participant.tee_time_id == TeeTime.id)
+        .join(Course, TeeTime.course_id == Course.id)
+        .filter(
+            Participant.user_id == participant.user_id,
+            Participant.id != participant.id,
+            Participant.swing_review.isnot(None),
+        )
+        .order_by(TeeTime.starts_at.desc())
+        .limit(HISTORY_ROUNDS)
+        .all()
+    )
+    out = []
+    for p, tee, course in rows:
+        review = p.swing_review or {}
+        if not review.get("ok"):
+            continue
+        out.append({
+            "when": tee.starts_at.date().isoformat() if tee.starts_at else None,
+            "course": course.name if course else None,
+            "tempo": review.get("tempo") or {},
+            "improve": review.get("improve") or [],
+        })
+    return out
+
+
 @router.post("/{gallery_token}/swing-review")
 def gallery_swing_review(
     gallery_token: str, force: int = 0, db: Session = Depends(get_db),
@@ -201,7 +244,8 @@ def gallery_swing_review(
 
     course = db.get(Course, participant.tee_time.course_id)
     out = swing_review.analyse_round(
-        swings, course=(course.name if course else None))
+        swings, course=(course.name if course else None),
+        history=_history_for(db, participant))
     if out.get("ok"):
         participant.swing_review = out
         db.commit()

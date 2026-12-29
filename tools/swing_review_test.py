@@ -223,6 +223,32 @@ check("_ground_peak lands on the golfer",
       105 <= row < 130 and 150 <= col < 190, f"({row}, {col})")
 check("the caller's array is left alone", acc[18, 250] == 9.0)
 
+print("\n13. a returning golfer is given last time, not told to improvise")
+# A swing does not change much between rounds, so an honest second
+# analysis WILL find the same fault. Variety has to come from
+# comparison -- what moved since last time -- not from inventing a
+# new finding, which is how a coaching product starts lying.
+hist = sr._history_lines([
+    {"when": "2026-11-02", "course": "RiverTowne",
+     "tempo": {"mean": 2.1, "spread": 1.1, "low": 1.5, "high": 2.6, "n": 4},
+     "improve": ["Smooth the transition.", "Hold the finish.", "c", "d"]},
+    {"when": "2026-10-05", "course": "RiverTowne", "tempo": {}, "improve": []},
+])
+blob = "\n".join(hist)
+check("the measured numbers are carried over", "2.1:1" in blob and "spread 1.1" in blob)
+check("so is what they were told to work on", "Smooth the transition." in blob)
+check("at most three of those per round", blob.count("you told them:") == 3)
+check("a round with no tempo still lists", "tempo not measured" in blob)
+check("prose from last time is NOT handed back",
+      "summary" not in blob.lower())
+check("no history produces no lines", sr._history_lines([]) == []
+      and sr._history_lines(None) == [])
+# A returning golfer gets extra instructions; a first-timer must not.
+check("the returning-golfer prompt forbids inventing progress",
+      "NEVER INVENT A CHANGE" in sr._RETURNING)
+check("and forbids repeating the same drills",
+      "SAME DRILLS" in sr._RETURNING.upper())
+
 print()
 if FAILED:
     print(f"FAILED ({len(FAILED)}): " + ", ".join(FAILED))
