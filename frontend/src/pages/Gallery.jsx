@@ -76,16 +76,23 @@ function SwingReview({ data, busy, onRun }) {
           couldn't be read: {data.skipped.map((s) => s.why).join("; ")}.
         </p>
       ) : null}
-      {data.skipped?.length ? (
-        <button
-          className="ghost small"
-          onClick={() => onRun(true)}
-          disabled={busy}
-          style={{ marginTop: 10 }}
-        >
-          {busy ? "Reading your swings…" : "Try those clips again"}
-        </button>
-      ) : null}
+      {/* Always offered, not only when a clip was skipped: gating it
+          on `skipped` meant the button vanished the moment the
+          skipped clips started working, which is exactly when you
+          want to re-read the round. Also wanted after late clips
+          land, or once the analysis itself improves. */}
+      <button
+        className="ghost small"
+        onClick={() => onRun(true)}
+        disabled={busy}
+        style={{ marginTop: 10 }}
+      >
+        {busy
+          ? "Reading your swings…"
+          : data.skipped?.length
+            ? "Try those clips again"
+            : "Read my swings again"}
+      </button>
       <p className="small muted" style={{ margin: "14px 0 0" }}>
         Read from the tee camera behind you. Tempo is measured off the
         video; the rest is what a coach can see from that angle.
