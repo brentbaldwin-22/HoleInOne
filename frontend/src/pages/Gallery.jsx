@@ -217,17 +217,18 @@ export default function Gallery() {
           <div className="clip-grid">
             {byHole[h].map((c) => (
               <figure key={c.id}>
-                <ClipPlayer
-                  clip={c}
-                  courseName={data.course_name}
-                  golferName={data.participant.name}
-                  yardage={data.hole_yardages?.[String(c.hole_number)]}
-                />
+                <ClipPlayer clip={c} overlays={false} />
                 <figcaption>
-                  <span className="small muted" style={{ textTransform: "capitalize" }}>
-                    {c.camera_type.replace("_", " ")}
+                  {/* What the golfer actually wants to know. Only the
+                      green camera measures it, so a tee-only clip has
+                      nothing to say here and says nothing rather than
+                      filling the space with the camera's name. */}
+                  <span className="small muted clip-dist">
+                    {c.distance_from_pin_feet != null
+                      ? `${c.distance_from_pin_feet} ft from the pin`
+                      : ""}
                   </span>
-                  <span style={{ display: "flex", gap: 4 }}>
+                  <span className="clip-actions">
                     <a
                       className="btn secondary small"
                       href={c.tracer_url || c.source_url}

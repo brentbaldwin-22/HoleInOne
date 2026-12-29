@@ -1059,12 +1059,29 @@ tr:last-child td { border-bottom: 0; }
   gap: 18px 14px;
 }
 .clip-grid figure { margin: 0; min-width: 0; }
+/* STACKED, NOT SIDE BY SIDE. On one row the distance plus three
+   buttons overflow a 240px tile, so the buttons wrapped on the clips
+   that had a distance and stayed inline on the ones that did not --
+   the tiles ended up at different heights with nothing lining up.
+   Two fixed rows always align. */
 .clip-grid figcaption {
   margin-top: 7px;
-  display: flex; align-items: center; justify-content: space-between;
-  flex-wrap: wrap; gap: 6px;
+  display: flex; flex-direction: column; gap: 5px;
 }
-.clip-grid figcaption .btn, .clip-grid figcaption button { white-space: nowrap; }
+/* Holds its line even when empty, so a tee-only clip with nothing to
+   report does not ride up and break the row. */
+/* line-height pinned and min-height matched to it: left to the
+   natural line box, an empty span came out ~6px shorter than a filled
+   one and the buttons under the tiles without a distance sat higher
+   than the rest. */
+.clip-grid .clip-dist { line-height: 1.4; min-height: 1.4em; }
+.clip-grid .clip-actions { display: flex; gap: 4px; }
+.clip-grid figcaption .btn, .clip-grid figcaption button {
+  white-space: nowrap;
+  font-size: 0.66rem;
+  padding: 4px 9px;
+  gap: 4px;
+}
 
 .clip-overlay, .watch-overlay {
   position: absolute; inset: 0;

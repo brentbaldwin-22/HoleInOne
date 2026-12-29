@@ -224,9 +224,7 @@ export default function Me() {
                             <div key={c.id}>
                               <ClipPlayer
                                 clip={c}
-                                courseName={openRoundData.course?.name}
-                                golferName={openRoundData.participant?.name}
-                                yardage={openRoundData.course?.hole_yardages?.[String(c.hole_number)]}
+                                overlays={false}
                               />
                               <div className="small muted" style={{ marginTop: 6 }}>
                                 Hole {c.hole_number}{" · "}
