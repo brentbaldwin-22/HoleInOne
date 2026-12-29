@@ -997,7 +997,7 @@ tr:last-child td { border-bottom: 0; }
 
 /* ---- Clips and media -------------------------------------------- */
 
-.clip, .home-clip-frame, .watch-frame, .clip-player, .watch-video, .thumb, .gallery-hole, .selfie-preview {
+.clip, .home-clip-frame, .watch-frame, .clip-player, .watch-video, .thumb, .selfie-preview {
   position: relative;
   background: var(--ink);
   border-radius: var(--radius-lg);
@@ -1006,7 +1006,7 @@ tr:last-child td { border-bottom: 0; }
   width: 100%;
 }
 .clip, .home-clip-frame, .watch-frame, .clip-player, .watch-video { aspect-ratio: 16 / 9; }
-.clip video, .clip img, .clip-player video, .watch-video video, .thumb img, .gallery-hole img, .selfie-preview video, .selfie-preview img {
+.clip video, .clip img, .clip-player video, .watch-video video, .thumb img, .selfie-preview video, .selfie-preview img {
   width: 100%; height: 100%; object-fit: cover; display: block;
 }
 /* The home page's featured clip was missing from the rule above, so the
@@ -1037,6 +1037,34 @@ tr:last-child td { border-bottom: 0; }
 .home-clip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; }
 .game-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .game-tile { border: 1px solid var(--rule); padding: 18px; background: var(--surface); }
+
+/* ── A HOLE IN THE GALLERY ──────────────────────────────────────────
+   `.gallery-hole` used to sit in the media-frame rule above, which
+   gave a layout section `background: var(--ink)`, a 16/9 box and
+   `overflow: hidden`. The whole hole rendered as one dark slab with
+   the clips embedded in it and the Save/Share row apparently floating
+   on top of the video. It is a section, not a frame. */
+.gallery-hole { margin-top: 26px; }
+.gallery-hole > h3 {
+  display: flex; align-items: center; gap: 9px;
+  margin: 0 0 12px; font-size: 1.05rem;
+}
+/* Clips side by side, each captioned under itself. auto-fill rather
+   than a hard four: a round is four par 3s, but a golfer can claim
+   several shots on one hole, and 240px keeps the tracer readable
+   before it wraps. */
+.clip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 18px 14px;
+}
+.clip-grid figure { margin: 0; min-width: 0; }
+.clip-grid figcaption {
+  margin-top: 7px;
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 6px;
+}
+.clip-grid figcaption .btn, .clip-grid figcaption button { white-space: nowrap; }
 
 .clip-overlay, .watch-overlay {
   position: absolute; inset: 0;
@@ -1149,7 +1177,19 @@ tr:last-child td { border-bottom: 0; }
 
 .course-plate { border: 1px solid var(--rule); padding: 16px; background: var(--surface); }
 .course-name { font-family: var(--display); font-weight: 400; font-size: 1.2rem; }
-.hole-info { font-size: 0.8rem; color: var(--ink-mute); text-transform: uppercase; letter-spacing: 0.12em; }
+/* Both of these only ever render inside the dark corner badge, so the
+   colour belongs to that badge. It was var(--ink-mute) -- a muted DARK
+   grey, on a near-black plate -- which is why the yardage line was
+   barely legible on every clip on the site. */
+.hole-info { font-size: 0.8rem; color: rgba(255, 255, 255, 0.72); text-transform: uppercase; letter-spacing: 0.12em; }
+
+/* The badge was sized for a full-width player. In the grid a clip is
+   ~240px and the course name alone wrapped to two lines and covered
+   half the shot, which is the opposite of what a caption is for. */
+.clip-grid .clip-overlay-top-right { max-width: 72%; padding: 4px 7px; }
+.clip-grid .course-name { font-size: 0.74rem; line-height: 1.2; }
+.clip-grid .hole-info { font-size: 0.56rem; letter-spacing: 0.07em; }
+.clip-grid .clip-overlay-bottom-right { font-size: 0.56rem; padding: 4px 7px; }
 .loc, .who { font-size: 0.86rem; color: var(--ink-mute); }
 .prize, .amount { font-family: var(--display); font-weight: 300; font-size: 2rem; letter-spacing: -0.03em; color: var(--ink); }
 

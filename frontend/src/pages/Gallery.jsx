@@ -214,36 +214,36 @@ export default function Gallery() {
             <span className="hole-badge">{h}</span>
             Hole {h}
           </h3>
-          <div className="stack">
+          <div className="clip-grid">
             {byHole[h].map((c) => (
-              <div key={c.id}>
+              <figure key={c.id}>
                 <ClipPlayer
                   clip={c}
                   courseName={data.course_name}
                   golferName={data.participant.name}
                   yardage={data.hole_yardages?.[String(c.hole_number)]}
                 />
-                <div className="inline" style={{ justifyContent: "space-between", marginTop: 8, flexWrap: "wrap", gap: 8 }}>
-                  <div className="small muted" style={{ textTransform: "capitalize" }}>
+                <figcaption>
+                  <span className="small muted" style={{ textTransform: "capitalize" }}>
                     {c.camera_type.replace("_", " ")}
-                  </div>
-                  <div style={{ display: "flex", gap: 6 }}>
+                  </span>
+                  <span style={{ display: "flex", gap: 4 }}>
                     <a
                       className="btn secondary small"
                       href={c.tracer_url || c.source_url}
                       download
                     >
-                      <Icon name="download" size={14} /> Save
+                      <Icon name="download" size={13} /> Save
                     </a>
                     <button className="secondary small" onClick={() => share(c)}>
-                      <Icon name="share" size={14} /> Share
+                      <Icon name="share" size={13} /> Share
                     </button>
                     <button className="ghost small" onClick={() => flag(c.id)}>
-                      <Icon name="flag" size={14} /> Flag
+                      <Icon name="flag" size={13} />
                     </button>
-                  </div>
-                </div>
-              </div>
+                  </span>
+                </figcaption>
+              </figure>
             ))}
           </div>
         </div>
