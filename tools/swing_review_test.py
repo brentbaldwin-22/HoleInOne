@@ -189,6 +189,40 @@ check("_shaped coerces missing lists rather than raising",
       sr._shaped({"summary": "x"})["good"] == [])
 check("_shaped records which model wrote it", thin["model"] == sr.MODEL)
 
+print("\n11. the stillness at the top no longer ends the takeaway search")
+# Clip 2163 in production: top value 0.76 against a threshold of
+# 0.94. The backward search began at top-1, hit a frame already below
+# the threshold -- because the club is nearly stopped EITHER side of
+# the top, which is the very thing that identifies it -- and reported
+# a one-frame backswing. The sibling clip that worked only worked
+# because its top happened to land above its threshold.
+w, l = synth(takeaway=70, top=150, impact=190)
+w[147:154] = 0.16          # a real pause at the top is several frames
+keys = sr._key_frames(w, l, FPS)
+check("a swing with a wide pause at the top is still found", keys is not None)
+if keys:
+    check("the backswing is not one frame long",
+          keys["top"] - keys["takeaway"] >= int(FPS * 0.15),
+          f"{keys['top'] - keys['takeaway']} frames")
+    check("takeaway lands near the real one (70)",
+          abs(keys["takeaway"] - 70) <= 8, f"got {keys['takeaway']}")
+
+print("\n12. the golfer box ignores the ball flight")
+# These are produced clips with the tracer composited in, so the
+# brightest moving thing in a tee segment is a line sweeping the sky,
+# not the player. On clip 2160 it won and the box came out at y=0.
+acc = np.zeros((180, 320), dtype=float)
+acc[18:40, 250:300] = 9.0        # tracer across the sky, very bright
+acc[105:130, 150:190] = 3.0      # the golfer, dimmer, on the ground
+check("a plain argmax picks the sky -- this is the bug",
+      np.unravel_index(int(acc.argmax()), acc.shape)[0] < 40)
+row, col = sr._ground_peak(acc)
+check("_ground_peak stays out of the sky band",
+      row >= int(180 * sr._SKY_BAND), f"row {row}")
+check("_ground_peak lands on the golfer",
+      105 <= row < 130 and 150 <= col < 190, f"({row}, {col})")
+check("the caller's array is left alone", acc[18, 250] == 9.0)
+
 print()
 if FAILED:
     print(f"FAILED ({len(FAILED)}): " + ", ".join(FAILED))

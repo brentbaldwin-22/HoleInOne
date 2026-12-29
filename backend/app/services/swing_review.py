@@ -113,12 +113,37 @@ def _scene_cut(cap, n_frames: int, fps: float) -> int:
     return n_frames
 
 
+# Top of the frame to ignore when hunting for the golfer. The hands
+# of a player at address sit near 0.6 of frame height in this camera;
+# nothing in the top quarter is ever the golfer.
+_SKY_BAND = 0.25
+
+
+def _ground_peak(acc):
+    """(row, col) of the busiest point, ignoring the sky band.
+
+    THE BALL FLIGHT IS NOT THE GOLFER. The old comment here said the
+    only thing moving in a tee segment is the player. That was true of
+    a raw segment and is false of what this actually gets handed: a
+    produced clip with the tracer composited in. An animated line
+    sweeping across the sky moves far more pixels than a person
+    swinging, and on clip 2160 it won -- the box came out at y=0, the
+    top-right corner, and the swing search then ran over open sky and
+    found a peak at 0.37s. Two sibling clips from the same camera on
+    the same hole put the golfer at y~505 of 1080.
+    """
+    band = int(acc.shape[0] * _SKY_BAND)
+    if band and band < acc.shape[0]:
+        acc = acc.copy()
+        acc[:band] = 0.0
+    return np.unravel_index(int(acc.argmax()), acc.shape)
+
+
 def _golfer_box(cap, end_frame: int, fps: float, w: int, h: int):
     """(x, y, bw, bh) around the moving golfer, in full-res coords.
 
-    The camera is fixed, so across the tee segment the only thing that
-    moves is the player. Accumulated frame difference puts its peak on
-    them.
+    Accumulated frame difference across the tee segment, with the sky
+    excluded -- see _ground_peak for why that is not optional.
     """
     acc = None
     step = max(1, int(round(fps / 8)))
@@ -136,7 +161,7 @@ def _golfer_box(cap, end_frame: int, fps: float, w: int, h: int):
     if acc is None:
         return None
     acc = cv2.GaussianBlur(acc, (21, 21), 0)
-    cy, cx = np.unravel_index(int(acc.argmax()), acc.shape)
+    cy, cx = _ground_peak(acc)
     sx = w / float(_SCAN_W)
     X, Y = int(cx * sx), int(cy * sx)
     # Tall enough to hold the shaft above the head at the top of the
@@ -229,11 +254,25 @@ def _key_frames(whole, low, fps: float) -> dict | None:
     lead = sm[:max(1, top - int(fps * 0.5))]
     floor = float(np.percentile(lead, 25)) if lead.size else 0.0
     thresh = floor + 0.12 * (peak - floor)
+    # STEP OUT OF THE STILLNESS AT THE TOP BEFORE LOOKING. The club is
+    # nearly stopped either side of the top -- that stillness is what
+    # identified it -- so when the top's own motion sits below this
+    # threshold, a search starting at top-1 stops instantly and calls
+    # the backswing one frame long. That is exactly what happened on
+    # clip 2163: top 0.76 against a threshold of 0.94, takeaway found
+    # at top-1, bailed. The clip that worked only worked because its
+    # top happened to sit above its threshold. The backswing is a hump
+    # between two quiet points; walk off the near side first, then the
+    # next quiet frame is the far side.
+    i = top - 1
+    while i > 0 and sm[i] <= thresh:
+        i -= 1
     takeaway = None
-    for i in range(top - 1, 0, -1):
+    while i > 0:
         if sm[i] <= thresh:
             takeaway = i
             break
+        i -= 1
     if takeaway is None or top - takeaway < int(fps * 0.15):
         return None
     return {"takeaway": takeaway, "top": top, "impact": impact}

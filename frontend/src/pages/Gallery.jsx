@@ -15,7 +15,7 @@ function SwingReview({ data, busy, onRun }) {
           A read on your round from all your par 3s together — what
           repeated, and what to work on.
         </p>
-        <button type="button" onClick={onRun} disabled={busy}>
+        <button type="button" onClick={() => onRun(false)} disabled={busy}>
           {busy ? "Reading your swings…" : "Analyse my swing"}
         </button>
         {busy && (
@@ -76,6 +76,16 @@ function SwingReview({ data, busy, onRun }) {
           couldn't be read: {data.skipped.map((s) => s.why).join("; ")}.
         </p>
       ) : null}
+      {data.skipped?.length ? (
+        <button
+          className="ghost small"
+          onClick={() => onRun(true)}
+          disabled={busy}
+          style={{ marginTop: 10 }}
+        >
+          {busy ? "Reading your swings…" : "Try those clips again"}
+        </button>
+      ) : null}
       <p className="small muted" style={{ margin: "14px 0 0" }}>
         Read from the tee camera behind you. Tempo is measured off the
         video; the rest is what a coach can see from that angle.
@@ -99,10 +109,10 @@ export default function Gallery() {
   const [swing, setSwing] = useState(null);
   const [swingBusy, setSwingBusy] = useState(false);
 
-  async function loadSwing() {
+  async function loadSwing(force = false) {
     setSwingBusy(true);
     try {
-      setSwing(await api.gallerySwingReview(galleryToken));
+      setSwing(await api.gallerySwingReview(galleryToken, force));
     } catch (e) {
       setSwing({ ok: false, error: e.message });
     } finally {
