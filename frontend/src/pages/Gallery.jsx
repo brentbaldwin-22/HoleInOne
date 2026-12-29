@@ -33,6 +33,11 @@ function SwingReview({ data, busy, onRun }) {
         <p className="small muted" style={{ margin: 0 }}>
           We couldn't read your swing this time{data.error ? ` — ${data.error}` : ""}.
         </p>
+        {data.skipped?.length ? (
+          <ul className="small muted" style={{ margin: "8px 0 0", paddingLeft: 20 }}>
+            {data.skipped.map((s, i) => <li key={i}>{s.why}</li>)}
+          </ul>
+        ) : null}
       </div>
     );
   }
@@ -62,9 +67,19 @@ function SwingReview({ data, busy, onRun }) {
       {list("What's working", data.good)}
       {list("What's costing you", data.costing)}
       {list("What to work on", data.improve)}
+      {/* The backend already records why a clip was skipped. Not
+          showing it meant an analysis could say "only one swing" with
+          no way to find out what happened to the other three. */}
+      {data.skipped?.length ? (
+        <p className="small muted" style={{ margin: "14px 0 0" }}>
+          {data.skipped.length} clip{data.skipped.length === 1 ? "" : "s"}{" "}
+          couldn't be read: {data.skipped.map((s) => s.why).join("; ")}.
+        </p>
+      ) : null}
       <p className="small muted" style={{ margin: "14px 0 0" }}>
         Read from the tee camera behind you. Tempo is measured off the
         video; the rest is what a coach can see from that angle.
+        {data.swings_used ? ` ${data.swings_used} swing${data.swings_used === 1 ? "" : "s"} used.` : ""}
       </p>
     </div>
   );
