@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import AdminNav from "../components/AdminNav.jsx";
 
+import AdminSignInRedirect from "../components/AdminSignInRedirect.jsx";
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
 
@@ -33,10 +34,7 @@ export default function AdminShowcase() {
 
   if (!adminPassword) {
     return (
-      <div className="wrap">
-        <Brand subtitle="Operator Console" />
-        <div className="card center"><h2>Admin password required</h2><Link to="/admin"><button style={{ marginTop: 10 }}>Sign in</button></Link></div>
-      </div>
+      <AdminSignInRedirect />
     );
   }
 

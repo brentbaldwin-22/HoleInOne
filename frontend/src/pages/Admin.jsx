@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, API_BASE } from "../api.js";
 import { Brand, Icon } from "../components/Brand.jsx";
 import useSiteTheme from "../hooks/useSiteTheme.js";
@@ -51,6 +51,7 @@ export default function Admin() {
 
   const [username, setUsername] = useState("");
   const [signingIn, setSigningIn] = useState(false);
+  const nav = useNavigate();
   // The sign-in screen checks the username too; a returning visitor with a
   // stored password goes straight through load() as before.
   async function signIn() {
@@ -58,6 +59,11 @@ export default function Admin() {
     try {
       await api.adminSignIn(adminPassword, username);
       await load(adminPassword);
+      // Back to the page they were sent from, if they were sent here.
+      const next = new URLSearchParams(window.location.search).get("next");
+      if (next && /^\/admin\//.test(next) && localStorage.getItem(ADMIN_PW_STORAGE)) {
+        nav(next, { replace: true });
+      }
     } catch (e) {
       setError(String(e?.message || e));
     } finally {

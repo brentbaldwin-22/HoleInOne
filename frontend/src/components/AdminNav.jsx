@@ -72,7 +72,9 @@ export default function AdminNav({ children }) {
 
   const signOut = () => {
     localStorage.removeItem(ADMIN_PW_STORAGE);
-    window.location.reload();
+    // To the sign-in screen itself, not a reload of this page with its
+    // header still on it.
+    window.location.assign("/admin");
   };
 
   if (tv) {

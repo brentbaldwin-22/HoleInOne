@@ -854,3 +854,4 @@ html[data-shell="admin"] .tv-sidebar { padding-top: 24px; }
   .tv-auth-input input { height: 54px; font-size: 17px; }
   .tv-auth-btn { height: 58px; font-size: 18px; }
 }
+.tv-auth-hint { display: block; margin-top: 8px; color: #566659; font-size: 0.95rem; }

@@ -27,6 +27,7 @@ import {
 import { zoneName } from "../zones.js";
 import AdminNav from "../components/AdminNav.jsx";
 
+import AdminSignInRedirect from "../components/AdminSignInRedirect.jsx";
 /*
  * The production flow, a page at a time: one recording becomes
  * drafts.
@@ -2010,15 +2011,7 @@ export default function AdminProductionFlow() {
 
   if (!adminPassword) {
     return (
-      <div className="wrap">
-        <Brand subtitle="Operator Console" />
-        <div className="card center">
-          <h2>Admin password required</h2>
-          <Link to="/admin">
-            <button style={{ marginTop: 10 }}>Sign in</button>
-          </Link>
-        </div>
-      </div>
+      <AdminSignInRedirect />
     );
   }
 

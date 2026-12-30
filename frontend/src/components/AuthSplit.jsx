@@ -34,7 +34,7 @@ export default function AuthSplit({ image = "marsh", eyebrow, title, subtitle,
 }
 
 /** A labelled field; password fields get a show/hide eye. */
-export function AuthField({ label, type = "text", ...rest }) {
+export function AuthField({ label, type = "text", hint, ...rest }) {
   const [show, setShow] = useState(false);
   const isPw = type === "password";
   return (
@@ -56,6 +56,7 @@ export function AuthField({ label, type = "text", ...rest }) {
           </button>
         )}
       </div>
+      {hint && <small className="tv-auth-hint">{hint}</small>}
     </label>
   );
 }

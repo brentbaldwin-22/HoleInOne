@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api.js";
-import { Brand } from "../components/Brand.jsx";
+import AuthSplit, { AuthField } from "../components/AuthSplit.jsx";
 import useAuth from "../hooks/useAuth.js";
 
 export default function Signup() {
@@ -30,48 +30,27 @@ export default function Signup() {
   }
 
   return (
-    <div className="wrap">
-      <Brand hideAccount />
-      <form className="card" onSubmit={submit} style={{ maxWidth: 420, margin: "20px auto 0" }}>
-        <h2 style={{ marginBottom: 4 }}>Create your account</h2>
-        <p className="small muted" style={{ marginBottom: 16 }}>
-          Save your rounds and access past clips. Already have an account?{" "}
-          <Link to="/login">Log in</Link>.
-        </p>
-        <div className="field">
-          <label>Name <span className="muted small">(optional)</span></label>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ben Baldwin" autoFocus />
-        </div>
-        <div className="field">
-          <label>Email</label>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete="email"
-          />
-          <div className="hint small muted">
-            If you've already registered for a round with this email, we'll link your past rounds.
-          </div>
-        </div>
-        <div className="field">
-          <label>Password</label>
-          <input
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="At least 8 characters"
-            autoComplete="new-password"
-            minLength={8}
-          />
-        </div>
-        {error && <p className="err-text small">{error}</p>}
-        <button disabled={submitting || !email || password.length < 8}>
-          {submitting ? "Creating account…" : "Create account"}
-        </button>
-      </form>
-    </div>
+    <AuthSplit image="meadow" eyebrow="Join TeeVision" title="Create your account"
+               subtitle="Save your rounds and relive every shot."
+               onSubmit={submit} error={error}
+               footer={(
+                 <p className="tv-auth-alt">
+                   Already have an account? <Link to="/login">Log in</Link>
+                 </p>
+               )}>
+      <AuthField label="Name (optional)" value={name}
+                 onChange={(e) => setName(e.target.value)}
+                 placeholder="Your name" autoComplete="name" autoFocus />
+      <AuthField label="Email" type="email" required value={email}
+                 onChange={(e) => setEmail(e.target.value)}
+                 placeholder="Enter your email" autoComplete="email"
+                 hint="Already registered for a round with this email? We'll link your past rounds." />
+      <AuthField label="Password" type="password" required minLength={8} value={password}
+                 onChange={(e) => setPassword(e.target.value)}
+                 placeholder="At least 8 characters" autoComplete="new-password" />
+      <button className="tv-auth-btn" disabled={submitting || !email || password.length < 8}>
+        {submitting ? "Creating account…" : "Create account"}
+      </button>
+    </AuthSplit>
   );
 }
