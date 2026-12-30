@@ -862,3 +862,5 @@ html[data-shell="admin"] .tv-sidebar { padding-top: 24px; }
 }
 .tv-auth-input select:focus { outline: 2px solid #183a29; outline-offset: 1px; }
 @media (max-width: 860px) { .tv-auth-input select { height: 54px; font-size: 17px; } }
+.tv-sidebar-course { margin: 10px 14px; font-size: 13px; color: #cfd6c2; letter-spacing: 0.04em; }
+html[data-shell="admin"] .stat-grid { margin-bottom: 20px; }

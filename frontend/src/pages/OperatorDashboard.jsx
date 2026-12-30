@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, getOperatorToken, setOperatorToken } from "../api.js";
-import { Brand, Icon } from "../components/Brand.jsx";
-import useSiteTheme from "../hooks/useSiteTheme.js";
-import { logoUrl } from "../theme.js";
-import useTeevision, { asset } from "../design.js";
+import { Icon } from "../components/Brand.jsx";
+import OperatorNav from "../components/OperatorNav.jsx";
+import { asset } from "../design.js";
 
 export default function OperatorDashboard() {
-  const theme = useSiteTheme();
-  const tv = useTeevision();
   const nav = useNavigate();
   const [data, setData] = useState(null);
   const [participants, setParticipants] = useState(null);
@@ -37,13 +34,13 @@ export default function OperatorDashboard() {
 
   if (error) {
     return (
-      <div className="wrap"><Brand /><div className="card err-text">{error}</div></div>
+      <div className="wrap"><OperatorNav onSignOut={logout} /><div className="card err-text">{error}</div></div>
     );
   }
   if (!data) {
     return (
       <div className="wrap wide">
-        <Brand subtitle="Operator portal" />
+        <OperatorNav onSignOut={logout} />
         <div className="card"><div className="shimmer" style={{ height: 200 }} /></div>
       </div>
     );
@@ -53,30 +50,20 @@ export default function OperatorDashboard() {
 
   return (
     <div className="wrap wide">
-      <div className="brand" style={{ justifyContent: "space-between", width: "100%" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          {/* Same lockup the public header wears, through the same
-              lookup — this used to hard-code /teevision-logo.png in a
-              60px box clipping a 100px image, which was a crop built
-              around the old banner's whitespace and would have cut the
-              top and bottom off the current mark. */}
-          <img
-            src={tv ? asset("tv/teevision-wordmark.png") : logoUrl(theme.direction)}
-            alt="TeeVision"
-            style={tv ? { width: 190, height: "auto", display: "block" }
-                      : { height: 62, width: "auto", display: "block" }}
-          />
-          <div className="tag">{data.course.name} · operator</div>
+      <OperatorNav courseName={data.course.name} onSignOut={logout} />
+      <div className="tv tv-page">
+        <div className="tv-adminhero"
+             style={{ "--band": `url(${asset("tv/photo-links.webp")})`,
+                      "--band-sm": `url(${asset("tv/photo-links-960.webp")})` }}>
+          <h1>{data.course.name}</h1>
+          <p className="tv-adminhero-sub">
+            {s.participants_today} golfer{s.participants_today === 1 ? "" : "s"} registered today
+            {" · "}
+            {s.aces_pending > 0
+              ? `${s.aces_pending} ace claim${s.aces_pending === 1 ? "" : "s"} under review`
+              : "no aces pending review"}
+          </p>
         </div>
-        <button className="ghost small" onClick={logout} style={{ width: "auto" }}>Sign out</button>
-      </div>
-
-      <div className="hero" style={{ padding: "28px 24px" }}>
-        <span className="eyebrow"><Icon name="users" size={14} /> Today at {data.course.name}</span>
-        <h1 style={{ fontSize: "clamp(1.6rem, 3vw, 2.1rem)" }}>
-          {s.participants_today} golfer{s.participants_today === 1 ? "" : "s"} registered today
-        </h1>
-        <p>{s.aces_pending > 0 ? `${s.aces_pending} ace claim${s.aces_pending === 1 ? "" : "s"} under review` : "Quiet on the cup-cam — no aces pending review."}</p>
       </div>
 
       <div className="stat-grid">
