@@ -6,22 +6,25 @@
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { asset } from "../design.js";
+import SidebarToggle, { useSidebarMenu } from "./SidebarToggle.jsx";
 
 const P = { fill: "none", stroke: "currentColor", strokeWidth: 1.6,
             strokeLinecap: "round", strokeLinejoin: "round" };
 
 export default function OperatorNav({ courseName, onSignOut }) {
+  const [menuOpen, setMenuOpen] = useSidebarMenu();
   useEffect(() => {
     document.documentElement.setAttribute("data-shell", "admin");
     return () => document.documentElement.removeAttribute("data-shell");
   }, []);
   return (
-    <aside className="tv-sidebar" aria-label="Course operator portal">
+    <aside className={`tv-sidebar${menuOpen ? " open" : ""}`} aria-label="Course operator portal">
       <Link to="/" className="tv-sidebar-logo" aria-label="TeeVision home">
         <img src={asset("tv/teevision-wordmark-ivory.png")} alt="TeeVision"
              width="1200" height="376" />
         <span>Operator Portal</span>
       </Link>
+      <SidebarToggle open={menuOpen} setOpen={setMenuOpen} />
       <nav className="tv-sidebar-nav">
         <Link to="/operator" className="active">
           <svg className="sb-ico" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" {...P}>

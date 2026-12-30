@@ -19,6 +19,7 @@
 import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import PlayerIdLink from "./PlayerIdLink.jsx";
+import SidebarToggle, { useSidebarMenu } from "./SidebarToggle.jsx";
 import { ADMIN_PW_STORAGE } from "../adminAuth.js";
 import useTeevision, { asset } from "../design.js";
 
@@ -62,6 +63,7 @@ const icon = (key) => (
 
 export default function AdminNav({ children }) {
   const { pathname } = useLocation();
+  const [menuOpen, setMenuOpen] = useSidebarMenu();
   const tv = useTeevision();
 
   useEffect(() => {
@@ -79,12 +81,13 @@ export default function AdminNav({ children }) {
 
   if (tv) {
     return (
-      <aside className="tv-sidebar" aria-label="Operator console">
+      <aside className={`tv-sidebar${menuOpen ? " open" : ""}`} aria-label="Operator console">
         <Link to="/" className="tv-sidebar-logo" aria-label="TeeVision home">
           <img src={asset("tv/teevision-wordmark-ivory.png")} alt="TeeVision"
                width="1200" height="376" />
           <span>Operator Console</span>
         </Link>
+        <SidebarToggle open={menuOpen} setOpen={setMenuOpen} />
         <nav className="tv-sidebar-nav">
           {ITEMS.map(([to, label]) => (
             <Link key={to} to={to}

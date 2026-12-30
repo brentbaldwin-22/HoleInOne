@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import useAuth from "../hooks/useAuth.js";
 import { asset } from "../design.js";
+import SidebarToggle, { useSidebarMenu } from "./SidebarToggle.jsx";
 
 const P = { fill: "none", stroke: "currentColor", strokeWidth: 1.6,
             strokeLinecap: "round", strokeLinejoin: "round" };
@@ -40,6 +41,7 @@ export default function PlayerShell({ title, sub, image = "marsh", playTo = "/me
   const { user, loading, logout } = useAuth();
   const { pathname } = useLocation();
   const nav = useNavigate();
+  const [menuOpen, setMenuOpen] = useSidebarMenu();
 
   useEffect(() => {
     document.documentElement.setAttribute("data-shell", "admin");
@@ -56,12 +58,13 @@ export default function PlayerShell({ title, sub, image = "marsh", playTo = "/me
 
   return (
     <div className="wrap wide">
-      <aside className="tv-sidebar" aria-label="Player console">
+      <aside className={`tv-sidebar${menuOpen ? " open" : ""}`} aria-label="Player console">
         <Link to="/" className="tv-sidebar-logo" aria-label="TeeVision home">
           <img src={asset("tv/teevision-wordmark-ivory.png")} alt="TeeVision"
                width="1200" height="376" />
           <span>Player Console</span>
         </Link>
+        <SidebarToggle open={menuOpen} setOpen={setMenuOpen} />
         <nav className="tv-sidebar-nav">
           {PLAYER_ITEMS.map(([to, label, k]) => (
             <Link key={to} to={to} className={pathname === to || (to !== "/me" && pathname.startsWith(to + "/")) ? "active" : undefined}>

@@ -935,3 +935,37 @@ html[data-shell="admin"] .stat-grid { margin-bottom: 20px; }
 .sa-compare-col { background: #fbf8ef; border-radius: 8px; padding: 12px; font-size: 14px; }
 @media (max-width: 800px) { .sa-compare-grid { grid-template-columns: 1fr; } }
 .tv .tv-playnow-inline, .tv-playnow-inline { position: static; display: inline-flex; }
+
+/* ---- Phones: the sidebar becomes a header bar with a dropdown menu ---- */
+.tv-sidebar-toggle { display: none; }
+@media (max-width: 900px) {
+  html[data-shell="admin"] #root { padding-top: 80px; }
+  html[data-shell="admin"] .tv-sidebar {
+    position: fixed; top: 0; left: 0; right: 0; bottom: auto; width: 100%;
+    max-height: 100vh; overflow-y: auto; margin: 0; border-radius: 0;
+    padding: 0 14px; display: grid; grid-template-columns: 1fr auto; align-items: center;
+    box-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+  }
+  html[data-shell="admin"] .tv-sidebar a.tv-sidebar-logo { display: block; padding: 10px 0; text-align: left; }
+  html[data-shell="admin"] .tv-sidebar a.tv-sidebar-logo img { width: 132px; max-width: 132px; margin: 0; }
+  html[data-shell="admin"] .tv-sidebar a.tv-sidebar-logo span { display: none; }
+  html[data-shell="admin"] .tv-sidebar-toggle {
+    display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 0;
+    padding: 8px 12px; border: 0; border-radius: 8px; cursor: pointer;
+    background: rgba(255, 255, 255, 0.12); color: #fff; font: inherit; font-size: 15px;
+    letter-spacing: 0.03em; text-transform: none; box-shadow: none;
+  }
+  html[data-shell="admin"] .tv-sidebar-toggle:hover { background: rgba(255, 255, 255, 0.2); }
+  html[data-shell="admin"] .tv-sidebar > .tv-sidebar-nav,
+  html[data-shell="admin"] .tv-sidebar > .tv-sidebar-foot,
+  html[data-shell="admin"] .tv-sidebar > .tv-sidebar-out,
+  html[data-shell="admin"] .tv-sidebar > .tv-sidebar-course { display: none; grid-column: 1 / -1; }
+  html[data-shell="admin"] .tv-sidebar.open > .tv-sidebar-nav,
+  html[data-shell="admin"] .tv-sidebar.open > .tv-sidebar-foot { display: flex; flex-direction: column; gap: 2px; }
+  html[data-shell="admin"] .tv-sidebar.open > .tv-sidebar-out { display: flex; }
+  html[data-shell="admin"] .tv-sidebar.open > .tv-sidebar-course { display: block; }
+  html[data-shell="admin"] .tv-sidebar.open { padding-bottom: 14px; }
+  html[data-shell="admin"] .tv-sidebar-nav a { width: 100%; padding: 12px 10px; font-size: 16px; }
+  html[data-shell="admin"] .tv-sidebar-nav .sb-ico { display: block; }
+  html[data-shell="admin"] .tv-sidebar-out { width: 100%; margin: 6px 0 0; padding: 12px 10px; border-top: 1px solid rgba(255, 255, 255, 0.16); font-size: 16px; }
+}
