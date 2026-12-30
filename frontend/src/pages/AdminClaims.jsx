@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import BackLink from "../components/BackLink.jsx";
 import { api } from "../api.js";
 import AdminNav from "../components/AdminNav.jsx";
 
@@ -44,7 +43,6 @@ export default function AdminClaims() {
 
   return (
     <div className="wrap">
-      <BackLink />
       <AdminNav />
 
       <div className="card">

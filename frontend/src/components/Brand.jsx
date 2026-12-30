@@ -1,7 +1,6 @@
 import { Link, useLocation } from "react-router-dom";
 import TvHeader from "./TvHeader.jsx";
 import { pageBand, adminBand } from "../pageBands.js";
-import BackLink from "./BackLink.jsx";
 import GolferMenu from "./GolferMenu.jsx";
 import useAuth from "../hooks/useAuth.js";
 import useSiteTheme from "../hooks/useSiteTheme.js";
@@ -40,7 +39,6 @@ export function Brand({ subtitle, hideAccount }) {
           <h1>{staff.title}</h1>
           <p className="tv-adminhero-sub">{staff.sub}</p>
         </div>
-        <BackLink />
       </div>
     );
   }
@@ -56,7 +54,6 @@ export function Brand({ subtitle, hideAccount }) {
             {band.title && <h1>{band.title}</h1>}
           </div>
         </div>
-        <BackLink />
       </div>
     );
   }
@@ -107,10 +104,6 @@ export function Brand({ subtitle, hideAccount }) {
         </div>
       )}
     </div>
-    {/* Under the header rather than in it: the brand row is the logo and
-        the account controls, and a third thing wedged between them moves
-        the logo on every page. */}
-    <BackLink />
     </>
   );
 }
