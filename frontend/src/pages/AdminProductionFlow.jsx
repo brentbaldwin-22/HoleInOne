@@ -1208,16 +1208,24 @@ export default function AdminProductionFlow() {
   const pid = Number(params.get("pid")) || 0;
   const [assigned, setAssigned] = useState({});   // clipId -> participant id | null
   const [assignBusy, setAssignBusy] = useState(null);
-  const [assignErr, setAssignErr] = useState(null);
+  const [assignErr, setAssignErr] = useState({});   // clipId -> message
+  const golferCourse = Number(params.get("cid")) || 0;
+  const courseOf = (c) => c.course_name || "another course";
   const owner = (c) => (c.id in assigned ? assigned[c.id] : c.participant_id);
   const setOwner = async (c, to) => {
-    setAssignBusy(c.id); setAssignErr(null);
+    setAssignBusy(c.id); setAssignErr((m) => ({ ...m, [c.id]: null }));
     try {
       if (to) await api.identifyPair(adminPassword, c.id, to);
       else await api.identifyUnpair(adminPassword, c.id);
       setAssigned((a) => ({ ...a, [c.id]: to }));
     } catch (e) {
-      setAssignErr(e.message);
+      // The server answers {"detail": "..."}; show the sentence, not the JSON.
+      let msg = String(e.message || e);
+      try { msg = JSON.parse(msg.replace(/^\d+:\s*/, "")).detail || msg; } catch { /* keep */ }
+      if (/did not play that course/i.test(msg)) {
+        msg = `${golferName} didn't play this course, so this swing can't be put on their round.`;
+      }
+      setAssignErr((m) => ({ ...m, [c.id]: msg }));
     } finally {
       setAssignBusy(null);
     }
@@ -1226,6 +1234,17 @@ export default function AdminProductionFlow() {
     if (!pid) return null;
     const who = owner(c);
     const mine = who === pid;
+    // Known up front: a swing from another course can never go on this round.
+    const wrongCourse = !!golferCourse && c.course_id != null && c.course_id !== golferCourse;
+    if (wrongCourse && !mine) {
+      return (
+        <div className="small muted" style={{ margin: "6px 0", padding: "6px 8px",
+             borderRadius: 6, border: "1px dashed var(--rule)" }}>
+          Can't assign: this swing is from {courseOf(c)}, and {golferName} played
+          a different course.
+        </div>
+      );
+    }
     return (
       <div className="small" style={{ margin: "6px 0", padding: "6px 8px",
              borderRadius: 6, border: "1px solid var(--rule)",
@@ -1245,8 +1264,8 @@ export default function AdminProductionFlow() {
             {who ? "Move to" : "Assign to"} {golferName}
           </button>
         )}
-        {assignErr && assignBusy === null && (
-          <div className="err-text tiny">{assignErr}</div>)}
+        {assignErr[c.id] && (
+          <div className="err-text tiny" style={{ marginTop: 4 }}>{assignErr[c.id]}</div>)}
       </div>
     );
   };

@@ -57,7 +57,7 @@ const ROSTER_COLS = [
 
 /** Where "Hole 8" goes: the produced video when there is one,
  *  otherwise the Production Flow around when it should have been shot. */
-function HoleLinks({ holes, name, pid, onWatch }) {
+function HoleLinks({ holes, name, pid, cid, onWatch }) {
   // Every hole opens Production Flow in a viewer over this page.
   if (!holes || holes.length === 0) return <span className="muted">—</span>;
   const sep = (i) => (i > 0 ? <span className="muted"> | </span> : null);
@@ -66,7 +66,7 @@ function HoleLinks({ holes, name, pid, onWatch }) {
                     color: "var(--primary)" };
   return holes.map((h, i) => {
     const flow = (q) => ({
-      src: `/admin/production-flow?embed=1&pid=${pid}&golfer=${encodeURIComponent(name || "")}&${q}`,
+      src: `/admin/production-flow?embed=1&pid=${pid}&cid=${cid}&golfer=${encodeURIComponent(name || "")}&${q}`,
       title: `${name} — Hole ${h.hole}`,
     });
     if (h.clip_id) {
@@ -228,7 +228,7 @@ function RosterTable({ players, onPick, onWatch }) {
                 <td style={{ padding: "6px 10px" }}>{p.course_name}</td>
                 <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>{teeLabel(p.tee_time)}</td>
                 <td style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>
-                  <HoleLinks holes={p.holes} name={p.name} pid={p.id} onWatch={onWatch} />
+                  <HoleLinks holes={p.holes} name={p.name} pid={p.id} cid={p.course_id} onWatch={onWatch} />
                 </td>
               </tr>
             ))}
