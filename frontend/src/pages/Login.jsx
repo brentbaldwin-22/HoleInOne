@@ -44,6 +44,9 @@ export default function Login() {
       <AuthField label="Password" type="password" required value={password}
                  onChange={(e) => setPassword(e.target.value)}
                  placeholder="Enter your password" autoComplete="current-password" />
+      <p className="tv-auth-alt" style={{ margin: "-4px 0 14px", textAlign: "right" }}>
+        <Link to={`/forgot-password${email ? `?email=${encodeURIComponent(email)}` : ""}`}>Forgot password?</Link>
+      </p>
       <button className="tv-auth-btn" disabled={submitting || !email || !password}>
         {submitting ? "Signing in…" : "Log in"}
       </button>

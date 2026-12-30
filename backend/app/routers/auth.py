@@ -18,7 +18,10 @@ from ..models import (
     VideoClip,
 )
 from ..services.auth import (
+    decode_reset_token,
     hash_password,
+    issue_reset_token,
+    _pw_stamp,
     issue_token,
     last_registration,
     verify_password,
@@ -118,6 +121,56 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         "name": user.name,
         "last_registration": last_registration(db, user.id),
     }
+
+
+class ForgotBody(BaseModel):
+    email: EmailStr
+
+
+@router.post("/forgot")
+def forgot_password(payload: ForgotBody, db: Session = Depends(get_db)):
+    """Email a one-hour reset link. The answer is the same whether or not
+    the address has an account, so this can't be used to find out who does."""
+    from ..services.notifications import send_email
+
+    user = db.query(User).filter(func.lower(User.email) == payload.email.lower()).first()
+    if user:
+        link = f"{settings.app_base_url}/reset-password?token={issue_reset_token(user)}"
+        try:
+            send_email(
+                user.email,
+                "Reset your TeeVision password",
+                f"Hi {user.name or 'there'},\n\n"
+                "Someone asked to reset the password on your TeeVision account. "
+                "Use this link within the hour to choose a new one:\n\n"
+                f"{link}\n\n"
+                "If that wasn't you, ignore this email and your password stays as it is.",
+            )
+        except Exception:  # noqa: BLE001 - never reveal delivery trouble to the caller
+            import logging
+            logging.getLogger(__name__).exception("password reset email failed")
+    return {"ok": True}
+
+
+class ResetBody(BaseModel):
+    token: str
+    password: str = Field(min_length=8, max_length=200)
+
+
+@router.post("/reset")
+def reset_password(payload: ResetBody, db: Session = Depends(get_db)):
+    bad = HTTPException(400, "This reset link has expired or was already used. Ask for a new one.")
+    decoded = decode_reset_token(payload.token)
+    if not decoded:
+        raise bad
+    user_id, stamp = decoded
+    user = db.get(User, user_id)
+    if not user or _pw_stamp(user.password_hash) != stamp:
+        raise bad
+    user.password_hash = hash_password(payload.password)
+    db.commit()
+    return {"token": issue_token(user.id),
+            "user": {"id": user.id, "email": user.email, "name": user.name}}
 
 
 class ProfileBody(BaseModel):

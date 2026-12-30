@@ -247,6 +247,17 @@ function Swing({ user }) {
   );
 }
 
+function ForgotLink({ email }) {
+  const [state, setState] = useState("idle");
+  if (state === "sent") return <span>Reset link sent to {email}.</span>;
+  return (
+    <button type="button" className="linklike" disabled={state === "busy"}
+            onClick={async () => { setState("busy"); try { await api.forgotPassword(email); setState("sent"); } catch { setState("idle"); } }}>
+      Email me a reset link
+    </button>
+  );
+}
+
 /* ------------------------------------------------------------------ Profile */
 function Profile({ user }) {
   const { refresh } = useAuth();
@@ -296,6 +307,7 @@ function Profile({ user }) {
         <div className="field"><label>New password</label>
           <input type="password" value={nw} onChange={(e) => setNw(e.target.value)} autoComplete="new-password" minLength={8} required />
           <div className="hint small muted">At least 8 characters.</div></div>
+        <p className="small muted" style={{ margin: "0 0 10px" }}>Forgot it? <ForgotLink email={user.email} /></p>
         {pwMsg?.ok && <p className="small" style={{ color: "var(--ok)" }}>{pwMsg.ok}</p>}
         {pwMsg?.err && <p className="small err-text">{pwMsg.err}</p>}
         <button disabled={!cur || nw.length < 8}>Change password</button>

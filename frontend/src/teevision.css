@@ -898,3 +898,6 @@ html[data-shell="admin"] .stat-grid { margin-bottom: 20px; }
 .pc-clip { background: #111; border-radius: 8px; overflow: hidden; border: 1px solid var(--border, #ddd); cursor: pointer; padding: 0; text-align: left; }
 .pc-clip img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: #222; }
 .pc-clip span { display: block; padding: 8px 10px; background: #fbf8ef; color: #183a29; font-size: 14px; }
+
+.linklike { background: none; border: 0; padding: 0; width: auto; min-height: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; letter-spacing: normal; text-transform: none; box-shadow: none; }
+.linklike:hover { background: none; color: var(--gold, #b8924a); }

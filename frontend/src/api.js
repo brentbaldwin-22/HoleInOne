@@ -318,6 +318,10 @@ export const api = {
     request(`/api/auth/login`, { method: "POST", body: payload, auth: false }),
   me: () => request(`/api/auth/me`),
   myRounds: () => request(`/api/auth/me/rounds`),
+  forgotPassword: (email) =>
+    request(`/api/auth/forgot`, { method: "POST", body: { email }, auth: false }),
+  resetPassword: (token, password) =>
+    request(`/api/auth/reset`, { method: "POST", body: { token, password }, auth: false }),
   updateMe: (body) => request(`/api/auth/me`, { method: "PATCH", body }),
   changePassword: (body) => request(`/api/auth/me/password`, { method: "POST", body }),
   myBuddies: () => request(`/api/auth/me/buddies`),

@@ -97,3 +97,40 @@ def decode_operator_token(token: str) -> int | None:
         return int(payload["course_id"])
     except (jwt.PyJWTError, ValueError, KeyError):
         return None
+
+
+RESET_TTL_MINUTES = 60
+
+
+def _pw_stamp(password_hash: str) -> str:
+    """A short fingerprint of the current password hash. Baked into the
+    reset token so the link dies the moment the password changes: one use,
+    with no table to store tokens in."""
+    import hashlib
+    return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:16]
+
+
+def issue_reset_token(user) -> str:
+    now = datetime.utcnow()
+    return jwt.encode(
+        {
+            "sub": str(user.id),
+            "kind": "reset",
+            "pw": _pw_stamp(user.password_hash),
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=RESET_TTL_MINUTES)).timestamp()),
+        },
+        settings.jwt_secret,
+        algorithm=JWT_ALG,
+    )
+
+
+def decode_reset_token(token: str) -> tuple[int, str] | None:
+    """(user_id, password stamp) for a valid, unexpired reset token."""
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[JWT_ALG])
+        if payload.get("kind") != "reset":
+            return None
+        return int(payload["sub"]), str(payload["pw"])
+    except (jwt.PyJWTError, ValueError, KeyError):
+        return None

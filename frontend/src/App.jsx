@@ -33,6 +33,8 @@ import Invite from "./pages/Invite.jsx";
 import Pay from "./pages/Pay.jsx";
 import Contests from "./pages/Contests.jsx";
 import PlayerProfile from "./pages/PlayerProfile.jsx";
+import ForgotPassword from "./pages/ForgotPassword.jsx";
+import ResetPassword from "./pages/ResetPassword.jsx";
 import PlayerConsole from "./pages/PlayerConsole.jsx";
 import OperatorLogin from "./pages/OperatorLogin.jsx";
 import OperatorDashboard from "./pages/OperatorDashboard.jsx";
@@ -73,6 +75,8 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/signup" element={<Signup />} />
         {/* One profile page. /me is it, resolved to whoever is
             signed in; /p/:userId is the same page shared. */}
