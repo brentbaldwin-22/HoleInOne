@@ -465,6 +465,49 @@ def course_by_token(course_token: str, db: Session = Depends(get_db)):
     return _get_course_by_token(db, course_token)
 
 
+@router.get("/courses/{course_token}/spotlight")
+def course_spotlight(course_token: str, db: Session = Depends(get_db)):
+    """What is worth seeing at this course: curated highlights, holed shots
+    and today's closest-to-the-pin. Names are first name + last initial."""
+    course = _get_course_by_token(db, course_token)
+    assigned = ClipProcessingStatus.assigned.value
+
+    def rows(*filters, order, limit):
+        return (
+            db.query(VideoClip, Participant.name)
+            .outerjoin(Participant, Participant.id == VideoClip.participant_id)
+            .filter(VideoClip.course_id == course.id, VideoClip.processing_status == assigned)
+            .filter(*filters)
+            .order_by(*order)
+            .limit(limit)
+            .all()
+        )
+
+    def shape(clip, name):
+        return {
+            "clip_id": clip.id,
+            "golfer": _short_name(name) if name else "A golfer",
+            "hole": clip.hole_number,
+            "when": clip.captured_at,
+            "video_url": clip.tracer_url or clip.source_url,
+            "thumbnail_url": clip.thumbnail_url,
+            "ball_in_cup": bool(clip.ball_in_cup),
+            "distance_ft": clip.distance_from_pin_feet,
+        }
+
+    now = datetime.utcnow()
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return {
+        "highlights": [shape(c, n) for c, n in rows(
+            VideoClip.is_highlight.is_(True), order=[VideoClip.captured_at.desc()], limit=8)],
+        "aces": [shape(c, n) for c, n in rows(
+            VideoClip.ball_in_cup.is_(True), order=[VideoClip.captured_at.desc()], limit=12)],
+        "ctp_today": [shape(c, n) for c, n in rows(
+            VideoClip.distance_from_pin_feet.isnot(None), VideoClip.captured_at >= day_start,
+            order=[VideoClip.distance_from_pin_feet.asc()], limit=5)],
+    }
+
+
 @router.get("/courses/{course_token}/qr.png")
 def course_qr_png(course_token: str, db: Session = Depends(get_db)):
     course = _get_course_by_token(db, course_token)

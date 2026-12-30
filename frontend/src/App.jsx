@@ -81,6 +81,7 @@ export default function App() {
         {/* One profile page. /me is it, resolved to whoever is
             signed in; /p/:userId is the same page shared. */}
         <Route path="/me" element={<PlayerConsole />} />
+        <Route path="/me/courses/:token" element={<PlayerConsole />} />
         <Route path="/me/:section" element={<PlayerConsole />} />
         <Route path="/courses" element={<CoursePicker />} />
         <Route path="/sample" element={<SampleGallery />} />

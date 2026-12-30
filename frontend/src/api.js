@@ -157,6 +157,7 @@ export const api = {
   // The site's colours, chosen in /admin. Read on every page load, so
   // it is deliberately unauthenticated and tiny.
   siteTheme: () => request(`/api/public/theme`, { auth: false }),
+  courseSpotlight: (token) => request(`/api/public/courses/${token}/spotlight`, { auth: false }),
   contests: () => request(`/api/public/contests`, { auth: false }),
   shotOfWeek: (viewerId) =>
     request(

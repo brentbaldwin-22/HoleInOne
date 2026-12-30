@@ -36,7 +36,7 @@ export const PLAYER_ITEMS = [
   ["/me/swing", "Swing Analysis", "swing"],
 ];
 
-export default function PlayerShell({ title, sub, image = "marsh", children }) {
+export default function PlayerShell({ title, sub, image = "marsh", playTo = "/me/courses", children }) {
   const { user, loading, logout } = useAuth();
   const { pathname } = useLocation();
   const nav = useNavigate();
@@ -64,7 +64,7 @@ export default function PlayerShell({ title, sub, image = "marsh", children }) {
         </Link>
         <nav className="tv-sidebar-nav">
           {PLAYER_ITEMS.map(([to, label, k]) => (
-            <Link key={to} to={to} className={pathname === to ? "active" : undefined}>
+            <Link key={to} to={to} className={pathname === to || (to !== "/me" && pathname.startsWith(to + "/")) ? "active" : undefined}>
               {ico(k)}{label}
             </Link>
           ))}
@@ -85,7 +85,7 @@ export default function PlayerShell({ title, sub, image = "marsh", children }) {
                       "--band-sm": `url(${asset(`tv/photo-${image}-960.webp`)})` }}>
           <h1>{title}</h1>
           {sub && <p className="tv-adminhero-sub">{sub}</p>}
-          <Link to="/me/courses" className="tv-playnow">
+          <Link to={playTo} className="tv-playnow">
             <span aria-hidden="true">▶</span> Play now
           </Link>
         </div>

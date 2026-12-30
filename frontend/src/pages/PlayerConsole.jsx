@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../api.js";
+import { api, viewerId } from "../api.js";
 import useAuth from "../hooks/useAuth.js";
 import PlayerShell from "../components/PlayerShell.jsx";
 import { playVideo } from "../components/VideoHost.jsx";
@@ -152,8 +152,8 @@ function Courses() {
     <>
       <div className="card">
         <h3 style={{ marginBottom: 4 }}>Where are you playing?</h3>
-        <p className="small muted" style={{ marginBottom: 16 }}>Tap a course to start your registration.</p>
-        <CourseList courses={all} />
+        <p className="small muted" style={{ marginBottom: 16 }}>Pick a course to see its highlights, contests and your swings there.</p>
+        <CourseList courses={all} hrefFor={(c) => `/me/courses/${c.qr_token}`} />
       </div>
       {rounds && rounds.length > 0 && (
         <>
@@ -547,6 +547,106 @@ function Profile({ user }) {
   );
 }
 
+/* ------------------------------------------------------------- One course */
+const COURSE_PHOTOS = ["pines", "mountain", "links", "desert", "meadow", "pond", "cliffs", "marsh"];
+
+function ClipTiles({ items, empty, label }) {
+  if (!items) return <div className="shimmer" style={{ height: 90 }} />;
+  if (!items.length) return <p className="small muted" style={{ margin: 0 }}>{empty}</p>;
+  return (
+    <div className="pc-grid">
+      {items.map((c) => (
+        <button key={c.clip_id || c.id} type="button" className="pc-clip"
+                onClick={() => c.video_url && playVideo(c.video_url, label(c))}>
+          {c.thumbnail_url ? <img src={c.thumbnail_url} alt="" /> : <div style={{ aspectRatio: "16/9" }} />}
+          <span>{label(c)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function CourseSection({ title, sub, action, children }) {
+  return (
+    <div className="card">
+      <div className="inline" style={{ justifyContent: "space-between", width: "100%", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+        <div><h3 style={{ margin: 0 }}>{title}</h3>{sub && <div className="small muted">{sub}</div>}</div>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function CoursePage({ token }) {
+  const [courses] = useLoad(() => api.listPublicCourses().catch(() => []));
+  const [spot, serr] = useLoad(() => api.courseSpotlight(token), [token]);
+  const [sotw] = useLoad(() => api.shotOfWeek(viewerId()).catch(() => null));
+  const [swings] = useLoad(() => api.mySwings().catch(() => []));
+  const course = (courses || []).find((c) => c.qr_token === token);
+  const idx = Math.max(0, (courses || []).findIndex((c) => c.qr_token === token));
+  const mine = course ? (swings || []).filter((w) => w.course === course.name) : null;
+  const here = (sotw?.nominees || []).filter((n) => course && n.course === course.name);
+  const when = (c) => `${c.golfer} · Hole ${c.hole}`;
+  return (
+    <PlayerShell title={course?.name || "Course"} sub={course?.location || " "}
+                 image={COURSE_PHOTOS[idx % COURSE_PHOTOS.length]} playTo={`/r/${token}`}>
+      {serr && <Fail msg={serr} />}
+
+      <CourseSection title="Course highlights" sub="Shots our team picked out at this course.">
+        <ClipTiles items={spot?.highlights} label={when}
+                   empty="No highlights here yet. The best shots from this course will show up as they're hit." />
+      </CourseSection>
+
+      <CourseSection title="Weekly contests" sub="Decided by the shot or by a vote."
+                     action={<Link to="/contests" className="btn secondary small" style={{ width: "auto" }}>All contests</Link>}>
+        <div className="grid">
+          <div>
+            <h4 style={{ margin: "0 0 6px" }}>Closest to the pin today</h4>
+            {!spot ? <div className="shimmer" style={{ height: 60 }} /> : spot.ctp_today.length === 0 ? (
+              <p className="small muted" style={{ margin: 0 }}>No entries here today yet.</p>
+            ) : (
+              <table><tbody>
+                {spot.ctp_today.map((c, i) => (
+                  <tr key={c.clip_id}><td>{i + 1}</td><td>{c.golfer}</td><td>Hole {c.hole}</td><td><b>{c.distance_ft} ft</b></td></tr>
+                ))}
+              </tbody></table>
+            )}
+          </div>
+          <div>
+            <h4 style={{ margin: "0 0 6px" }}>Shot of the Week</h4>
+            {!sotw ? <div className="shimmer" style={{ height: 60 }} /> : !sotw.open ? (
+              <p className="small muted" style={{ margin: 0 }}>This week's shortlist isn't up yet.</p>
+            ) : (
+              <p className="small" style={{ margin: 0 }}>
+                {here.length ? `${here.length} shot${here.length === 1 ? "" : "s"} from this course ${here.length === 1 ? "is" : "are"} on this week's shortlist. ` : "None from this course on this week's shortlist. "}
+                Prize: {sotw.prize}. <Link to="/contests">Vote</Link>
+              </p>
+            )}
+          </div>
+        </div>
+      </CourseSection>
+
+      <CourseSection title="Hole-in-ones" sub="Every ace caught on camera at this course.">
+        <ClipTiles items={spot?.aces} label={(c) => `${c.golfer} · Hole ${c.hole}`}
+                   empty="No hole-in-ones here yet. Yours could be the first." />
+      </CourseSection>
+
+      <CourseSection title="My swings" sub="Your shots at this course."
+                     action={<Link to="/me/swing" className="btn secondary small" style={{ width: "auto" }}>Swing analysis</Link>}>
+        <ClipTiles items={mine && mine.slice(0, 8)} label={(c) => `Hole ${c.hole} · ${fmtDateTime(c.captured_at)}`}
+                   empty="You haven't played this course with TeeVision yet." />
+      </CourseSection>
+
+      <div className="card" style={{ textAlign: "center", padding: 26 }}>
+        <h3 style={{ margin: "0 0 4px" }}>Ready to play {course?.name || "here"}?</h3>
+        <p className="small muted" style={{ margin: "0 0 16px" }}>Register your round and your par-3 shots are filmed and delivered to you.</p>
+        <Link to={`/r/${token}`} className="tv-playnow tv-playnow-inline"><span aria-hidden="true">▶</span> Play now</Link>
+      </div>
+    </PlayerShell>
+  );
+}
+
 const SECTIONS = {
   "": { title: "Dashboard", sub: "Your game at a glance.", image: "marsh", View: Dashboard },
   clips: { title: "Video clips", sub: "Every shot, on tape.", image: "meadow", View: Clips },
@@ -558,8 +658,9 @@ const SECTIONS = {
 };
 
 export default function PlayerConsole() {
-  const { section = "" } = useParams();
+  const { section = "", token } = useParams();
   const { user } = useAuth();
+  if (token) return <CoursePage token={token} />;
   const sec = SECTIONS[section] || SECTIONS[""];
   const View = sec.View;
   return (

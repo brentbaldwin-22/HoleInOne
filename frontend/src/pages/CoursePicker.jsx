@@ -30,7 +30,7 @@ export function matches(course, q) {
 }
 
 /** Search box + tappable course tiles; shared by /courses and the player console. */
-export function CourseList({ courses }) {
+export function CourseList({ courses, hrefFor = (c) => `/r/${c.qr_token}` }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = (courses || []).filter((c) => matches(c, q));
@@ -59,7 +59,7 @@ export function CourseList({ courses }) {
       ) : (
         <div className="stack" style={{ gap: 10 }}>
           {shown.map((c) => (
-            <Link key={c.id} to={`/r/${c.qr_token}`} className="card"
+            <Link key={c.id} to={hrefFor(c)} className="card"
                   style={{ margin: 0, display: "flex", alignItems: "center", gap: 14,
                            textDecoration: "none", color: "inherit", padding: 14 }}>
               <div className="logo" style={{ background: "var(--primary-soft)", color: "var(--emerald-700)", flexShrink: 0 }} aria-hidden="true">

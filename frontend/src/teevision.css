@@ -934,3 +934,4 @@ html[data-shell="admin"] .stat-grid { margin-bottom: 20px; }
 .sa-compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .sa-compare-col { background: #fbf8ef; border-radius: 8px; padding: 12px; font-size: 14px; }
 @media (max-width: 800px) { .sa-compare-grid { grid-template-columns: 1fr; } }
+.tv .tv-playnow-inline, .tv-playnow-inline { position: static; display: inline-flex; }
