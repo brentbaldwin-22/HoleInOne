@@ -60,3 +60,15 @@ export function AuthField({ label, type = "text", hint, ...rest }) {
     </label>
   );
 }
+
+/** A labelled drop-down in the same style as the text fields. */
+export function AuthSelect({ label, children, ...rest }) {
+  return (
+    <label className="tv-auth-field">
+      <span>{label}</span>
+      <div className="tv-auth-input">
+        <select {...rest}>{children}</select>
+      </div>
+    </label>
+  );
+}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, setOperatorToken } from "../api.js";
-import { Brand, Icon } from "../components/Brand.jsx";
+import AuthSplit, { AuthField, AuthSelect } from "../components/AuthSplit.jsx";
 
 /**
  * Per-course operator login. Each course's pro shop gets a password
@@ -36,49 +36,29 @@ export default function OperatorLogin() {
   }
 
   return (
-    <div className="wrap">
-      <Brand subtitle="Course operator portal" />
-      <form className="card" onSubmit={submit} style={{ maxWidth: 460, margin: "20px auto 0" }}>
-        <h2 style={{ marginBottom: 4 }}>
-          <Icon name="flag" size={18} /> Operator sign-in
-        </h2>
-        <p className="small muted" style={{ marginBottom: 16 }}>
-          Pro shops + course managers only. Your read-only dashboard for daily
-          activity, revenue, and recent clips.
-        </p>
-
-        <div className="field">
-          <label>Course</label>
-          <select required value={courseToken} onChange={(e) => setCourseToken(e.target.value)} autoFocus>
-            <option value="">Select your course…</option>
-            {courses.map((c) => (
-              <option key={c.id} value={c.qr_token}>{c.name}</option>
-            ))}
-          </select>
-        </div>
-
-        <div className="field">
-          <label>Password</label>
-          <input
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-          />
-          <div className="hint small muted">
-            Don't have a password? Email <a href="mailto:contact@teevision.golf">contact@teevision.golf</a>.
-          </div>
-        </div>
-
-        {error && <p className="err-text small">{error}</p>}
-        <button disabled={submitting || !courseToken || !password}>
-          {submitting ? "Signing in…" : "Sign in"}
-        </button>
-        <p className="small muted center" style={{ marginTop: 12 }}>
-          Looking for the system console? <Link to="/admin">Admin login →</Link>
-        </p>
-      </form>
-    </div>
+    <AuthSplit image="links" eyebrow="Course operator portal" title="Operator sign in"
+               subtitle="Pro shops and course managers only."
+               onSubmit={submit} error={error}
+               footer={(
+                 <p className="tv-auth-alt">
+                   Need a password? <a href="mailto:contact@teevision.golf">Contact TeeVision</a>
+                   <br />
+                   <Link to="/admin">Looking for the system console? Admin login →</Link>
+                 </p>
+               )}>
+      <AuthSelect label="Course" required value={courseToken}
+                  onChange={(e) => setCourseToken(e.target.value)} autoFocus>
+        <option value="">Select your course…</option>
+        {courses.map((c) => (
+          <option key={c.id} value={c.qr_token}>{c.name}</option>
+        ))}
+      </AuthSelect>
+      <AuthField label="Password" type="password" required value={password}
+                 onChange={(e) => setPassword(e.target.value)}
+                 placeholder="Enter password" autoComplete="current-password" />
+      <button className="tv-auth-btn" disabled={submitting || !courseToken || !password}>
+        {submitting ? "Signing in…" : "Sign in to operator portal"}
+      </button>
+    </AuthSplit>
   );
 }
