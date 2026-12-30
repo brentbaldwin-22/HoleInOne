@@ -160,6 +160,9 @@ def gallery_swing_review(
     opened. `force=1` regenerates.
     """
     participant = _get_participant(db, gallery_token)
+    if not swing_prewarm.ROUND_REVIEW_ENABLED:
+        # Analysis is per swing now, in the player console.
+        raise HTTPException(410, "Swing analysis has moved to your player console.")
     if participant.swing_review and not force:
         return participant.swing_review
 

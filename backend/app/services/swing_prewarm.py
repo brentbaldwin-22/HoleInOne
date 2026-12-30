@@ -40,6 +40,12 @@ HISTORY_ROUNDS = 3
 CLIPS_DIR = Path(__file__).resolve().parents[2] / settings.upload_dir / "clips"
 
 
+# OFF. The round-level analysis was replaced by per-swing analysis in the
+# player console (routers/auth.py /me/swings), which golfers ask for
+# themselves. Nothing builds a round review in the background any more.
+ROUND_REVIEW_ENABLED = False
+
+
 def schedule(participant) -> None:
     """(Re)start the quiet period for this golfer's review.
 
@@ -49,7 +55,7 @@ def schedule(participant) -> None:
     worse than one that takes a moment to rebuild.
     """
     delay = float(settings.swing_review_delay_min or 0)
-    if delay <= 0:
+    if not ROUND_REVIEW_ENABLED or delay <= 0:
         return
     participant.swing_review = None
     participant.swing_review_due_at = datetime.utcnow() + timedelta(minutes=delay)
@@ -192,8 +198,8 @@ def sweep_due(db) -> int:
 
 def start_sweeper(interval_sec: float = SWEEP_INTERVAL_SEC) -> None:
     """Run sweep_due on a loop. Idempotent to start."""
-    if not settings.swing_review_delay_min:
-        log.info("swing_prewarm: pre-build disabled (swing_review_delay_min=0)")
+    if not ROUND_REVIEW_ENABLED or not settings.swing_review_delay_min:
+        log.info("swing_prewarm: round pre-build is switched off")
         return
     ok, why = swing_review.available()
     if not ok:
