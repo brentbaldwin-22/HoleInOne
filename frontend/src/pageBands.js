@@ -43,6 +43,7 @@ const ADMIN = [
   ["/admin/produced-clips",   "cliffs",   "Produced clips", "What golfers receive."],
   ["/admin/broadcast-clips",  "links",    "Broadcast", "Clips on air."],
   ["/admin/cameras",          "pines",    "Cameras", "The rigs, live."],
+  ["/admin/capture-lab",      "pines",    "Capture lab", "Which engine each camera runs."],
   ["/admin/swing-audit",      "pond",     "Swing audit", "Check what the detector heard."],
   ["/admin/showcase",         "meadow",   "Home videos", "What the front page shows."],
   ["/admin",                  "marsh",    "Dashboard", "Everything at a glance."],

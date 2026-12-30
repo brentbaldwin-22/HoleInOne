@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import AdminNav from "../components/AdminNav.jsx";
+import { Brand } from "../components/Brand.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -40,6 +41,7 @@ export default function AdminReviews() {
 
   return (
     <div className="wrap">
+      <Brand subtitle="Operator Console" />
       <AdminNav />
 
       <div className="card">

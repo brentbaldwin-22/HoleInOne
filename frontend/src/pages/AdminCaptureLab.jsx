@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 
+import AdminNav from "../components/AdminNav.jsx";
+import { Brand } from "../components/Brand.jsx";
 // A SEPARATE PAGE ON PURPOSE. Two capture engines now exist and the
 // second one has to earn its place across real weather on a real
 // course before anything is retired. Putting the comparison here keeps
@@ -104,6 +106,8 @@ export default function AdminCaptureLab() {
 
   return (
     <div className="container">
+      <Brand subtitle="Operator Console" />
+      <AdminNav />
       <div style={{ display: "flex", alignItems: "baseline", gap: 12,
                     flexWrap: "wrap" }}>
         <h2 style={{ marginBottom: 0 }}>Capture lab</h2>

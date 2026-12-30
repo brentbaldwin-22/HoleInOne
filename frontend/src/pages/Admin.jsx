@@ -139,22 +139,7 @@ export default function Admin() {
 
   return (
     <div className="wrap wide">
-      <div className="brand" style={{ justifyContent: "space-between", width: "100%" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          {/* Same lockup the public header wears, through the same
-              lookup — this used to hard-code /teevision-logo.png in a
-              60px box clipping a 100px image, which was a crop built
-              around the old banner's whitespace and would have cut the
-              top and bottom off the current mark. */}
-          <img
-            src={tv ? asset("tv/teevision-wordmark.png") : logoUrl(theme.direction)}
-            alt="TeeVision"
-            style={tv ? { width: 190, height: "auto", display: "block" }
-                      : { height: 62, width: "auto", display: "block" }}
-          />
-          <div className="tag">Operator Console</div>
-        </div>
-      </div>
+      <Brand subtitle="Operator Console" />
 
       <AdminNav />
 
