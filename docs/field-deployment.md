@@ -10,6 +10,15 @@ social sharing. This doc covers the **camera and infrastructure side**
 — what hardware to buy, how to mount it, and what software still
 needs to be built to feed the backend.
 
+**Camera hardware (current):** both ends run a **Hanwha IP camera (the
+XNV-6080R is the model the agent was tuned against) streaming H.264 over
+RTSP** to the Pi on the same rig. The Pi does no image capture itself: it
+stream-copies the camera's own video into a rolling segment ring. Earlier
+drafts of this doc planned a Pi HQ Camera on a CSI ribbon (and before that a
+GoPro); neither is in use. Sections below that still list HQ-camera parts or
+prices are marked as superseded. See `DEVELOPMENT.md` (Camera and Pi
+architecture) and `camera-triage.md`.
+
 Planning-level. The power sections below assume solar plus an Anker
 power station; for the **battery-only** build — 12V LiFePO4, DC-DC
 converter at the camera, step-by-step wiring — see
@@ -24,12 +33,12 @@ Each par-3 hole gets two camera positions:
 ```
 TEE                                                       GREEN
  ┌──────────────────────┐                  ┌──────────────────────┐
- │ Pi HQ Camera (wide)  │                  │ Pi HQ Camera + lens  │
- │   ↓ CSI ribbon       │                  │   ↓ CSI ribbon       │
+ │ Hanwha IP cam (wide) │                  │ Hanwha IP cam (tele) │
+ │   ↓ RTSP (H.264)     │                  │   ↓ RTSP (H.264)     │
  │ Raspberry Pi 5       │                  │ Raspberry Pi 5       │
- │   ↓ MediaPipe Pose   │                  │   ↓ continuous       │
- │   detects person     │                  │   5s circular buffer │
- │   on tee box         │                  │                      │
+ │   ↓ motion + audio   │                  │   ↓ continuous       │
+ │   triggers swing     │                  │   segment ring       │
+ │   on tee box         │                  │   (stream copy)      │
  └──────────┬───────────┘                  └──────────┬───────────┘
             │                                         │
             │ LTE / Wi-Fi                             │ LTE / Wi-Fi
@@ -43,19 +52,21 @@ TEE                                                       GREEN
         └────────────────────────────────────────────────────┘
 ```
 
-Both ends run the **same camera** — a Raspberry Pi HQ Camera on a CSI
-ribbon — differing only in lens (tee: wide, to cover the tee box + the
-start of ball flight; green: telephoto, sized to the green distance).
-This replaces the earlier GoPro-over-USB tee plan: the GoPro's
-USB-webcam mode needed re-activation on every bus re-enumeration,
-contended for USB power, and delivered only ~29 unique fps (dropping
-~1 frame/s), which showed up as recorded-clip stutter. A CSI sensor
-feeds OpenCV at a steady true rate and removes that whole class of
-failures, and running identical rigs at both ends halves the parts /
-knowledge you have to maintain.
+Both ends run the **same camera family**: a Hanwha IP camera sending
+H.264 over RTSP to its Pi, differing only in lens/zoom (tee: wide, to cover
+the tee box + the start of ball flight; green: telephoto, sized to the green
+distance). Because the Pi stream-copies the camera's own encoded video (no
+decode, no re-encode), it keeps the camera's full frame rate and clips are
+first-generation. The camera's sensor settings (shutter, focus, bitrate,
+frame rate) live in its own web UI / SUNAPI, not in the agent.
 
-Tee Pi runs vision detection. When a person enters the tee-box ROI
-for ≥2 s, it (a) starts persisting its camera recording with 5 s of
+*History:* the first tee plan was a GoPro over USB (re-activation on every bus
+re-enumeration, USB power contention, ~29 unique fps and recorded-clip
+stutter). A Pi HQ Camera on CSI was planned to replace it but the rigs went
+to IP cameras instead.
+
+Tee Pi runs detection (motion + audio triggers; the original design used
+MediaPipe Pose with a tee-box ROI). When a swing is detected, it (a) starts persisting its camera recording with 5 s of
 pre-roll, and (b) POSTs an event-trigger to the backend with a
 shared `session_id`. Backend forwards "start recording" to the
 paired green Pi, which commits its 5 s pre-roll buffer and keeps
@@ -70,9 +81,9 @@ composite — same path a Reprocess uses today.
 **Goal:** validate the architecture on one par 3 for a single
 tournament day. Find out:
 
-- Does MediaPipe Pose on the tee feed catch every real swing?
+- Do the tee motion + audio triggers catch every real swing?
 - What's the false-positive rate (groundskeeper triggers, cart traffic)?
-- Does the Pi HQ Camera + wide lens give acceptable tee-camera image
+- Does the tee camera's wide view give acceptable image
   quality — enough resolution on the ball as it shrinks downrange?
 - Is the green Pi's pre-roll + remote trigger reliable for catching the ball landing?
 - Does cellular signal hold at both ends?
@@ -82,18 +93,24 @@ tournament day. Find out:
 
 ### Bill of materials — single-hole MVP
 
+> **Superseded camera rows.** Camera, ribbon and lens lines below are the
+> original Pi HQ Camera plan. The rigs use Hanwha IP cameras; there is no
+> CSI ribbon. Replace those rows with the actual camera model, its PoE/12 V
+> supply, and the Ethernet run to the Pi. Prices for the Hanwha units are not
+> recorded here. The Pi, enclosure, mount, LTE and power rows still apply.
+
 | Component | Part | Price | Notes |
 |---|---|---|---|
 | **Tee end** | | | |
-| Camera | Pi HQ Camera + 6 mm wide lens | ~$100 | wide FOV: tee box + start of ball flight |
+| Camera | ~~Pi HQ Camera + 6 mm wide lens~~ → Hanwha IP camera | — | wide FOV: tee box + start of ball flight |
 | Compute | Raspberry Pi 5 8 GB + case + power supply + 64 GB microSD | ~$110 | |
-| Camera ribbon | 30 cm CSI ribbon cable | $5 | |
+| ~~Camera ribbon~~ | ~~30 cm CSI ribbon cable~~ (not used; Ethernet to the camera instead) | — | |
 | Enclosure | Pelican 1050 + cable glands | $50 | weatherproof |
 | Mount | Manfrotto Super Clamp + 2" ratchet strap | $30 | tree-mountable |
 | **Green end** | | | |
-| Camera | Pi HQ Camera + 16 mm telephoto lens | $80 | swap lens by mount distance |
+| Camera | ~~Pi HQ Camera + 16 mm telephoto lens~~ → Hanwha IP camera | — | zoom set by mount distance |
 | Compute | Raspberry Pi 5 8 GB + case + power supply + 64 GB microSD | ~$110 | |
-| Camera ribbon | 30 cm CSI ribbon cable | $5 | |
+| ~~Camera ribbon~~ | ~~30 cm CSI ribbon cable~~ (not used; Ethernet to the camera instead) | — | |
 | Enclosure | Pelican 1050 + cable glands | $50 | |
 | Mount | Manfrotto Super Clamp + 2" ratchet strap | $30 | |
 | **Shared** | | | |
@@ -101,11 +118,10 @@ tournament day. Find out:
 | Power (×2) | Anker 537 PowerHouse 200 Wh power station | $300 | swap daily |
 | **Total MVP** | | **~$980** | + $20/mo data |
 
-Both ends are now the same Pi HQ Camera body — only the lens differs
-(tee 6 mm wide, green 16 mm telephoto). Buy two camera bodies. The
-MVP is ~$90 more than the GoPro plan only because the GoPro was
-"already owned"; in exchange you drop the USB-webcam tooling and the
-stutter, and the two rigs become interchangeable spares.
+*(Superseded.)* Both ends were planned as the same Pi HQ Camera body with
+different lenses. With Hanwha cameras the same idea holds: identical bodies,
+one wide and one long, so the two rigs stay interchangeable spares. The
+total above does not reflect Hanwha pricing.
 
 ### Pre-deploy checklist
 
@@ -116,12 +132,13 @@ stutter, and the two rigs become interchangeable spares.
 - [ ] Tree trunks selected: tee within 25 yd of the tee markers,
       green within 30 yd of the apron, both with unobstructed sight
       line to the relevant action area
-- [ ] Lenses picked: **tee** gets a wide 6 mm (it sits close behind the
+- [ ] Framing picked (the lens table below is the superseded Pi HQ lens
+      plan; with the Hanwhas, set it with the camera's own zoom): **tee** gets a wide 6 mm (it sits close behind the
       tee and must see the box + the start of ball flight); **green**
       gets 16 mm if its mount is 15–30 m from the landing zone, 25 mm
       if 30–55 m (see lens distance table below)
 
-### Lens distance reference
+### Lens distance reference (superseded: Pi HQ lenses)
 
 | Mount distance from action | Pi HQ lens | Cost | Horizontal FOV |
 |---|---|---|---|
@@ -147,8 +164,8 @@ glass.
    enclosure ~20 yd off the green's apron, also tree-strapped. Both
    enclosures live ~3 ft off the ground (low enough that wind sway
    is minimal, high enough to see over walking golfers).
-4. **Cabling** — Pi HQ Camera to its Pi via CSI ribbon at **both**
-   ends (camera and Pi share an enclosure). Both Pis powered from
+4. **Cabling** — Hanwha camera to its Pi over Ethernet/RTSP at **both**
+   ends (check how the camera is powered, PoE or 12 V, before you go). Both Pis powered from
    their respective Anker 537 power stations sitting in the enclosure.
 5. **Tee-box ROI calibration** — Tee Pi capture agent has a config
    file for the tee-box rectangle in pixel coordinates. With the
@@ -183,11 +200,11 @@ cameras.
 | Component | Part | Price | Notes |
 |---|---|---|---|
 | **Tee end** | | | |
-| Camera | Pi HQ Camera + 6 mm wide lens | $75–100 | wide FOV for tee box + ball flight |
+| Camera | ~~Pi HQ Camera + 6 mm wide lens~~ → Hanwha IP camera (price not recorded) | — | wide FOV for tee box + ball flight |
 | Compute | Raspberry Pi 5 8 GB kit | $110 | |
 | Mount + enclosure | Strap mount + Pelican 1050 + glands | $80 | |
 | **Green end** | | | |
-| Camera | Pi HQ Camera + lens (per-mount, $25–60) | $75–110 | |
+| Camera | ~~Pi HQ Camera + lens~~ → Hanwha IP camera (price not recorded) | — | |
 | Compute | Raspberry Pi 5 8 GB kit | $110 | |
 | Mount + enclosure | Strap mount + Pelican 1050 + glands | $80 | |
 | **Per side (×2 — tee + green)** | | | |
@@ -196,9 +213,9 @@ cameras.
 | **Per hole total** | | **~$1,195–1,230** | + $20/mo data |
 | **4-hole course** | | **~$4,800** | + $80/mo data |
 
-Switching the tee from a $400 GoPro to a ~$100 Pi HQ Camera drops the
-per-hole cost by ~$300 (a ~$1,200 saving across a 4-hole course) and
-makes both ends identical rigs. The production tier still runs more
+*(Superseded.)* The savings estimate that was here assumed a ~$100 Pi HQ
+Camera in place of a $400 GoPro. It does not hold for the Hanwha cameras;
+re-cost the camera rows before using the per-hole and course totals. The production tier still runs more
 than the MVP mainly because of solar/battery instead of swappable
 power stations.
 
@@ -298,19 +315,21 @@ to feed it from cameras:
 A standalone Python service that runs on each Pi.
 
 **Tee agent responsibilities:**
-- Read frames from the Pi HQ Camera (CSI, via libcamera → V4L2) with
-  OpenCV in a dedicated capture thread (already a Pi 5 dependency).
-- MediaPipe Pose at 5 fps, ROI intersection check.
-- Maintain a 5 s circular buffer of full-res frames.
-- On trigger (person in ROI ≥2 s): POST event-trigger to backend
-  with `session_id = uuid4()`, start recording the camera feed at the
-  sensor's true fps, persist the pre-roll.
+*(Describes the original design. As built: ffmpeg stream-copies the camera's
+RTSP H.264 into a 1 s MPEGTS segment ring in `pi-agent/agent/copycap.py`,
+triggers are motion + audio, and a clip is cut from the ring with no
+re-encode. Pose/ROI detection is optional.)*
+- Read the camera's RTSP stream; keep a rolling segment ring on disk.
+- Detect a swing (motion + audio; originally MediaPipe Pose at 5 fps with a
+  tee-box ROI check).
+- On trigger: POST event-trigger to backend with `session_id = uuid4()`,
+  extract the span from the ring including pre-roll.
 - After 5 s of no person: stop recording, upload clip with same
   `session_id`, delete local file.
 - Retry on network errors with exponential backoff.
 
 **Green agent responsibilities:**
-- Continuously buffer 5 s of camera feed in RAM (no disk writes).
+- Continuously keep the segment ring (on disk, stream copy). Originally planned as a 5 s RAM buffer.
 - Listen for "start recording" from backend (long-poll endpoint).
 - On signal: commit buffer to disk, continue recording for 10–12 s,
   upload with the supplied `session_id`.
