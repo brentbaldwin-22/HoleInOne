@@ -607,17 +607,27 @@ def _ask(system: str, content: list, max_tokens: int = 1600,
          tool: dict | None = None, model: str | None = None) -> dict:
     """One vision call. Returns the filled tool input or {"error": ...}."""
     _TOOL_ = tool or _TOOL
-    try:
-        client = Anthropic(max_retries=MAX_RETRIES)
-        resp = client.messages.create(
-            model=model or MODEL, max_tokens=max_tokens, system=system,
-            tools=[_TOOL_],
-            tool_choice={"type": "tool", "name": _TOOL_["name"]},
-            messages=[{"role": "user", "content": content}],
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("swing_review: model call failed: %s", exc)
-        return {"error": f"model call failed: {exc}"}
+    forced = {"type": "tool", "name": _TOOL_["name"]}
+    resp = None
+    for choice, sys_ in ((forced, system), ({"type": "auto"}, system + (
+            "\n\nYou MUST answer by calling the " + _TOOL_["name"] + " tool, with every required field."))):
+        try:
+            client = Anthropic(max_retries=MAX_RETRIES)
+            resp = client.messages.create(
+                model=model or MODEL, max_tokens=max_tokens, system=sys_,
+                tools=[_TOOL_], tool_choice=choice,
+                messages=[{"role": "user", "content": content}],
+            )
+            break
+        except Exception as exc:  # noqa: BLE001
+            # Some newer models refuse a forced tool_choice. Ask again
+            # letting the model choose; the prompt tells it to use the tool.
+            if choice is forced and "tool_choice" in str(exc):
+                continue
+            log.warning("swing_review: model call failed: %s", exc)
+            return {"error": f"model call failed: {exc}"}
+    if resp is None:
+        return {"error": "model call failed"}
 
     for b in resp.content:
         if getattr(b, "type", "") == "tool_use" and b.name == _TOOL_["name"]:
@@ -977,6 +987,13 @@ def analyse_round(swings: list, course: str | None = None,
 # analyses untrustworthy. Version 1 (no field) could crop a bystander.
 READER_VERSION = 2
 
+
+def can_redo(review: dict | None) -> bool:
+    """A saved analysis that may be regenerated on request: made by the
+    old reader, or before stills were kept."""
+    r = review or {}
+    return bool(r.get("ok")) and ((r.get("reader") or 1) < READER_VERSION or not r.get("stills"))
+
 _SWING_SYSTEM = (
     _SYSTEM.replace(
         "Return your answer with the swing_review tool. 3-5 items in good, "
@@ -1247,4 +1264,5 @@ def compare_models(video_path: Path, hole, course, history, models: list) -> dic
                 cost = round((usage["in"] * pi + (usage.get("out") or 0) * po) / 1e6, 4)
         runs.append({"model": m, "seconds": secs, "usage": usage, "cost_usd": cost,
                      "cost_note": "assumed list prices", "analysis": out})
-    return {"ok": True, "runs": runs}
+    return {"ok": True, "runs": runs,
+            "_stills": [(lab, prep["frames"][i][0], prep["frames"][i][1]) for lab, i in prep["picks"]]}

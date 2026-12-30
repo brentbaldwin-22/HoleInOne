@@ -259,6 +259,7 @@ def _my_clip_rows(db: Session, user: User):
 
 @router.get("/me/swings")
 def my_swings(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..services import swing_review as swing_review_mod
     """Every swing of this golfer's, newest first, with its saved analysis
     (null until they ask for one)."""
     out = []
@@ -274,7 +275,7 @@ def my_swings(user: User = Depends(current_user), db: Session = Depends(get_db))
             "thumbnail_url": c.thumbnail_url,
             "can_analyse": bool(c.tee_clip_url or c.tracer_url or c.source_url),
             "analysis": review,
-            "redo": bool(review and (review.get("reader") or 1) < 2),
+            "redo": swing_review_mod.can_redo(review),
         })
     return out
 
@@ -352,7 +353,7 @@ def analyse_my_swing(clip_id: int, force: int = 0, user: User = Depends(current_
     # Saved analyses are kept. The one exception: ones made before the
     # reader could tell the golfer from a bystander, which may be of the
     # wrong person and can be redone on request.
-    stale = saved.get("ok") and saved.get("reader", 1) < swing_review.READER_VERSION
+    stale = swing_review.can_redo(saved)
     if saved.get("ok") and not (force and stale):
         return mine.swing_review
 
@@ -375,7 +376,10 @@ def compare_swing_models(clip_id: int, models: str = "", user: User = Depends(cu
 
     clip, course_name, path, history = _swing_inputs(db, user, clip_id)
     ms = [m.strip() for m in models.split(",") if m.strip()] or [swing_review.MODEL, "claude-sonnet-5-6"]
-    return swing_review.compare_models(path, clip.hole_number, course_name, history, ms[:3])
+    out = swing_review.compare_models(path, clip.hole_number, course_name, history, ms[:3])
+    if out.get("ok"):
+        out["stills"] = _save_stills(clip.id, out.pop("_stills", []))
+    return out
 
 
 @router.get("/me/rounds")

@@ -286,6 +286,7 @@ const TITLES = { good: "Working", costing: "Costing", improve: "Work on" };
 /* TEMPORARY: Opus vs Sonnet on the same frames and prompt. Admin only; delete when decided. */
 function ModelCompare({ swing }) {
   const [runs, setRuns] = useState(null);
+  const [stills, setStills] = useState([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   let key = null;
@@ -293,7 +294,10 @@ function ModelCompare({ swing }) {
   if (!key) return null;
   async function go() {
     setBusy(true); setErr(null);
-    try { setRuns((await api.compareSwingModels(swing.id, key)).runs); }
+    try {
+      const res = await api.compareSwingModels(swing.id, key);
+      setRuns(res.runs); setStills(res.stills || []);
+    }
     catch (e) {
       let m = String(e.message || e).replace(/^\d+:\s*/, "");
       try { m = JSON.parse(m).detail || m; } catch { /* plain */ }
@@ -309,6 +313,16 @@ function ModelCompare({ swing }) {
         </button>
       )}
       {err && <p className="err-text small">{err}</p>}
+      {runs && stills.length > 0 && (
+        <div className="sa-stills">
+          {stills.map((st) => (
+            <figure key={st.label}>
+              <img src={api.mediaUrl(st.url)} alt={`${st.label} position`} />
+              <figcaption><b>{st.label}</b></figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
       {runs && (
         <div className="sa-compare-grid">
           {runs.map((r) => (
@@ -344,6 +358,7 @@ function AnalysisWindow({ swing, onClose, onDone }) {
   const [err, setErr] = useState(null);
   const started = useRef(false);
   const old = a && (a.reader || 1) < 2;
+  const noStills = a && !old && !(a.stills && a.stills.length);
   function run(force) {
     started.current = true;
     setErr(null);
@@ -383,6 +398,13 @@ function AnalysisWindow({ swing, onClose, onDone }) {
                   finding you in the frame.{" "}
                   <button type="button" className="linklike" onClick={() => run(true)}>Analyze again</button>
                 </div>
+              )}
+              {noStills && (
+                <p className="small muted sa-first" style={{ marginBottom: 14 }}>
+                  This analysis was made before we added still frames.{" "}
+                  <button type="button" className="linklike" onClick={() => run(true)}>Analyze again</button>{" "}
+                  to include them.
+                </p>
               )}
               <AnalysisBody a={a} swing={swing} />
             </>
