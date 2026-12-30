@@ -1219,31 +1219,41 @@ def flagged_clips(db: Session = Depends(get_db)):
         .order_by(VideoClip.captured_at.desc())
         .all()
     )
+    # ONE QUERY FOR EVERYTHING THE LOOP NEEDS. This used to fetch the
+    # course, then the tee times, then each tee time's participants for
+    # EVERY flagged clip -- hundreds of round trips to the database, and
+    # the sign-in screen waited on all of them before showing the console.
+    from datetime import timedelta
+    from sqlalchemy.orm import selectinload
+    from ..models import TeeTime as _TT
+
+    course_ids = {c.course_id for c in clips if c.course_id}
+    courses_by_id = (
+        {co.id: co for co in db.query(Course).filter(Course.id.in_(course_ids)).all()}
+        if course_ids else {}
+    )
+    tts_by_course: dict[int, list] = {}
+    if course_ids:
+        for tt in (
+            db.query(_TT)
+            .options(selectinload(_TT.participants))
+            .filter(_TT.course_id.in_(course_ids))
+            .all()
+        ):
+            tts_by_course.setdefault(tt.course_id, []).append(tt)
+
     out = []
     for c in clips:
         # Surface selfies of candidate participants in this hole/window so
         # the reviewer can eyeball the right assignment.
         candidates = []
-        if c.course_id:
-            from datetime import timedelta
-
-            course = db.get(Course, c.course_id)
-            if course:
-                mph = course.minutes_per_hole or 14
-                lo = c.captured_at - timedelta(minutes=mph * 19)
-                hi = c.captured_at
-                from ..models import TeeTime as _TT
-
-                tts = (
-                    db.query(_TT)
-                    .filter(
-                        _TT.course_id == course.id,
-                        _TT.starts_at <= hi,
-                        _TT.starts_at >= lo,
-                    )
-                    .all()
-                )
-                for tt in tts:
+        course = courses_by_id.get(c.course_id) if c.course_id else None
+        if course:
+            mph = course.minutes_per_hole or 14
+            lo = c.captured_at - timedelta(minutes=mph * 19)
+            hi = c.captured_at
+            for tt in tts_by_course.get(course.id, []):
+                if tt.starts_at <= hi and tt.starts_at >= lo:
                     for p in tt.participants:
                         candidates.append(
                             {
