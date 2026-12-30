@@ -901,3 +901,24 @@ html[data-shell="admin"] .stat-grid { margin-bottom: 20px; }
 
 .linklike { background: none; border: 0; padding: 0; width: auto; min-height: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; letter-spacing: normal; text-transform: none; box-shadow: none; }
 .linklike:hover { background: none; color: var(--gold, #b8924a); }
+
+/* ---- Swing analysis window ------------------------------------------ */
+.pc-swing { display: flex; flex-direction: column; gap: 6px; }
+.pc-analyse { width: 100%; }
+.sa-overlay { position: fixed; inset: 0; z-index: 9000; background: rgba(10, 24, 16, 0.72); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.sa-window { background: #fbf8ef; color: #1c2b22; border-radius: 14px; width: min(760px, 100%); max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5); }
+.sa-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 22px; border-bottom: 1px solid #e4dcc6; }
+.sa-head h3 { margin: 0; }
+.sa-body { padding: 18px 22px 22px; overflow-y: auto; }
+.sa-block { margin-top: 14px; }
+.sa-block h4, .sa-trend h4 { margin: 0 0 5px; }
+.sa-block ul { margin: 0; padding-left: 20px; }
+.sa-block li { margin-bottom: 4px; }
+.sa-trend { background: #f2ecda; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+.sa-trend-row { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid #e4dcc6; }
+.sa-trend-row:first-of-type { border-top: 0; }
+.sa-chip { flex: 0 0 auto; min-width: 104px; text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 4px 8px; border-radius: 999px; }
+.sa-up { background: #cfe8d3; color: #1d5a2c; }
+.sa-down { background: #f3d2cc; color: #8a2a1c; }
+.sa-flat { background: #e4dcc6; color: #4d4630; }
+.sa-first { background: #f2ecda; border-radius: 8px; padding: 10px 12px; }

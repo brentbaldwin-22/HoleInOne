@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import useAuth from "../hooks/useAuth.js";
@@ -226,32 +227,140 @@ function Buddies() {
 }
 
 /* ----------------------------------------------------------- Swing analysis */
-function Swing({ user }) {
-  const [prof, err] = useLoad(() => api.publicProfile(user.id), [user.id]);
-  if (err) return <Fail msg={err} />;
-  if (!prof) return <Loading />;
+const DIR = { better: ["Better", "sa-up"], worse: ["Worse", "sa-down"], same: ["No clear change", "sa-flat"], new: ["Measured", "sa-flat"] };
+
+function AnalysisBody({ a, swing }) {
+  const list = (title, items) => items?.length ? (
+    <div className="sa-block"><h4>{title}</h4>
+      <ul>{items.map((x, i) => <li key={i}>{x}</li>)}</ul></div>
+  ) : null;
+  const trend = [...(a.measured || []), ...(a.vs_before || [])];
   return (
     <>
-      <div className="card">
-        <h3 style={{ marginBottom: 6 }}>Ball flight</h3>
-        <p className="small muted" style={{ marginTop: 0 }}>
-          Your best shots with the ball-flight line drawn on. Deeper swing
-          metrics are on the way.
-        </p>
-        {prof.highlights.length === 0 ? (
-          <p className="muted">Shots with a traced flight appear here after your first processed round.</p>
-        ) : (
+      <p className="small muted" style={{ margin: "0 0 12px" }}>
+        {swing.course} · Hole {swing.hole} · {fmtDateTime(swing.captured_at)}
+        {a.tempo?.ratio ? <> · Tempo {a.tempo.ratio}:1 (tour average is about 3:1)</> : null}
+      </p>
+      {a.compared_with > 0 && trend.length > 0 && (
+        <div className="sa-trend">
+          <h4>Compared with your earlier swings</h4>
+          {trend.map((t, i) => {
+            const [label, cls] = DIR[t.direction] || DIR.same;
+            return (
+              <div key={i} className="sa-trend-row">
+                <span className={`sa-chip ${cls}`}>{label}</span>
+                <div><b>{t.topic}</b><div className="small muted">{t.note}</div></div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {a.compared_with === 0 && (
+        <p className="small muted sa-first">This is your first analysed swing. Later ones will be compared against it.</p>
+      )}
+      {String(a.summary || "").split(/\n\n+/).map((p, i) => <p key={i} style={{ margin: i ? "9px 0 0" : 0 }}>{p}</p>)}
+      {list("What's working", a.good)}
+      {list("What's costing you", a.costing)}
+      {list("What to work on", a.improve)}
+      <p className="small muted" style={{ margin: "16px 0 0" }}>
+        Read from the tee camera behind you. Tempo and timing are measured from the video; the rest is
+        what a coach can see from that angle. Saved to this swing{a.compared_with ? `, written with ${a.compared_with} earlier swing${a.compared_with === 1 ? "" : "s"} in view` : ""}.
+      </p>
+    </>
+  );
+}
+
+function AnalysisWindow({ swing, onClose, onDone }) {
+  const [a, setA] = useState(swing.analysis);
+  const [err, setErr] = useState(null);
+  const started = useRef(false);
+  useEffect(() => {
+    if (a || started.current) return;
+    started.current = true;
+    api.analyseMySwing(swing.id)
+      .then((r) => { setA(r); onDone(swing.id, r); })
+      .catch((e) => {
+        let m = String(e.message || e).replace(/^\d+:\s*/, "");
+        try { m = JSON.parse(m).detail || m; } catch { /* plain text */ }
+        setErr(m);
+      });
+  }, [a, swing.id, onDone]);
+  useEffect(() => {
+    const k = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return createPortal(
+    <div className="sa-overlay" onClick={onClose}>
+      <div className="sa-window" role="dialog" aria-label="Swing analysis" onClick={(e) => e.stopPropagation()}>
+        <div className="sa-head">
+          <h3>Swing analysis</h3>
+          <button type="button" className="ghost small" style={{ width: "auto" }} onClick={onClose}>Close</button>
+        </div>
+        <div className="sa-body">
+          {a ? <AnalysisBody a={a} swing={swing} /> : err ? (
+            <p className="err-text">{err}</p>
+          ) : (
+            <>
+              <div className="shimmer" style={{ height: 18, marginBottom: 10 }} />
+              <div className="shimmer" style={{ height: 90, marginBottom: 10 }} />
+              <p className="small muted">Reading your swing frame by frame. This takes about half a minute, and it only runs once for each swing.</p>
+            </>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function Swing() {
+  const [swings, err] = useLoad(() => api.mySwings());
+  const [saved, setSaved] = useState({});
+  const [open, setOpen] = useState(null);
+  const onDone = useCallback((id, r) => setSaved((m) => ({ ...m, [id]: r })), []);
+  if (err) return <Fail msg={err} />;
+  if (!swings) return <Loading />;
+  if (!swings.length) {
+    return <div className="card muted">Your swings appear here after your first processed round, each with its own analysis.</div>;
+  }
+  const rows = swings.map((w) => ({ ...w, analysis: saved[w.id] || w.analysis }));
+  const days = [];
+  for (const w of rows) {
+    const key = `${w.course} · ${new Date(w.tee_time).toLocaleDateString()}`;
+    let g = days.find((d) => d.key === key);
+    if (!g) days.push((g = { key, items: [] }));
+    g.items.push(w);
+  }
+  const current = open && rows.find((w) => w.id === open);
+  return (
+    <>
+      <p className="small muted" style={{ marginTop: 0 }}>
+        Analyse any swing for a written read. Each analysis is saved with the swing, and later ones are
+        compared with your earlier ones, so you can see what is improving and what isn't.
+      </p>
+      {days.map((d) => (
+        <div className="card" key={d.key}>
+          <h3 style={{ marginBottom: 12 }}>{d.key}</h3>
           <div className="pc-grid">
-            {prof.highlights.map((h) => (
-              <button key={h.clip_id} type="button" className="pc-clip"
-                      onClick={() => playVideo(h.source_url, `${h.course} — Hole ${h.hole}`)}>
-                {h.thumbnail_url ? <img src={h.thumbnail_url} alt="" /> : <div style={{ aspectRatio: "16/9" }} />}
-                <span>{h.course} · Hole {h.hole}{h.distance_from_pin_feet != null ? ` · ${h.distance_from_pin_feet} ft` : ""}</span>
-              </button>
+            {d.items.map((w) => (
+              <div key={w.id} className="pc-swing">
+                <button type="button" className="pc-clip"
+                        onClick={() => w.video_url && playVideo(w.video_url, `${w.course} — Hole ${w.hole}`)}>
+                  {w.thumbnail_url ? <img src={w.thumbnail_url} alt="" /> : <div style={{ aspectRatio: "16/9" }} />}
+                  <span>Hole {w.hole}</span>
+                </button>
+                {w.can_analyse ? (
+                  <button type="button" className="pc-analyse" onClick={() => setOpen(w.id)}>
+                    {w.analysis ? "View analysis" : "Analyze swing"}
+                  </button>
+                ) : <div className="small muted" style={{ padding: "6px 2px" }}>No video to analyse</div>}
+              </div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      ))}
+      {current && <AnalysisWindow key={current.id} swing={current} onClose={() => setOpen(null)} onDone={onDone} />}
     </>
   );
 }

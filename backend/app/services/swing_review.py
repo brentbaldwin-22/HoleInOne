@@ -549,14 +549,16 @@ _TOOL = {
 }
 
 
-def _ask(system: str, content: list, max_tokens: int = 1600) -> dict:
+def _ask(system: str, content: list, max_tokens: int = 1600,
+         tool: dict | None = None) -> dict:
     """One vision call. Returns the filled tool input or {"error": ...}."""
+    _TOOL_ = tool or _TOOL
     try:
         client = Anthropic(max_retries=MAX_RETRIES)
         resp = client.messages.create(
             model=MODEL, max_tokens=max_tokens, system=system,
-            tools=[_TOOL],
-            tool_choice={"type": "tool", "name": _TOOL["name"]},
+            tools=[_TOOL_],
+            tool_choice={"type": "tool", "name": _TOOL_["name"]},
             messages=[{"role": "user", "content": content}],
         )
     except Exception as exc:  # noqa: BLE001
@@ -564,7 +566,7 @@ def _ask(system: str, content: list, max_tokens: int = 1600) -> dict:
         return {"error": f"model call failed: {exc}"}
 
     for b in resp.content:
-        if getattr(b, "type", "") == "tool_use" and b.name == _TOOL["name"]:
+        if getattr(b, "type", "") == "tool_use" and b.name == _TOOL_["name"]:
             data = b.input if isinstance(b.input, dict) else {}
             if data.get("summary"):
                 return data
@@ -897,3 +899,198 @@ def analyse_round(swings: list, course: str | None = None,
     return _shaped(data, tempo=tempo, per_hole=per_hole,
                    swings_used=len(reads), skipped=skipped,
                    compared_with=len(history or []))
+
+
+
+# ── ONE SWING, REMEMBERING THE LAST ONES ───────────────────────────
+#
+# The player console's Swing Analysis page. Each swing gets its own
+# stored analysis, and every analysis after the first is written with
+# the golfer's earlier swings in view, so it can say what got better,
+# what got worse and what did not move.
+#
+# THE COMPARISONS THAT CAN BE NUMBERS ARE NUMBERS. Tempo, finish and
+# swing-to-swing likeness are measured, so their change is computed here
+# and handed to the model as fact and returned to the page as fact. The
+# model is only allowed to call a visual thing (posture, head movement,
+# the finish picture) better or worse when it can see it in the frames,
+# and is told that "no clear change" is a complete, welcome answer.
+
+_SWING_SYSTEM = (
+    _SYSTEM.replace(
+        "Return your answer with the swing_review tool. 3-5 items in good, "
+        "1-3 in costing, 2-3 in improve. Each item one sentence. Address "
+        "the golfer as 'you'.",
+        "Return your answer with the swing_review tool. 3-5 items in good, "
+        "1-3 in costing, 2-3 in improve. Each item one sentence. Address "
+        "the golfer as 'you'.\n\n"
+        "HONESTY IS THE PRODUCT. This golfer wants a real read, not "
+        "reassurance. Do not praise things that are ordinary. Do not "
+        "soften a real fault into a vague suggestion. Do not pad to hit "
+        "the item counts: fewer true items beat more padded ones. One "
+        "swing is one swing, so say what this swing showed, and do not "
+        "diagnose their whole game from it.",
+    )
+)
+
+_SWING_HISTORY = (
+    "\n\nTHIS GOLFER HAS EARLIER ANALYSED SWINGS, listed in the message "
+    "with what they were told. Fill vs_before.\n"
+    "- Compare against those swings only. NEVER invent a trend. If you "
+    "cannot see a clear difference, direction is 'same' or you leave the "
+    "topic out.\n"
+    "- The MEASURED changes in the message are facts: a tempo ratio that "
+    "moved by less than 0.15, or a settle time by less than 0.15s, has "
+    "NOT meaningfully changed, so call it 'same'.\n"
+    "- A fault you named before that is still visible: say it is still "
+    "there ('same') or worse, and give a different way into fixing it, "
+    "not the same sentence again.\n"
+    "- A fault that is gone or clearly reduced: say so plainly, first.\n"
+    "- Calling something 'worse' is as welcome as 'better' when it is "
+    "true. Do not flatter."
+)
+
+_TOOL_SWING = {
+    "name": "swing_review",
+    "description": "Return the written analysis of one swing.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            **_TOOL["input_schema"]["properties"],
+            "vs_before": {
+                "type": "array",
+                "description": (
+                    "Only when earlier swings were supplied. 1-5 items, "
+                    "each one thing that is better, worse, the same or new "
+                    "compared with earlier swings. Empty if there is "
+                    "nothing honest to say."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "topic": {"type": "string",
+                                  "description": "Two to four words, e.g. 'Tempo' or 'Head movement'."},
+                        "direction": {"type": "string",
+                                      "enum": ["better", "worse", "same", "new"]},
+                        "note": {"type": "string",
+                                 "description": "One sentence saying what changed, or what did not."},
+                    },
+                    "required": ["topic", "direction", "note"],
+                },
+            },
+        },
+        "required": ["summary", "good", "costing", "improve"],
+    },
+}
+
+
+def _measured_vs_before(tempo: dict, finish: dict, shape, history: list) -> list:
+    """Changes that are arithmetic, not opinion. [{topic, now, before, direction, note}]."""
+    out = []
+    prior = [h for h in history if (h.get("tempo") or {}).get("ratio")]
+    if tempo.get("ratio") and prior:
+        before = sum(h["tempo"]["ratio"] for h in prior) / len(prior)
+        d = tempo["ratio"] - before
+        # 3:1 is the tour reference and amateurs run quicker, so moving
+        # toward 3 is the improvement; within 0.15 is noise at 30fps.
+        if abs(d) < 0.15:
+            direction = "same"
+        else:
+            direction = "better" if abs(tempo["ratio"] - 3.0) < abs(before - 3.0) else "worse"
+        out.append({"topic": "Tempo", "now": f"{tempo['ratio']}:1",
+                    "before": f"{round(before, 2)}:1", "direction": direction,
+                    "note": f"Backswing to downswing was {tempo['ratio']}:1, against an average of "
+                            f"{round(before, 2)}:1 on your earlier analysed swings (tour average is about 3:1)."})
+    sn = finish.get("settle_sec")
+    sb = [h["finish"]["settle_sec"] for h in history
+          if (h.get("finish") or {}).get("settle_sec") is not None]
+    if sn is not None and sb and not finish.get("cut_short"):
+        before = sum(sb) / len(sb)
+        d = sn - before
+        direction = "same" if abs(d) < 0.15 else ("better" if d < 0 else "worse")
+        out.append({"topic": "Time to settle after contact", "now": f"{sn}s",
+                    "before": f"{round(before, 2)}s", "direction": direction,
+                    "note": f"You were still after {sn}s, against about {round(before, 2)}s before."})
+    if shape is not None:
+        cors = []
+        for h in history:
+            hs = h.get("shape")
+            if hs and len(hs) == len(shape):
+                cors.append(float(np.dot(np.asarray(hs), shape)))
+        if cors:
+            m = round(sum(cors) / len(cors), 2)
+            out.append({"topic": "Likeness to your earlier swings", "now": f"{m}",
+                        "before": None, "direction": "new",
+                        "note": f"The motion of this swing matched your earlier ones at {m} "
+                                "(1.00 would be the identical swing; this is the shape of the motion, not the ball flight)."})
+    return out
+
+
+def analyse_swing(video_path: Path, hole: int | None = None,
+                  course: str | None = None, history: list | None = None) -> dict:
+    """Analysis of one swing, aware of the golfer's earlier analysed swings.
+
+    history: [{"when","course","hole","tempo","finish","shape","good",
+    "costing","improve"}], oldest first. Returns the _shaped() dict plus
+    `measured` (arithmetic comparisons) and `vs_before` (the model's),
+    and keeps `shape` and `finish` so this swing can be someone's history.
+    """
+    ok, why = available()
+    if not ok:
+        return {"ok": False, "error": why}
+    read = read_swing(video_path, N_FRAMES)
+    if "error" in read:
+        return {"ok": False, "error": read["error"]}
+    tempo, keys, frames = read["tempo"], read["keys_sec"], read["frames"]
+    finish, shape = read.get("finish") or {}, read.get("shape")
+    history = history or []
+
+    where = [x for x in (course, f"hole {hole}" if hole is not None else None) if x]
+    lines = [
+        f"{len(frames)} frames of one swing"
+        + (f" at {' · '.join(where)}" if where else "")
+        + f", {read['fps']:.0f}fps, down-the-line.",
+        "",
+        "MEASURED FROM THE VIDEO:",
+        f"- backswing {tempo['backswing_sec']}s, downswing {tempo['downswing_sec']}s, "
+        f"ratio {tempo['ratio']}:1",
+        f"- takeaway {keys['takeaway']}s, top {keys['top']}s, impact {keys['impact']}s",
+    ]
+    if finish.get("settle_sec") is not None:
+        lines.append(f"- settled {finish['settle_sec']}s after contact"
+                     + (" (clip ends here, so it may be longer)" if finish.get("cut_short") else ""))
+    measured = _measured_vs_before(tempo, finish, shape, history)
+    if history:
+        lines += ["", "EARLIER ANALYSED SWINGS BY THIS GOLFER (oldest first):"]
+        for h in history[-6:]:
+            t = h.get("tempo") or {}
+            head = " · ".join(str(x) for x in (h.get("when"), h.get("course"),
+                                              f"hole {h['hole']}" if h.get("hole") else None) if x)
+            lines.append(f"- {head or 'earlier swing'}: tempo {t.get('ratio', 'not measured')}:1")
+            for item in (h.get("costing") or [])[:2]:
+                lines.append(f"    named as costing them: {item}")
+            for item in (h.get("improve") or [])[:2]:
+                lines.append(f"    told to work on: {item}")
+        if measured:
+            lines += ["", "MEASURED CHANGES (facts, computed from the video):"]
+            lines += [f"- {m['topic']}: {m['note']} [{m['direction']}]" for m in measured]
+    content: list = [{"type": "text", "text": "\n".join(lines)}]
+    for t, jpeg in frames:
+        content.append({"type": "text", "text": f"{t:.2f}s:"})
+        content.append(_image_block(jpeg))
+
+    system = _SWING_SYSTEM + (_SWING_HISTORY if history else "")
+    data = _ask(system, content, max_tokens=2000, tool=_TOOL_SWING)
+    if "error" in data:
+        return {"ok": False, "error": data["error"]}
+    vs = []
+    for v in (data.get("vs_before") or [])[:5] if history else []:
+        if isinstance(v, dict) and v.get("note"):
+            d = v.get("direction") if v.get("direction") in ("better", "worse", "same", "new") else "same"
+            vs.append({"topic": str(v.get("topic") or "")[:60], "direction": d, "note": str(v["note"])})
+    return _shaped(
+        data, tempo=tempo, finish=finish,
+        shape=[round(float(x), 4) for x in shape] if shape is not None else None,
+        measured=measured, vs_before=vs, compared_with=len(history),
+        frames_used=len(frames),
+    )

@@ -244,6 +244,92 @@ def my_buddies(user: User = Depends(current_user), db: Session = Depends(get_db)
     return out
 
 
+def _my_clip_rows(db: Session, user: User):
+    return (
+        db.query(VideoClip, Participant, TeeTime, Course)
+        .join(Participant, VideoClip.participant_id == Participant.id)
+        .join(TeeTime, Participant.tee_time_id == TeeTime.id)
+        .join(Course, TeeTime.course_id == Course.id)
+        .filter(Participant.user_id == user.id)
+        .filter(VideoClip.processing_status == ClipProcessingStatus.assigned.value)
+        .order_by(VideoClip.captured_at.desc())
+        .all()
+    )
+
+
+@router.get("/me/swings")
+def my_swings(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Every swing of this golfer's, newest first, with its saved analysis
+    (null until they ask for one)."""
+    out = []
+    for c, _p, tt, course in _my_clip_rows(db, user):
+        review = c.swing_review if (c.swing_review or {}).get("ok") else None
+        out.append({
+            "id": c.id,
+            "hole": c.hole_number,
+            "captured_at": c.captured_at,
+            "tee_time": tt.starts_at,
+            "course": course.name,
+            "video_url": c.tracer_url or c.source_url,
+            "thumbnail_url": c.thumbnail_url,
+            "can_analyse": bool(c.tee_clip_url or c.tracer_url or c.source_url),
+            "analysis": review,
+        })
+    return out
+
+
+@router.post("/me/swings/{clip_id}/analysis")
+def analyse_my_swing(clip_id: int, user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
+    """Analyse one of the golfer's swings, and keep it.
+
+    Saved on the clip, so it is read back, never regenerated: one vision
+    call per swing, and the words a golfer was told stay the words they
+    were told. Written with their EARLIER analysed swings in view so it
+    can say what improved and what got worse.
+    """
+    from ..services import storage, swing_review
+    from .admin import CLIPS_DIR
+
+    rows = _my_clip_rows(db, user)
+    mine = next(((c, tt, course) for c, _p, tt, course in rows if c.id == clip_id), None)
+    if not mine:
+        raise HTTPException(404, "swing not found")
+    clip, tt, course = mine
+    if (clip.swing_review or {}).get("ok"):
+        return clip.swing_review
+
+    ok, why = swing_review.available()
+    if not ok:
+        raise HTTPException(503, "Swing analysis isn't available right now. Try again later.")
+    src_url = clip.tee_clip_url or clip.tracer_url or clip.source_url
+    if not src_url:
+        raise HTTPException(400, "This swing has no video to analyse.")
+    name = src_url.split("?")[0].rsplit("/", 1)[-1]
+    if not storage.ensure_local(CLIPS_DIR, name):
+        raise HTTPException(404, "The video file for this swing could not be found.")
+
+    history = []
+    for c, _p, t2, course2 in sorted(rows, key=lambda r: r[0].captured_at):
+        rv = c.swing_review
+        if c.id == clip.id or not (rv or {}).get("ok") or c.captured_at >= clip.captured_at:
+            continue
+        history.append({
+            "when": c.captured_at.strftime("%b %d"), "course": course2.name,
+            "hole": c.hole_number, "tempo": rv.get("tempo"), "finish": rv.get("finish"),
+            "shape": rv.get("shape"), "costing": rv.get("costing"), "improve": rv.get("improve"),
+        })
+
+    out = swing_review.analyse_swing(
+        CLIPS_DIR / name, hole=clip.hole_number, course=course.name, history=history,
+    )
+    if not out.get("ok"):
+        raise HTTPException(422, out.get("error") or "Couldn't read this swing.")
+    clip.swing_review = out
+    db.commit()
+    return out
+
+
 @router.get("/me/rounds")
 def my_rounds(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Each Participant row is one round. Returns oldest-first by tee time
