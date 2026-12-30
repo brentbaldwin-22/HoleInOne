@@ -922,3 +922,15 @@ html[data-shell="admin"] .stat-grid { margin-bottom: 20px; }
 .sa-down { background: #f3d2cc; color: #8a2a1c; }
 .sa-flat { background: #e4dcc6; color: #4d4630; }
 .sa-first { background: #f2ecda; border-radius: 8px; padding: 10px 12px; }
+.sa-wide { width: min(1100px, 100%); }
+.sa-stills { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 0 16px; }
+.sa-stills figure { margin: 0; }
+.sa-stills img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; background: #222; display: block; }
+.sa-stills figcaption { font-size: 12px; line-height: 1.35; margin-top: 4px; color: #4d4630; }
+.sa-stills figcaption b { text-transform: capitalize; }
+@media (max-width: 700px) { .sa-stills { grid-template-columns: repeat(2, 1fr); } }
+.sa-compare { background: #efe7cf; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+.sa-compare h4 { margin: 0 0 8px; }
+.sa-compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.sa-compare-col { background: #fbf8ef; border-radius: 8px; padding: 12px; font-size: 14px; }
+@media (max-width: 800px) { .sa-compare-grid { grid-template-columns: 1fr; } }

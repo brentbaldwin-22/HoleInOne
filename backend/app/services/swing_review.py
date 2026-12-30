@@ -604,13 +604,13 @@ _TOOL = {
 
 
 def _ask(system: str, content: list, max_tokens: int = 1600,
-         tool: dict | None = None) -> dict:
+         tool: dict | None = None, model: str | None = None) -> dict:
     """One vision call. Returns the filled tool input or {"error": ...}."""
     _TOOL_ = tool or _TOOL
     try:
         client = Anthropic(max_retries=MAX_RETRIES)
         resp = client.messages.create(
-            model=MODEL, max_tokens=max_tokens, system=system,
+            model=model or MODEL, max_tokens=max_tokens, system=system,
             tools=[_TOOL_],
             tool_choice={"type": "tool", "name": _TOOL_["name"]},
             messages=[{"role": "user", "content": content}],
@@ -621,8 +621,11 @@ def _ask(system: str, content: list, max_tokens: int = 1600,
 
     for b in resp.content:
         if getattr(b, "type", "") == "tool_use" and b.name == _TOOL_["name"]:
-            data = b.input if isinstance(b.input, dict) else {}
+            data = dict(b.input) if isinstance(b.input, dict) else {}
             if data.get("summary"):
+                u = getattr(resp, "usage", None)
+                data["_usage"] = {"in": getattr(u, "input_tokens", None),
+                                  "out": getattr(u, "output_tokens", None)}
                 return data
             break
 
@@ -1025,6 +1028,16 @@ _TOOL_SWING = {
                 ),
             },
             **_TOOL["input_schema"]["properties"],
+            "still_notes": {
+                "type": "object",
+                "description": (
+                    "One sentence each on what is visible in the four still "
+                    "frames named in the message. Say what you SEE in that "
+                    "frame (posture, arm position, head, balance), good or bad. "
+                    "Leave a key out if the frame is unclear."
+                ),
+                "properties": {k: {"type": "string"} for k in ("address", "top", "impact", "finish")},
+            },
             "vs_before": {
                 "type": "array",
                 "description": (
@@ -1094,24 +1107,35 @@ def _measured_vs_before(tempo: dict, finish: dict, shape, history: list) -> list
     return out
 
 
-def analyse_swing(video_path: Path, hole: int | None = None,
-                  course: str | None = None, history: list | None = None) -> dict:
-    """Analysis of one swing, aware of the golfer's earlier analysed swings.
+def _still_picks(frames: list, keys: dict) -> list:
+    """The four frames worth showing: address, top, impact, finish, as
+    (label, index into frames). Nearest sent frame to each landmark."""
+    times = [t for t, _ in frames]
+    want = [("address", max(0.0, keys["takeaway"] - 0.1)), ("top", keys["top"]),
+            ("impact", keys["impact"]), ("finish", times[-1])]
+    out, used = [], set()
+    for label, t in want:
+        i = min(range(len(times)), key=lambda j: abs(times[j] - t))
+        if i in used:
+            continue
+        used.add(i)
+        out.append((label, i))
+    return out
 
-    history: [{"when","course","hole","tempo","finish","shape","good",
-    "costing","improve"}], oldest first. Returns the _shaped() dict plus
-    `measured` (arithmetic comparisons) and `vs_before` (the model's),
-    and keeps `shape` and `finish` so this swing can be someone's history.
-    """
+
+def _prepare_swing(video_path: Path, hole, course, history) -> dict:
+    """Read the video and build the request, once, so the same frames and
+    prompt can go to more than one model."""
     ok, why = available()
     if not ok:
-        return {"ok": False, "error": why}
+        return {"error": why}
     read = read_swing(video_path, N_FRAMES)
     if "error" in read:
-        return {"ok": False, "error": read["error"]}
+        return {"error": read["error"]}
     tempo, keys, frames = read["tempo"], read["keys_sec"], read["frames"]
     finish, shape = read.get("finish") or {}, read.get("shape")
     history = history or []
+    picks = _still_picks(frames, keys)
 
     where = [x for x in (course, f"hole {hole}" if hole is not None else None) if x]
     lines = [
@@ -1127,6 +1151,8 @@ def analyse_swing(video_path: Path, hole: int | None = None,
     if finish.get("settle_sec") is not None:
         lines.append(f"- settled {finish['settle_sec']}s after contact"
                      + (" (clip ends here, so it may be longer)" if finish.get("cut_short") else ""))
+    lines += ["", "STILL FRAMES TO COMMENT ON in still_notes: "
+              + ", ".join(f"{lab} = the frame at {frames[i][0]:.2f}s" for lab, i in picks) + "."]
     measured = _measured_vs_before(tempo, finish, shape, history)
     if history:
         lines += ["", "EARLIER ANALYSED SWINGS BY THIS GOLFER (oldest first):"]
@@ -1146,23 +1172,79 @@ def analyse_swing(video_path: Path, hole: int | None = None,
     for t, jpeg in frames:
         content.append({"type": "text", "text": f"{t:.2f}s:"})
         content.append(_image_block(jpeg))
+    return {
+        "system": _SWING_SYSTEM + (_SWING_HISTORY if history else ""),
+        "content": content, "tempo": tempo, "finish": finish, "shape": shape,
+        "measured": measured, "history": history, "frames": frames, "picks": picks,
+    }
 
-    system = _SWING_SYSTEM + (_SWING_HISTORY if history else "")
-    data = _ask(system, content, max_tokens=2000, tool=_TOOL_SWING)
+
+def _finish_swing(data: dict, prep: dict) -> dict:
+    """Model reply -> the stored/returned analysis dict."""
     if "error" in data:
         return {"ok": False, "error": data["error"]}
     if data.get("swing_visible") is False:
         # Not saved, not shown as an analysis: a read of the wrong
         # person is worse than none.
         return {"ok": False, "error": "We couldn't find your swing in this clip, so there's nothing honest to say about it."}
+    history, shape = prep["history"], prep["shape"]
     vs = []
     for v in (data.get("vs_before") or [])[:5] if history else []:
         if isinstance(v, dict) and v.get("note"):
             d = v.get("direction") if v.get("direction") in ("better", "worse", "same", "new") else "same"
             vs.append({"topic": str(v.get("topic") or "")[:60], "direction": d, "note": str(v["note"])})
+    notes = data.get("still_notes") if isinstance(data.get("still_notes"), dict) else {}
     return _shaped(
-        data, tempo=tempo, finish=finish,
+        data, tempo=prep["tempo"], finish=prep["finish"],
         shape=[round(float(x), 4) for x in shape] if shape is not None else None,
-        measured=measured, vs_before=vs, compared_with=len(history),
-        frames_used=len(frames), reader=READER_VERSION,
+        measured=prep["measured"], vs_before=vs, compared_with=len(history),
+        frames_used=len(prep["frames"]), reader=READER_VERSION,
+        still_notes={k: str(v) for k, v in notes.items() if k in ("address", "top", "impact", "finish") and v},
     )
+
+
+def analyse_swing(video_path: Path, hole: int | None = None,
+                  course: str | None = None, history: list | None = None) -> dict:
+    """Analysis of one swing, aware of the golfer's earlier analysed swings.
+
+    Returns the _shaped() dict plus `measured`, `vs_before`, `still_notes`,
+    and `_stills` ([(label, t, jpeg)] for the caller to save and then
+    drop). `shape`/`finish` are kept so this swing can be someone's history.
+    """
+    prep = _prepare_swing(video_path, hole, course, history)
+    if "error" in prep:
+        return {"ok": False, "error": prep["error"]}
+    out = _finish_swing(_ask(prep["system"], prep["content"], max_tokens=2200,
+                             tool=_TOOL_SWING), prep)
+    if out.get("ok"):
+        out["_stills"] = [(lab, prep["frames"][i][0], prep["frames"][i][1]) for lab, i in prep["picks"]]
+    return out
+
+
+# TEMPORARY, for choosing a model. Assumed list prices per million tokens
+# (input, output); the real bill is in the Anthropic console.
+_PRICES = {"opus": (5.0, 25.0), "sonnet": (3.0, 15.0), "haiku": (1.0, 5.0)}
+
+
+def compare_models(video_path: Path, hole, course, history, models: list) -> dict:
+    """Same frames, same prompt, each model in turn. Nothing is saved."""
+    import time
+    prep = _prepare_swing(video_path, hole, course, history)
+    if "error" in prep:
+        return {"ok": False, "error": prep["error"]}
+    runs = []
+    for m in models:
+        t0 = time.time()
+        data = _ask(prep["system"], prep["content"], max_tokens=2200, tool=_TOOL_SWING, model=m)
+        secs = round(time.time() - t0, 1)
+        usage = data.pop("_usage", None) if isinstance(data, dict) else None
+        out = _finish_swing(data, prep)
+        cost = None
+        if usage and usage.get("in") is not None:
+            fam = next((k for k in _PRICES if k in m), None)
+            if fam:
+                pi, po = _PRICES[fam]
+                cost = round((usage["in"] * pi + (usage.get("out") or 0) * po) / 1e6, 4)
+        runs.append({"model": m, "seconds": secs, "usage": usage, "cost_usd": cost,
+                     "cost_note": "assumed list prices", "analysis": out})
+    return {"ok": True, "runs": runs}

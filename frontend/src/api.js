@@ -327,6 +327,11 @@ export const api = {
   mySwings: () => request(`/api/auth/me/swings`),
   analyseMySwing: (clipId, force = false) =>
     request(`/api/auth/me/swings/${clipId}/analysis${force ? "?force=1" : ""}`, { method: "POST", timeoutMs: 240000 }),
+  // TEMPORARY: one swing through several models, admin only.
+  compareSwingModels: (clipId, adminPassword) =>
+    request(`/api/auth/me/swings/${clipId}/compare-models`, {
+      method: "POST", adminPassword, timeoutMs: 400000,
+    }),
   myBuddies: () => request(`/api/auth/me/buddies`),
   myRoundClips: (participantId) =>
     request(`/api/auth/me/rounds/${participantId}/clips`),

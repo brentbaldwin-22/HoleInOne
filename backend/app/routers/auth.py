@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db
-from ..deps import current_user
+from ..deps import current_user, require_admin
 from ..models import (
     ClipProcessingStatus,
     Course,
@@ -279,33 +279,18 @@ def my_swings(user: User = Depends(current_user), db: Session = Depends(get_db))
     return out
 
 
-@router.post("/me/swings/{clip_id}/analysis")
-def analyse_my_swing(clip_id: int, force: int = 0, user: User = Depends(current_user),
-                     db: Session = Depends(get_db)):
-    """Analyse one of the golfer's swings, and keep it.
-
-    Saved on the clip, so it is read back, never regenerated: one vision
-    call per swing, and the words a golfer was told stay the words they
-    were told. Written with their EARLIER analysed swings in view so it
-    can say what improved and what got worse.
-    """
+def _swing_inputs(db: Session, user: User, clip_id: int):
+    """(clip, course name, local video path, history) for one of this
+    golfer's swings, or an HTTPException saying why not."""
     from ..services import storage, swing_review
     from .admin import CLIPS_DIR
 
     rows = _my_clip_rows(db, user)
-    mine = next(((c, tt, course) for c, _p, tt, course in rows if c.id == clip_id), None)
+    mine = next(((c, course) for c, _p, _tt, course in rows if c.id == clip_id), None)
     if not mine:
         raise HTTPException(404, "swing not found")
-    clip, tt, course = mine
-    saved = clip.swing_review or {}
-    # Saved analyses are kept. The one exception: ones made before the
-    # reader could tell the golfer from a bystander, which may be of the
-    # wrong person and can be redone on request.
-    stale = saved.get("ok") and saved.get("reader", 1) < swing_review.READER_VERSION
-    if saved.get("ok") and not (force and stale):
-        return clip.swing_review
-
-    ok, why = swing_review.available()
+    clip, course = mine
+    ok, _why = swing_review.available()
     if not ok:
         raise HTTPException(503, "Swing analysis isn't available right now. Try again later.")
     src_url = clip.tee_clip_url or clip.tracer_url or clip.source_url
@@ -316,7 +301,7 @@ def analyse_my_swing(clip_id: int, force: int = 0, user: User = Depends(current_
         raise HTTPException(404, "The video file for this swing could not be found.")
 
     history = []
-    for c, _p, t2, course2 in sorted(rows, key=lambda r: r[0].captured_at):
+    for c, _p, _t2, course2 in sorted(rows, key=lambda r: r[0].captured_at):
         rv = c.swing_review
         if (c.id == clip.id or not (rv or {}).get("ok")
                 or (rv.get("reader") or 1) < swing_review.READER_VERSION
@@ -327,15 +312,70 @@ def analyse_my_swing(clip_id: int, force: int = 0, user: User = Depends(current_
             "hole": c.hole_number, "tempo": rv.get("tempo"), "finish": rv.get("finish"),
             "shape": rv.get("shape"), "costing": rv.get("costing"), "improve": rv.get("improve"),
         })
+    return clip, course.name, CLIPS_DIR / name, history
 
-    out = swing_review.analyse_swing(
-        CLIPS_DIR / name, hole=clip.hole_number, course=course.name, history=history,
-    )
+
+def _save_stills(clip_id: int, stills: list) -> list:
+    """Write the key frames beside the clips (and to the bucket) and
+    return [{label, t, url}] for the analysis to carry."""
+    import time as _time
+    from ..services import storage
+    from .admin import CLIPS_DIR
+
+    stamp = int(_time.time())
+    out = []
+    for label, t, jpeg in stills:
+        name = f"swingstill-{clip_id}-{stamp}-{label}.jpg"
+        path = CLIPS_DIR / name
+        path.write_bytes(jpeg)
+        storage.upload(name, path)
+        out.append({"label": label, "t": round(float(t), 2), "url": f"/uploads/clips/{name}"})
+    return out
+
+
+@router.post("/me/swings/{clip_id}/analysis")
+def analyse_my_swing(clip_id: int, force: int = 0, user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
+    """Analyse one of the golfer's swings, and keep it.
+
+    Saved on the clip, so it is read back, never regenerated: one vision
+    call per swing, and the words a golfer was told stay the words they
+    were told. Written with their EARLIER analysed swings in view so it
+    can say what improved and what got worse.
+    """
+    from ..services import swing_review
+
+    mine = next((c for c, *_ in _my_clip_rows(db, user) if c.id == clip_id), None)
+    if not mine:
+        raise HTTPException(404, "swing not found")
+    saved = mine.swing_review or {}
+    # Saved analyses are kept. The one exception: ones made before the
+    # reader could tell the golfer from a bystander, which may be of the
+    # wrong person and can be redone on request.
+    stale = saved.get("ok") and saved.get("reader", 1) < swing_review.READER_VERSION
+    if saved.get("ok") and not (force and stale):
+        return mine.swing_review
+
+    clip, course_name, path, history = _swing_inputs(db, user, clip_id)
+    out = swing_review.analyse_swing(path, hole=clip.hole_number, course=course_name, history=history)
     if not out.get("ok"):
         raise HTTPException(422, out.get("error") or "Couldn't read this swing.")
+    out["stills"] = _save_stills(clip.id, out.pop("_stills", []))
     clip.swing_review = out
     db.commit()
     return out
+
+
+@router.post("/me/swings/{clip_id}/compare-models")
+def compare_swing_models(clip_id: int, models: str = "", user: User = Depends(current_user),
+                         _admin: None = Depends(require_admin), db: Session = Depends(get_db)):
+    """TEMPORARY: run one swing through several models for comparison.
+    Admin-only (costs money), and nothing is saved."""
+    from ..services import swing_review
+
+    clip, course_name, path, history = _swing_inputs(db, user, clip_id)
+    ms = [m.strip() for m in models.split(",") if m.strip()] or [swing_review.MODEL, "claude-sonnet-5-6"]
+    return swing_review.compare_models(path, clip.hole_number, course_name, history, ms[:3])
 
 
 @router.get("/me/rounds")

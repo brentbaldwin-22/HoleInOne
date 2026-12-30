@@ -258,6 +258,16 @@ function AnalysisBody({ a, swing }) {
       {a.compared_with === 0 && (
         <p className="small muted sa-first">This is your first analysed swing. Later ones will be compared against it.</p>
       )}
+      {a.stills?.length > 0 && (
+        <div className="sa-stills">
+          {a.stills.map((st) => (
+            <figure key={st.label}>
+              <img src={api.mediaUrl(st.url)} alt={`${st.label} position`} loading="lazy" />
+              <figcaption><b>{st.label}</b>{a.still_notes?.[st.label] ? ` — ${a.still_notes[st.label]}` : ""}</figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
       {String(a.summary || "").split(/\n\n+/).map((p, i) => <p key={i} style={{ margin: i ? "9px 0 0" : 0 }}>{p}</p>)}
       {list("What's working", a.good)}
       {list("What's costing you", a.costing)}
@@ -267,6 +277,65 @@ function AnalysisBody({ a, swing }) {
         what a coach can see from that angle. Saved to this swing{a.compared_with ? `, written with ${a.compared_with} earlier swing${a.compared_with === 1 ? "" : "s"} in view` : ""}.
       </p>
     </>
+  );
+}
+
+const ADMIN_KEY = "golfreelz.adminPassword";
+const TITLES = { good: "Working", costing: "Costing", improve: "Work on" };
+
+/* TEMPORARY: Opus vs Sonnet on the same frames and prompt. Admin only; delete when decided. */
+function ModelCompare({ swing }) {
+  const [runs, setRuns] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  let key = null;
+  try { key = localStorage.getItem(ADMIN_KEY); } catch { /* no storage */ }
+  if (!key) return null;
+  async function go() {
+    setBusy(true); setErr(null);
+    try { setRuns((await api.compareSwingModels(swing.id, key)).runs); }
+    catch (e) {
+      let m = String(e.message || e).replace(/^\d+:\s*/, "");
+      try { m = JSON.parse(m).detail || m; } catch { /* plain */ }
+      setErr(m);
+    } finally { setBusy(false); }
+  }
+  return (
+    <div className="sa-compare">
+      <h4>Model comparison <span className="small muted">(temporary, admin only, not saved)</span></h4>
+      {!runs && (
+        <button type="button" className="small" style={{ width: "auto" }} onClick={go} disabled={busy}>
+          {busy ? "Running both models… about a minute" : "Compare Opus vs Sonnet on this swing"}
+        </button>
+      )}
+      {err && <p className="err-text small">{err}</p>}
+      {runs && (
+        <div className="sa-compare-grid">
+          {runs.map((r) => (
+            <div key={r.model} className="sa-compare-col">
+              <h4>{r.model}</h4>
+              <p className="small muted" style={{ margin: "0 0 8px" }}>
+                {r.seconds}s · {r.usage ? `${r.usage.in} in / ${r.usage.out} out tokens` : "tokens n/a"}
+                {r.cost_usd != null ? ` · ≈ $${r.cost_usd.toFixed(3)} (assumed list prices)` : ""}
+              </p>
+              {r.analysis?.ok ? (
+                <>
+                  {String(r.analysis.summary || "").split(/\n\n+/).map((p, i) => <p key={i} style={{ margin: i ? "8px 0 0" : 0 }}>{p}</p>)}
+                  {["good", "costing", "improve"].map((k) => (r.analysis[k]?.length ? (
+                    <div className="sa-block" key={k}><h4>{TITLES[k]}</h4>
+                      <ul>{r.analysis[k].map((x, i) => <li key={i}>{x}</li>)}</ul></div>
+                  ) : null))}
+                  {r.analysis.still_notes && Object.keys(r.analysis.still_notes).length > 0 && (
+                    <div className="sa-block"><h4>Stills</h4>
+                      <ul>{Object.entries(r.analysis.still_notes).map(([k, v]) => <li key={k}><b>{k}:</b> {v}</li>)}</ul></div>
+                  )}
+                </>
+              ) : <p className="err-text small">{r.analysis?.error || "No result"}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -299,12 +368,13 @@ function AnalysisWindow({ swing, onClose, onDone }) {
   }, [onClose]);
   return createPortal(
     <div className="sa-overlay" onClick={onClose}>
-      <div className="sa-window" role="dialog" aria-label="Swing analysis" onClick={(e) => e.stopPropagation()}>
+      <div className="sa-window sa-wide" role="dialog" aria-label="Swing analysis" onClick={(e) => e.stopPropagation()}>
         <div className="sa-head">
           <h3>Swing analysis</h3>
           <button type="button" className="ghost small" style={{ width: "auto" }} onClick={onClose}>Close</button>
         </div>
         <div className="sa-body">
+          <ModelCompare swing={swing} />
           {a ? (
             <>
               {old && (
