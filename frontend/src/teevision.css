@@ -780,3 +780,77 @@ html[data-shell="admin"] .tv-sidebar { padding-top: 24px; }
   html[data-shell="admin"] .tv-sidebar a.tv-sidebar-logo { display: none; }
   html[data-shell="admin"] .tv-sidebar { border-radius: 10px; margin-bottom: 16px; }
 }
+
+/* ======================================================================
+   SIGN-IN: photograph left, form right (golfer log-in + admin console)
+   ====================================================================== */
+.tv-auth {
+  display: grid; grid-template-columns: 55fr 45fr; min-height: 100vh;
+  background: #f8f4ea;
+}
+.tv-auth-photo {
+  position: relative;
+  background-color: #14301f;
+  background-image:
+    linear-gradient(180deg, rgba(11, 39, 27, 0.7) 0%, rgba(11, 39, 27, 0) 32%),
+    var(--auth-img);
+  background-size: cover; background-position: center;
+}
+.tv-auth-photo a { position: absolute; top: 40px; left: 48px; width: 280px; }
+.tv-auth-photo img { width: 100%; height: auto; display: block; }
+.tv-auth-panel { display: flex; align-items: center; justify-content: center; padding: 40px 6%; }
+.tv-auth-form { width: 100%; max-width: 560px; }
+.tv-auth-eyebrow {
+  margin: 0 0 14px; text-align: center; color: #b8935a;
+  font-size: 15px; font-weight: 600; letter-spacing: 0.3em; text-transform: uppercase;
+}
+.tv-auth-eyebrow::after {
+  content: ""; display: block; width: 86px; height: 2px; background: #c4a570; margin: 22px auto 0;
+}
+.tv-auth-form h1 {
+  margin: 30px 0 10px; text-align: center; color: #183a29;
+  font-size: clamp(2.4rem, 4vw, 3.6rem); line-height: 1.05; letter-spacing: -0.03em;
+}
+.tv-auth-sub {
+  margin: 0 0 38px; text-align: center; color: #183a29;
+  font-family: var(--serif, Georgia, serif); font-style: italic; font-size: 1.3rem;
+}
+.tv-auth-field { display: block; margin-bottom: 24px; }
+.tv-auth-field > span {
+  display: block; margin-bottom: 10px; color: #183a29;
+  font-size: 15px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;
+}
+.tv-auth-input { position: relative; }
+.tv-auth-input input {
+  width: 100%; height: 60px; padding: 0 56px 0 24px;
+  border: 1px solid #d9cfb4; border-radius: 6px; background: #fbf8ef;
+  font-size: 19px; color: #183a29;
+}
+.tv-auth-input input:focus { outline: 2px solid #183a29; outline-offset: 1px; }
+.tv-auth-eye {
+  position: absolute; right: 8px; top: 8px; width: 44px; height: 44px;
+  display: grid; place-items: center; border: 0; background: none; color: #183a29; cursor: pointer;
+}
+.tv-auth-eye:hover { background: rgba(24, 58, 41, 0.08); color: #183a29; }
+.tv-auth-btn {
+  width: 100%; height: 66px; margin-top: 12px;
+  border: 1px solid #c4a570; border-radius: 6px;
+  background: #123524; color: #fff; font-size: 21px; font-weight: 500;
+  letter-spacing: 0; text-transform: none; cursor: pointer;
+}
+.tv-auth-btn:hover:not(:disabled) { background: #1a4631; color: #fff; }
+.tv-auth-btn:disabled { opacity: 0.55; cursor: default; }
+.tv-auth-alt { margin: 28px 0 0; text-align: center; font-size: 1.1rem; color: #183a29; }
+.tv-auth-alt a {
+  color: #183a29; text-decoration: none; border-bottom: 2px solid #c4a570; padding-bottom: 2px;
+}
+.tv-auth-form .err-text { margin: 4px 0 0; text-align: center; font-size: 1rem; }
+
+@media (max-width: 860px) {
+  .tv-auth { grid-template-columns: 1fr; grid-template-rows: 200px auto; min-height: 100vh; }
+  .tv-auth-photo { background-image: linear-gradient(180deg, rgba(11,39,27,.7), rgba(11,39,27,0) 60%), var(--auth-img-sm); }
+  .tv-auth-photo a { top: 22px; left: 24px; width: 180px; }
+  .tv-auth-panel { padding: 32px 22px 48px; align-items: flex-start; }
+  .tv-auth-input input { height: 54px; font-size: 17px; }
+  .tv-auth-btn { height: 58px; font-size: 18px; }
+}

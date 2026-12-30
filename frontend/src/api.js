@@ -432,6 +432,10 @@ export const api = {
     request(`/api/admin/identify/clips/${clipId}/still`, {
       method: "POST", adminPassword: key,
     }),
+  adminSignIn: (key, username) =>
+    request(`/api/admin/signin`, {
+      method: "POST", adminPassword: key, body: { username },
+    }),
   identifyPair: (key, clipId, participantId) =>
     request(
       `/api/admin/identify/clips/${clipId}/pair?participant_id=${participantId}`,

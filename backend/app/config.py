@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./teevision.db"
     app_base_url: str = _default_app_base_url()
     admin_password: str = "Baldy123"
+    # Asked for at the admin sign-in screen, alongside the password.
+    admin_username: str = "Admin"
     # Overrides where the thank-you email sends golfers to review us.
     # EMPTY IS THE NORMAL CASE: we host our own review page at
     # /review/<gallery_token>, which knows who the golfer is and files the

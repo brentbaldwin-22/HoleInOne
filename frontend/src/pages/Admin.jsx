@@ -7,6 +7,7 @@ import { logoUrl } from "../theme.js";
 import useTeevision, { asset } from "../design.js";
 import { fmtDateTime } from "../time.js";
 import AdminNav from "../components/AdminNav.jsx";
+import AuthSplit, { AuthField } from "../components/AuthSplit.jsx";
 
 const ADMIN_PW_STORAGE = "golfreelz.adminPassword";
 const LEGACY_ADMIN_PW_STORAGE = "parone.adminPassword";
@@ -47,6 +48,22 @@ export default function Admin() {
   const [flagged, setFlagged] = useState([]);
   const [error, setError] = useState(null);
   const [toast, setToast] = useState(null);
+
+  const [username, setUsername] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
+  // The sign-in screen checks the username too; a returning visitor with a
+  // stored password goes straight through load() as before.
+  async function signIn() {
+    setSigningIn(true); setError(null);
+    try {
+      await api.adminSignIn(adminPassword, username);
+      await load(adminPassword);
+    } catch (e) {
+      setError(String(e?.message || e));
+    } finally {
+      setSigningIn(false);
+    }
+  }
 
   async function load(key = adminPassword) {
     try {
@@ -96,26 +113,21 @@ export default function Admin() {
 
   if (!authed) {
     return (
-      <div className="wrap">
-        <Brand subtitle="Operator Console" />
-        <div className="card" style={{ maxWidth: 420, margin: "40px auto 0" }}>
-          <h2 style={{ marginBottom: 4 }}>Sign in</h2>
-          <p className="small muted" style={{ marginBottom: 18 }}>Admin password required.</p>
-          <div className="field">
-            <label>Password</label>
-            <input
-              type="password"
-              value={adminPassword}
-              onChange={(e) => setAdminPassword(e.target.value)}
-              placeholder="Enter admin password"
-              onKeyDown={(e) => e.key === "Enter" && load(adminPassword)}
-              autoFocus
-            />
-          </div>
-          {error && <p className="err-text small">{error}</p>}
-          <button onClick={() => load(adminPassword)}>Sign in</button>
-        </div>
-      </div>
+      <AuthSplit image="marsh" eyebrow="Operator console" title="Admin sign in"
+                 subtitle="Authorized TeeVision personnel only."
+                 error={error ? "That username and password didn't match." : null}
+                 onSubmit={(e) => { e.preventDefault(); signIn(); }}
+                 footer={<p className="tv-auth-alt"><Link to="/">← Back to TeeVision</Link></p>}>
+        <AuthField label="Username" value={username}
+                   onChange={(e) => setUsername(e.target.value)}
+                   placeholder="Enter username" autoComplete="username" autoFocus />
+        <AuthField label="Password" type="password" value={adminPassword}
+                   onChange={(e) => setAdminPassword(e.target.value)}
+                   placeholder="Enter password" autoComplete="current-password" />
+        <button className="tv-auth-btn" disabled={signingIn || !username || !adminPassword}>
+          {signingIn ? "Signing in…" : "Sign in to admin console"}
+        </button>
+      </AuthSplit>
     );
   }
 

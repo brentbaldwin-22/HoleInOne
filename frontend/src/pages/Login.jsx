@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api.js";
-import { Brand } from "../components/Brand.jsx";
+import AuthSplit, { AuthField } from "../components/AuthSplit.jsx";
 import useAuth from "../hooks/useAuth.js";
 
 export default function Login() {
@@ -30,41 +30,23 @@ export default function Login() {
   }
 
   return (
-    <div className="wrap">
-      <Brand hideAccount />
-      <form className="card" onSubmit={submit} style={{ maxWidth: 420, margin: "20px auto 0" }}>
-        <h2 style={{ marginBottom: 4 }}>Log in</h2>
-        <p className="small muted" style={{ marginBottom: 16 }}>
-          Welcome back. New here?{" "}
-          <Link to="/signup">Create an account</Link>.
-        </p>
-
-        <div className="field">
-          <label>Email</label>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete="email"
-            autoFocus
-          />
-        </div>
-        <div className="field">
-          <label>Password</label>
-          <input
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-          />
-        </div>
-        {error && <p className="err-text small">{error}</p>}
-        <button disabled={submitting || !email || !password}>
-          {submitting ? "Signing in…" : "Log in"}
-        </button>
-      </form>
-    </div>
+    <AuthSplit image="pond" eyebrow="Welcome back" title="Log in"
+               subtitle="See your rounds and relive every shot."
+               onSubmit={submit} error={error}
+               footer={(
+                 <p className="tv-auth-alt">
+                   New here? <Link to="/signup">Create an account</Link>
+                 </p>
+               )}>
+      <AuthField label="Email" type="email" required value={email}
+                 onChange={(e) => setEmail(e.target.value)}
+                 placeholder="Enter your email" autoComplete="email" autoFocus />
+      <AuthField label="Password" type="password" required value={password}
+                 onChange={(e) => setPassword(e.target.value)}
+                 placeholder="Enter your password" autoComplete="current-password" />
+      <button className="tv-auth-btn" disabled={submitting || !email || !password}>
+        {submitting ? "Signing in…" : "Log in"}
+      </button>
+    </AuthSplit>
   );
 }

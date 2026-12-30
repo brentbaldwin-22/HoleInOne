@@ -10,6 +10,7 @@ import math
 import os
 import queue
 import secrets
+from pydantic import BaseModel
 import shutil
 import threading
 import time
@@ -284,6 +285,22 @@ probe_source_device = _timed(probe_source_device, "probe")
 router = APIRouter(
     prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)]
 )
+
+
+class AdminSignIn(BaseModel):
+    username: str = ""
+
+
+@router.post("/signin")
+def admin_signin(payload: AdminSignIn):
+    """The sign-in screen's check. The password has already been
+    verified by the router's dependency; this adds the username. The
+    rest of the console still authenticates by password alone, so
+    scripts and the Pis keep working."""
+    from ..config import settings as _s
+    if payload.username.strip().lower() != _s.admin_username.strip().lower():
+        raise HTTPException(status_code=401, detail="wrong username or password")
+    return {"ok": True}
 
 
 @router.get("/theme")
