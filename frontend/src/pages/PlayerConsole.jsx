@@ -274,17 +274,24 @@ function AnalysisWindow({ swing, onClose, onDone }) {
   const [a, setA] = useState(swing.analysis);
   const [err, setErr] = useState(null);
   const started = useRef(false);
-  useEffect(() => {
-    if (a || started.current) return;
+  const old = a && (a.reader || 1) < 2;
+  function run(force) {
     started.current = true;
-    api.analyseMySwing(swing.id)
+    setErr(null);
+    if (force) setA(null);
+    api.analyseMySwing(swing.id, force)
       .then((r) => { setA(r); onDone(swing.id, r); })
       .catch((e) => {
         let m = String(e.message || e).replace(/^\d+:\s*/, "");
         try { m = JSON.parse(m).detail || m; } catch { /* plain text */ }
         setErr(m);
       });
-  }, [a, swing.id, onDone]);
+  }
+  useEffect(() => {
+    if (a || started.current) return;
+    run(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     const k = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -298,8 +305,22 @@ function AnalysisWindow({ swing, onClose, onDone }) {
           <button type="button" className="ghost small" style={{ width: "auto" }} onClick={onClose}>Close</button>
         </div>
         <div className="sa-body">
-          {a ? <AnalysisBody a={a} swing={swing} /> : err ? (
-            <p className="err-text">{err}</p>
+          {a ? (
+            <>
+              {old && (
+                <div className="sa-first" style={{ marginBottom: 14 }}>
+                  <b>This analysis may be of the wrong person.</b> It was made before we got better at
+                  finding you in the frame.{" "}
+                  <button type="button" className="linklike" onClick={() => run(true)}>Analyze again</button>
+                </div>
+              )}
+              <AnalysisBody a={a} swing={swing} />
+            </>
+          ) : err ? (
+            <>
+              <p className="err-text">{err}</p>
+              <button type="button" className="small" style={{ width: "auto" }} onClick={() => run(!!swing.redo)}>Try again</button>
+            </>
           ) : (
             <>
               <div className="shimmer" style={{ height: 18, marginBottom: 10 }} />

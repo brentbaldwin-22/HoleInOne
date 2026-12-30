@@ -274,12 +274,13 @@ def my_swings(user: User = Depends(current_user), db: Session = Depends(get_db))
             "thumbnail_url": c.thumbnail_url,
             "can_analyse": bool(c.tee_clip_url or c.tracer_url or c.source_url),
             "analysis": review,
+            "redo": bool(review and (review.get("reader") or 1) < 2),
         })
     return out
 
 
 @router.post("/me/swings/{clip_id}/analysis")
-def analyse_my_swing(clip_id: int, user: User = Depends(current_user),
+def analyse_my_swing(clip_id: int, force: int = 0, user: User = Depends(current_user),
                      db: Session = Depends(get_db)):
     """Analyse one of the golfer's swings, and keep it.
 
@@ -296,7 +297,12 @@ def analyse_my_swing(clip_id: int, user: User = Depends(current_user),
     if not mine:
         raise HTTPException(404, "swing not found")
     clip, tt, course = mine
-    if (clip.swing_review or {}).get("ok"):
+    saved = clip.swing_review or {}
+    # Saved analyses are kept. The one exception: ones made before the
+    # reader could tell the golfer from a bystander, which may be of the
+    # wrong person and can be redone on request.
+    stale = saved.get("ok") and saved.get("reader", 1) < swing_review.READER_VERSION
+    if saved.get("ok") and not (force and stale):
         return clip.swing_review
 
     ok, why = swing_review.available()
@@ -312,7 +318,9 @@ def analyse_my_swing(clip_id: int, user: User = Depends(current_user),
     history = []
     for c, _p, t2, course2 in sorted(rows, key=lambda r: r[0].captured_at):
         rv = c.swing_review
-        if c.id == clip.id or not (rv or {}).get("ok") or c.captured_at >= clip.captured_at:
+        if (c.id == clip.id or not (rv or {}).get("ok")
+                or (rv.get("reader") or 1) < swing_review.READER_VERSION
+                or c.captured_at >= clip.captured_at):
             continue
         history.append({
             "when": c.captured_at.strftime("%b %d"), "course": course2.name,

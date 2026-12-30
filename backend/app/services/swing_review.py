@@ -970,6 +970,10 @@ def analyse_round(swings: list, course: str | None = None,
 # the finish picture) better or worse when it can see it in the frames,
 # and is told that "no clear change" is a complete, welcome answer.
 
+# Bumped when the golfer-finding changes in a way that makes older saved
+# analyses untrustworthy. Version 1 (no field) could crop a bystander.
+READER_VERSION = 2
+
 _SWING_SYSTEM = (
     _SYSTEM.replace(
         "Return your answer with the swing_review tool. 3-5 items in good, "
@@ -1160,5 +1164,5 @@ def analyse_swing(video_path: Path, hole: int | None = None,
         data, tempo=tempo, finish=finish,
         shape=[round(float(x), 4) for x in shape] if shape is not None else None,
         measured=measured, vs_before=vs, compared_with=len(history),
-        frames_used=len(frames),
+        frames_used=len(frames), reader=READER_VERSION,
     )
