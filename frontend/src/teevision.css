@@ -651,3 +651,31 @@ html[data-design="teevision"] [style*="color: white"] .ghost:hover {
   color: #fff;
   background: rgba(255, 255, 255, 0.14);
 }
+
+/* ---- Inner pages: the same photograph header, shorter ---------------- */
+.tv.tv-page { background: transparent; }
+.tv-pagehero {
+  min-height: 300px;
+  /* full bleed, cancelling the page wrapper's own padding */
+  margin: -36px calc(50% - 50vw) 28px;
+  background-image:
+    linear-gradient(90deg, rgba(11, 39, 27, 0.86) 0%, rgba(16, 42, 28, 0.5) 45%, rgba(22, 46, 25, 0.12) 100%),
+    var(--band);
+}
+.tv-pagehero .tv-hero-content { padding: 36px 0 52px; }
+.tv-pagehero h1 {
+  font-size: clamp(2.4rem, 4.6vw, 4.2rem);
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .tv-pagehero {
+    min-height: 230px;
+    margin-top: -24px;
+    background-image:
+      linear-gradient(180deg, rgba(11, 39, 27, 0.55) 0%, rgba(11, 39, 27, 0.8) 100%),
+      var(--band-sm);
+  }
+  .tv-pagehero .tv-hero-content { padding: 22px 0 34px; }
+  .tv-pagehero h1 { font-size: clamp(2rem, 9vw, 3rem); }
+}
+html[data-design="teevision"] body { overflow-x: hidden; }

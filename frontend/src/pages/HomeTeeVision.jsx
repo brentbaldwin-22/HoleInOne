@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import useAuth from "../hooks/useAuth.js";
 import Footer from "../components/Footer.jsx";
 import { asset } from "../design.js";
+import TvHeader from "../components/TvHeader.jsx";
 
 /**
  * THE HOME PAGE IN THE APPROVED "FOREST & GOLD" DESIGN.
@@ -98,75 +99,17 @@ export default function HomeTeeVision() {
     if (v) setTimeout(() => { v.play().catch(() => {}); }, 500);
   };
 
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (id) setTimeout(() => document.getElementById(id)?.scrollIntoView(), 80);
+  }, []);
+
   const accountName = user ? (user.name || user.email.split("@")[0]) : null;
 
   return (
     <div className="tv" id="top">
       <div className="tv-hero">
-        <header className="tv-header">
-          <Link to="/" className="tv-wordmark" aria-label="TeeVision home">
-            <img src={asset("tv/teevision-wordmark-ivory.png")} alt=""
-                 width="1200" height="376" />
-          </Link>
-
-          <nav className="tv-nav" aria-label="Primary">
-            <a href="#experience">The experience</a>
-            <a href="#courses">Courses</a>
-            <a href="#ace">The $10k ace</a>
-          </nav>
-
-          <div className="tv-account">
-            {user ? (
-              <>
-                <Link to="/me">{accountName}</Link>
-                <button type="button" className="tv-linkbtn" onClick={logout}>
-                  Sign out
-                </button>
-              </>
-            ) : (
-              <>
-                <Link to="/login">Log in</Link>
-                <Link to="/signup">Sign up</Link>
-              </>
-            )}
-          </div>
-          <Link to="/courses" className="tv-nav-book">Find your course</Link>
-
-          <button type="button" className="tv-menu-btn"
-                  aria-label={menu ? "Close menu" : "Open menu"}
-                  aria-expanded={menu} aria-controls="tv-mobile-nav"
-                  onClick={() => setMenu((v) => !v)}>
-            <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-              {menu
-                ? <path d="M5 5l14 14M19 5L5 19" stroke="currentColor"
-                        strokeWidth="2" strokeLinecap="round" />
-                : <path d="M3 7h18M3 12h18M3 17h18" stroke="currentColor"
-                        strokeWidth="2" strokeLinecap="round" />}
-            </svg>
-          </button>
-
-          <div id="tv-mobile-nav" className={`tv-mobile-nav${menu ? " open" : ""}`}>
-            <a href="#experience" onClick={() => setMenu(false)}>The experience</a>
-            <a href="#courses" onClick={() => setMenu(false)}>Courses</a>
-            <a href="#ace" onClick={() => setMenu(false)}>The $10k ace</a>
-            <Link to="/courses">Find your course</Link>
-            <span className="tv-mobile-sep" aria-hidden="true" />
-            {user ? (
-              <>
-                <Link to="/me">My rounds &amp; clips{accountName ? ` · ${accountName}` : ""}</Link>
-                <button type="button" className="tv-linkbtn"
-                        onClick={() => { setMenu(false); logout(); }}>
-                  Sign out
-                </button>
-              </>
-            ) : (
-              <>
-                <Link to="/login">Log in</Link>
-                <Link to="/signup">Create an account</Link>
-              </>
-            )}
-          </div>
-        </header>
+        <TvHeader home />
 
         <div className="tv-hero-content">
           <p className="tv-eyebrow">The game, beautifully captured</p>

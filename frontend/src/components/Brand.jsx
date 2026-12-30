@@ -1,4 +1,6 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import TvHeader from "./TvHeader.jsx";
+import { pageBand } from "../pageBands.js";
 import BackLink from "./BackLink.jsx";
 import GolferMenu from "./GolferMenu.jsx";
 import useAuth from "../hooks/useAuth.js";
@@ -20,6 +22,26 @@ export function Brand({ subtitle, hideAccount }) {
   // Forest & Gold: the serif TeeVision wordmark (forest lettering, for
   // the light ground every page except the home hero sits on).
   const tv = useTeevision();
+  const { pathname } = useLocation();
+  // Customer-facing pages wear the photograph header; the staff consoles
+  // keep their working header.
+  const band = tv ? pageBand(pathname) : null;
+  if (band) {
+    return (
+      <div className="tv tv-page">
+        <div className="tv-hero tv-pagehero"
+             style={{ "--band": `url(${asset(`tv/band-${band.image}.webp`)})`,
+                      "--band-sm": `url(${asset(`tv/band-${band.image}-960.webp`)})` }}>
+          <TvHeader />
+          <div className="tv-hero-content">
+            <p className="tv-eyebrow">{subtitle || band.eyebrow}</p>
+            {band.title && <h1>{band.title}</h1>}
+          </div>
+        </div>
+        <BackLink />
+      </div>
+    );
+  }
   return (
     <>
     <div className="brand" style={{ justifyContent: "space-between", width: "100%" }}>
