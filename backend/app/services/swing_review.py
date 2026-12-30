@@ -140,10 +140,25 @@ def _ground_peak(acc):
 
 
 def _golfer_box(cap, end_frame: int, fps: float, w: int, h: int):
-    """(x, y, bw, bh) around the moving golfer, in full-res coords.
+    """The single busiest box. Kept for callers that want one; the swing
+    reader uses _golfer_boxes and picks between them."""
+    boxes = _golfer_boxes(cap, end_frame, fps, w, h, 1)
+    return boxes[0] if boxes else None
+
+
+def _golfer_boxes(cap, end_frame: int, fps: float, w: int, h: int, n: int = 3):
+    """Up to `n` (x, y, bw, bh) candidates, busiest first, full-res coords.
 
     Accumulated frame difference across the tee segment, with the sky
     excluded -- see _ground_peak for why that is not optional.
+
+    MORE THAN ONE, BECAUSE THE BUSIEST SPOT IS NOT ALWAYS THE GOLFER.
+    A playing partner fiddling with a cart moves a little for the whole
+    segment; the golfer moves a lot for two seconds. Summed over time the
+    partner can win, and the analysis then reads the wrong person -- on
+    a Rivertowne hole 8 clip it told a golfer their frames "don't show a
+    swing" because it had cropped the man beside the push cart. The
+    caller tells them apart by how BURSTY each candidate's motion is.
     """
     acc = None
     step = max(1, int(round(fps / 8)))
@@ -161,9 +176,7 @@ def _golfer_box(cap, end_frame: int, fps: float, w: int, h: int):
     if acc is None:
         return None
     acc = cv2.GaussianBlur(acc, (21, 21), 0)
-    cy, cx = _ground_peak(acc)
     sx = w / float(_SCAN_W)
-    X, Y = int(cx * sx), int(cy * sx)
     # Tall enough to hold the shaft above the head at the top of the
     # backswing as well as the feet -- a box sized to the body alone
     # clips the club exactly where its plane is worth reading. The
@@ -171,9 +184,27 @@ def _golfer_box(cap, end_frame: int, fps: float, w: int, h: int):
     # of it.
     bh = int(h * 0.36)
     bw = int(bh * 0.7)
-    x = max(0, min(w - bw, X - bw // 2))
-    y = max(0, min(h - bh, Y - bh // 2 + int(bh * 0.14)))
-    return x, y, bw, bh
+    out = []
+    first = None
+    for _ in range(n):
+        cy, cx = _ground_peak(acc)
+        val = float(acc[cy, cx])
+        if first is None:
+            first = val
+        # Later candidates must be a real second source of motion, not
+        # the shoulder of the first one.
+        if val <= 0 or val < 0.15 * first:
+            break
+        X, Y = int(cx * sx), int(cy * sx)
+        x = max(0, min(w - bw, X - bw // 2))
+        y = max(0, min(h - bh, Y - bh // 2 + int(bh * 0.14)))
+        out.append((x, y, bw, bh))
+        # Blank everything a body-width around it so the next peak is a
+        # different person, not the same one again.
+        r = int(bw / sx * 0.9)
+        acc[max(0, cy - int(bh / sx)):cy + int(bh / sx),
+            max(0, cx - r):cx + r] = 0.0
+    return out
 
 
 # Where the ball sits in the golfer box, as a fraction of its height.
@@ -475,14 +506,37 @@ def read_swing(video_path: Path, n_frames: int = N_FRAMES) -> dict:
             return {"error": "clip too short to analyse"}
 
         tee_end = _scene_cut(cap, n, fps)
-        box = _golfer_box(cap, tee_end, fps, w, h)
-        if not box:
+        boxes = _golfer_boxes(cap, tee_end, fps, w, h)
+        if not boxes:
             return {"error": "could not find the golfer"}
 
-        whole, low = _motion_profiles(cap, box, tee_end)
-        keys = _key_frames(whole, low, fps)
-        if not keys:
+        # The golfer is the candidate whose motion comes in one big
+        # burst: a swing is a few seconds of violence between long
+        # stillness. Someone shuffling beside a cart moves steadily and
+        # scores low on peak-to-typical, however much they move in total.
+        best = None
+        for bx in boxes:
+            wh, lw = _motion_profiles(cap, bx, tee_end)
+            k = _key_frames(wh, lw, fps)
+            if not k:
+                continue
+            sm = np.convolve(wh, np.ones(3) / 3.0, mode="same")
+            burst = float(sm.max()) / (float(np.median(sm)) + 1e-6)
+            # Does the timing look like a golf swing at all? A real
+            # downswing is a quarter to a third of a second; a person
+            # lifting a bag or walking off takes twice that, or far less.
+            t = _tempo(k, fps)
+            plausible = (
+                0.4 <= t["backswing_sec"] <= 2.0
+                and 0.15 <= t["downswing_sec"] <= 0.45
+                and t["ratio"] is not None and 1.3 <= t["ratio"] <= 5.5
+            )
+            rank = (plausible, burst)
+            if best is None or rank > best[0]:
+                best = (rank, bx, wh, lw, k)
+        if best is None:
             return {"error": "could not find a swing in the tee view"}
+        _, box, whole, low, keys = best
 
         frames = _crops(cap, box, keys, fps, n_frames)
         if len(frames) < max(4, n_frames // 2):
@@ -956,6 +1010,16 @@ _TOOL_SWING = {
     "input_schema": {
         "type": "object",
         "properties": {
+            "swing_visible": {
+                "type": "boolean",
+                "description": (
+                    "True only if the frames show the golfer actually making "
+                    "a swing (address through finish). False if they show "
+                    "someone standing, walking, waiting, a different person, "
+                    "or the frames are too unclear. Be strict: if false, the "
+                    "other fields are ignored."
+                ),
+            },
             **_TOOL["input_schema"]["properties"],
             "vs_before": {
                 "type": "array",
@@ -979,7 +1043,7 @@ _TOOL_SWING = {
                 },
             },
         },
-        "required": ["summary", "good", "costing", "improve"],
+        "required": ["swing_visible", "summary", "good", "costing", "improve"],
     },
 }
 
@@ -1083,6 +1147,10 @@ def analyse_swing(video_path: Path, hole: int | None = None,
     data = _ask(system, content, max_tokens=2000, tool=_TOOL_SWING)
     if "error" in data:
         return {"ok": False, "error": data["error"]}
+    if data.get("swing_visible") is False:
+        # Not saved, not shown as an analysis: a read of the wrong
+        # person is worse than none.
+        return {"ok": False, "error": "We couldn't find your swing in this clip, so there's nothing honest to say about it."}
     vs = []
     for v in (data.get("vs_before") or [])[:5] if history else []:
         if isinstance(v, dict) and v.get("note"):
