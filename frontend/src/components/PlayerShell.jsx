@@ -85,7 +85,7 @@ export default function PlayerShell({ title, sub, image = "marsh", children }) {
                       "--band-sm": `url(${asset(`tv/photo-${image}-960.webp`)})` }}>
           <h1>{title}</h1>
           {sub && <p className="tv-adminhero-sub">{sub}</p>}
-          <Link to="/courses" className="tv-playnow">
+          <Link to="/me/courses" className="tv-playnow">
             <span aria-hidden="true">▶</span> Play now
           </Link>
         </div>

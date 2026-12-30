@@ -5,6 +5,7 @@ import useAuth from "../hooks/useAuth.js";
 import PlayerShell from "../components/PlayerShell.jsx";
 import { playVideo } from "../components/VideoHost.jsx";
 import { fmtDateTime } from "../time.js";
+import { CourseList } from "./CoursePicker.jsx";
 
 /*
  * THE GOLFER'S CONSOLE: /me and /me/<section>. One component, one frame
@@ -144,23 +145,31 @@ function Clips() {
 /* ------------------------------------------------------------------ Courses */
 function Courses() {
   const [rounds, err] = useLoad(() => api.myRounds());
+  const [all] = useLoad(() => api.listPublicCourses().catch(() => []));
   if (err) return <Fail msg={err} />;
-  if (!rounds) return <Loading />;
   return (
     <>
-      {rounds.length === 0 && <div className="card muted">You haven't played a TeeVision course yet.</div>}
-      <div className="grid">
-        {rounds.map((b) => (
-          <div className="card" key={b.course.id}>
-            <h3 style={{ marginBottom: 2 }}>{b.course.name}</h3>
-            <div className="small muted">{b.course.location}</div>
-            <p style={{ margin: "10px 0 0" }}>
-              {b.rounds.length} round{b.rounds.length === 1 ? "" : "s"} · last played {fmtDateTime(b.rounds[0].tee_time)}
-            </p>
-          </div>
-        ))}
+      <div className="card">
+        <h3 style={{ marginBottom: 4 }}>Where are you playing?</h3>
+        <p className="small muted" style={{ marginBottom: 16 }}>Tap a course to start your registration.</p>
+        <CourseList courses={all} />
       </div>
-      <p><Link to="/courses" className="btn" style={{ width: "auto" }}>Find another course</Link></p>
+      {rounds && rounds.length > 0 && (
+        <>
+          <h3 style={{ margin: "26px 0 10px" }}>Where you've played</h3>
+          <div className="grid">
+            {rounds.map((b) => (
+              <div className="card" key={b.course.id}>
+                <h3 style={{ marginBottom: 2 }}>{b.course.name}</h3>
+                <div className="small muted">{b.course.location}</div>
+                <p style={{ margin: "10px 0 0" }}>
+                  {b.rounds.length} round{b.rounds.length === 1 ? "" : "s"} · last played {fmtDateTime(b.rounds[0].tee_time)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
     </>
   );
 }
@@ -319,7 +328,7 @@ function Profile({ user }) {
 const SECTIONS = {
   "": { title: "Dashboard", sub: "Your game at a glance.", image: "marsh", View: Dashboard },
   clips: { title: "Video clips", sub: "Every shot, on tape.", image: "meadow", View: Clips },
-  courses: { title: "Courses", sub: "Where you've played.", image: "mountain", View: Courses },
+  courses: { title: "Courses", sub: "Find a course and start your round.", image: "mountain", View: Courses },
   stats: { title: "Statistics", sub: "The numbers behind the shots.", image: "desert", View: Stats },
   buddies: { title: "Golf buddies", sub: "Who you've played with.", image: "pond", View: Buddies },
   swing: { title: "Swing analysis", sub: "See your ball flight.", image: "links", View: Swing },
