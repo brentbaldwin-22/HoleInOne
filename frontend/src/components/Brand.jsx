@@ -1,6 +1,6 @@
 import { Link, useLocation } from "react-router-dom";
 import TvHeader from "./TvHeader.jsx";
-import { pageBand } from "../pageBands.js";
+import { pageBand, adminBand } from "../pageBands.js";
 import BackLink from "./BackLink.jsx";
 import GolferMenu from "./GolferMenu.jsx";
 import useAuth from "../hooks/useAuth.js";
@@ -26,12 +26,30 @@ export function Brand({ subtitle, hideAccount }) {
   // Customer-facing pages wear the photograph header; the staff consoles
   // keep their working header.
   const band = tv ? pageBand(pathname) : null;
+  const staff = tv ? adminBand(pathname) : null;
+  if (staff) {
+    return (
+      <div className="tv tv-page">
+        <div className="tv-adminhero"
+             style={{ "--band": `url(${asset(`tv/photo-${staff.image}.webp`)})`,
+                      "--band-sm": `url(${asset(`tv/photo-${staff.image}-960.webp`)})` }}>
+          {/* Shown only when there is no sidebar to carry the logo (sign-in). */}
+          <Link to="/" className="tv-adminhero-logo" aria-label="TeeVision home">
+            <img src={asset("tv/teevision-wordmark-ivory.png")} alt="" width="1200" height="376" />
+          </Link>
+          <h1>{staff.title}</h1>
+          <p className="tv-adminhero-sub">{staff.sub}</p>
+        </div>
+        <BackLink />
+      </div>
+    );
+  }
   if (band) {
     return (
       <div className="tv tv-page">
         <div className="tv-hero tv-pagehero"
-             style={{ "--band": `url(${asset(`tv/band-${band.image}.webp`)})`,
-                      "--band-sm": `url(${asset(`tv/band-${band.image}-960.webp`)})` }}>
+             style={{ "--band": `url(${asset(`tv/photo-${band.image}.webp`)})`,
+                      "--band-sm": `url(${asset(`tv/photo-${band.image}-960.webp`)})` }}>
           <TvHeader />
           <div className="tv-hero-content">
             <p className="tv-eyebrow">{subtitle || band.eyebrow}</p>

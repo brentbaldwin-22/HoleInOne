@@ -35,7 +35,7 @@ function todayWindow() {
  * one question should not have two answers, so the badge now adds up the
  * same figure rather than measuring its own.
  */
-export default function PlayerIdLink({ active = false }) {
+export default function PlayerIdLink({ active = false, icon = null }) {
   const adminPassword =
     localStorage.getItem(ADMIN_PW_STORAGE) ||
     localStorage.getItem(LEGACY_ADMIN_PW_STORAGE) ||
@@ -63,7 +63,7 @@ export default function PlayerIdLink({ active = false }) {
 
   return (
     <Link to="/admin/identify" className={active ? "active" : undefined}>
-      Player ID
+      {icon}Player ID
       {count !== null && (
         <span className={`nav-badge${count > 0 ? " waiting" : " clear"}`}>
           {count}
