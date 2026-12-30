@@ -33,6 +33,7 @@ import Invite from "./pages/Invite.jsx";
 import Pay from "./pages/Pay.jsx";
 import Contests from "./pages/Contests.jsx";
 import PlayerProfile from "./pages/PlayerProfile.jsx";
+import PlayerConsole from "./pages/PlayerConsole.jsx";
 import OperatorLogin from "./pages/OperatorLogin.jsx";
 import OperatorDashboard from "./pages/OperatorDashboard.jsx";
 import Footer from "./components/Footer.jsx";
@@ -75,7 +76,8 @@ export default function App() {
         <Route path="/signup" element={<Signup />} />
         {/* One profile page. /me is it, resolved to whoever is
             signed in; /p/:userId is the same page shared. */}
-        <Route path="/me" element={<PlayerProfile />} />
+        <Route path="/me" element={<PlayerConsole />} />
+        <Route path="/me/:section" element={<PlayerConsole />} />
         <Route path="/courses" element={<CoursePicker />} />
         <Route path="/sample" element={<SampleGallery />} />
         <Route path="/legal/:doc" element={<Legal />} />

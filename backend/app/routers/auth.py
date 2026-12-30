@@ -120,6 +120,77 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     }
 
 
+class ProfileBody(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+
+
+@router.patch("/me")
+def update_me(payload: ProfileBody, user: User = Depends(current_user),
+              db: Session = Depends(get_db)):
+    """Change the name shown on the account. Email is the sign-in and is
+    not editable here."""
+    user.name = (payload.name or "").strip() or None
+    db.commit()
+    return {"id": user.id, "email": user.email, "name": user.name}
+
+
+class PasswordBody(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=200)
+
+
+@router.post("/me/password")
+def change_password(payload: PasswordBody, user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(400, "Your current password isn't right.")
+    user.password_hash = hash_password(payload.new_password)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/me/buddies")
+def my_buddies(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """People who were booked into the same tee time as this golfer.
+
+    First name and last initial only, and nothing to contact them with: it
+    is a memory of who you played with, not a directory.
+    """
+    mine = (
+        db.query(Participant, TeeTime, Course)
+        .join(TeeTime, Participant.tee_time_id == TeeTime.id)
+        .join(Course, TeeTime.course_id == Course.id)
+        .filter(Participant.user_id == user.id)
+        .all()
+    )
+    by_tt = {tt.id: (tt, c) for (_p, tt, c) in mine}
+    if not by_tt:
+        return []
+    others = (
+        db.query(Participant)
+        .filter(Participant.tee_time_id.in_(list(by_tt)))
+        .filter((Participant.user_id.is_(None)) | (Participant.user_id != user.id))
+        .all()
+    )
+    buddies: dict[str, dict] = {}
+    for o in others:
+        tt, c = by_tt[o.tee_time_id]
+        key = f"u{o.user_id}" if o.user_id else f"n{(o.name or '').strip().lower()}"
+        parts = (o.name or "Golfer").split()
+        shown = parts[0] + (f" {parts[-1][0]}." if len(parts) > 1 else "")
+        b = buddies.setdefault(key, {
+            "name": shown, "user_id": o.user_id, "times": 0,
+            "courses": set(), "last_played": tt.starts_at,
+        })
+        b["times"] += 1
+        b["courses"].add(c.name)
+        if tt.starts_at > b["last_played"]:
+            b["last_played"] = tt.starts_at
+    out = [{**b, "courses": sorted(b["courses"])} for b in buddies.values()]
+    out.sort(key=lambda b: (-b["times"], b["name"]))
+    return out
+
+
 @router.get("/me/rounds")
 def my_rounds(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Each Participant row is one round. Returns oldest-first by tee time

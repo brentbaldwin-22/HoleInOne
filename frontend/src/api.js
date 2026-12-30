@@ -318,6 +318,9 @@ export const api = {
     request(`/api/auth/login`, { method: "POST", body: payload, auth: false }),
   me: () => request(`/api/auth/me`),
   myRounds: () => request(`/api/auth/me/rounds`),
+  updateMe: (body) => request(`/api/auth/me`, { method: "PATCH", body }),
+  changePassword: (body) => request(`/api/auth/me/password`, { method: "POST", body }),
+  myBuddies: () => request(`/api/auth/me/buddies`),
   myRoundClips: (participantId) =>
     request(`/api/auth/me/rounds/${participantId}/clips`),
   selfieUrl: (path) => `${API_BASE}/uploads/${path}`,

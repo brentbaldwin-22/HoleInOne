@@ -1,0 +1,327 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api } from "../api.js";
+import useAuth from "../hooks/useAuth.js";
+import PlayerShell from "../components/PlayerShell.jsx";
+import { playVideo } from "../components/VideoHost.jsx";
+import { fmtDateTime } from "../time.js";
+
+/*
+ * THE GOLFER'S CONSOLE: /me and /me/<section>. One component, one frame
+ * (PlayerShell), a section each. Everything shown is the golfer's own
+ * data from the existing account endpoints.
+ */
+
+function useLoad(fn, deps = []) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    fn().then((d) => alive && setData(d)).catch((e) => alive && setError(e.message));
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return [data, error];
+}
+
+const Loading = () => <div className="card"><div className="shimmer" style={{ height: 120 }} /></div>;
+const Fail = ({ msg }) => <div className="card err-text">{msg}</div>;
+const flat = (buckets) => (buckets || []).flatMap((b) =>
+  b.rounds.map((r) => ({ ...r, course: b.course })));
+
+function Tile({ label, value, sub }) {
+  return (
+    <div className="stat">
+      <div className="label">{label}</div>
+      <div className="value">{value ?? "—"}</div>
+      {sub && <div className="sub">{sub}</div>}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- Dashboard */
+function Dashboard({ user }) {
+  const [rounds, err] = useLoad(() => api.myRounds());
+  const [prof] = useLoad(() => api.publicProfile(user.id), [user.id]);
+  if (err) return <Fail msg={err} />;
+  if (!rounds) return <Loading />;
+  const all = flat(rounds).sort((a, b) => new Date(b.tee_time) - new Date(a.tee_time));
+  const clips = all.reduce((n, r) => n + (r.clips?.assigned || 0), 0);
+  const last = all[0];
+  return (
+    <>
+      <div className="stat-grid">
+        <Tile label="Rounds" value={all.length} sub={`${rounds.length} course${rounds.length === 1 ? "" : "s"}`} />
+        <Tile label="Video clips" value={clips} sub="shots of yours" />
+        <Tile label="Hole-in-ones" value={prof?.stats?.total_aces ?? 0} />
+      </div>
+      <div className="card">
+        <h3 style={{ marginBottom: 10 }}>{last ? "Your latest round" : "Get started"}</h3>
+        {last ? (
+          <div className="inline" style={{ justifyContent: "space-between", width: "100%", flexWrap: "wrap", gap: 12 }}>
+            <div>
+              <b>{last.course.name}</b>
+              <div className="small muted">{fmtDateTime(last.tee_time)} · {last.clips?.assigned || 0} clip{last.clips?.assigned === 1 ? "" : "s"}</div>
+            </div>
+            <Link to="/me/clips" className="btn small" style={{ width: "auto" }}>Watch your clips</Link>
+          </div>
+        ) : (
+          <p className="muted">No rounds yet. Pick a course and your par-3 shots are filmed and delivered to you.</p>
+        )}
+      </div>
+      {all.length > 1 && (
+        <div className="card">
+          <h3 style={{ marginBottom: 10 }}>Past rounds</h3>
+          <table>
+            <thead><tr><th>Course</th><th>Date</th><th>Clips</th><th></th></tr></thead>
+            <tbody>
+              {all.slice(0, 8).map((r) => (
+                <tr key={r.participant_id}>
+                  <td>{r.course.name}</td>
+                  <td className="small">{fmtDateTime(r.tee_time)}</td>
+                  <td>{r.clips?.assigned || 0}</td>
+                  <td><Link to={`/g/${r.gallery_token}`}>Gallery</Link></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* --------------------------------------------------------------- Video clips */
+function RoundClips({ round }) {
+  const [d, err] = useLoad(() => api.myRoundClips(round.participant_id), [round.participant_id]);
+  if (err) return <p className="err-text small">{err}</p>;
+  if (!d) return <div className="shimmer" style={{ height: 60 }} />;
+  if (!d.clips.length) return <p className="small muted">No clips for this round yet. They arrive after the round is processed.</p>;
+  return (
+    <div className="pc-grid">
+      {d.clips.map((c) => {
+        const url = c.tracer_url || c.source_url;
+        return (
+          <button key={c.id} type="button" className="pc-clip"
+                  onClick={() => url && playVideo(url, `${round.course.name} — Hole ${c.hole_number}`)}>
+            {c.thumbnail_url ? <img src={c.thumbnail_url} alt="" /> : <div style={{ aspectRatio: "16/9" }} />}
+            <span>Hole {c.hole_number}{c.ball_in_cup ? " · hole-in-one" : ""}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+function Clips() {
+  const [rounds, err] = useLoad(() => api.myRounds());
+  const [open, setOpen] = useState(null);
+  if (err) return <Fail msg={err} />;
+  if (!rounds) return <Loading />;
+  const all = flat(rounds).sort((a, b) => new Date(b.tee_time) - new Date(a.tee_time));
+  if (!all.length) return <div className="card muted">No rounds yet. Hit Play now to get your first one on tape.</div>;
+  return all.map((r, i) => (
+    <div className="card" key={r.participant_id}>
+      <div className="inline" style={{ justifyContent: "space-between", width: "100%", gap: 10, flexWrap: "wrap" }}>
+        <div>
+          <b>{r.course.name}</b>
+          <div className="small muted">{fmtDateTime(r.tee_time)} · {r.clips?.assigned || 0} clip{r.clips?.assigned === 1 ? "" : "s"}</div>
+        </div>
+        <div className="inline" style={{ gap: 8 }}>
+          <Link to={`/g/${r.gallery_token}`} className="btn secondary small" style={{ width: "auto" }}>Full gallery</Link>
+          <button className="small" style={{ width: "auto" }}
+                  onClick={() => setOpen(open === r.participant_id ? null : r.participant_id)}>
+            {open === r.participant_id ? "Hide" : "Show clips"}
+          </button>
+        </div>
+      </div>
+      {(open === r.participant_id || (open === null && i === 0)) && (
+        <div style={{ marginTop: 12 }}><RoundClips round={r} /></div>
+      )}
+    </div>
+  ));
+}
+
+/* ------------------------------------------------------------------ Courses */
+function Courses() {
+  const [rounds, err] = useLoad(() => api.myRounds());
+  if (err) return <Fail msg={err} />;
+  if (!rounds) return <Loading />;
+  return (
+    <>
+      {rounds.length === 0 && <div className="card muted">You haven't played a TeeVision course yet.</div>}
+      <div className="grid">
+        {rounds.map((b) => (
+          <div className="card" key={b.course.id}>
+            <h3 style={{ marginBottom: 2 }}>{b.course.name}</h3>
+            <div className="small muted">{b.course.location}</div>
+            <p style={{ margin: "10px 0 0" }}>
+              {b.rounds.length} round{b.rounds.length === 1 ? "" : "s"} · last played {fmtDateTime(b.rounds[0].tee_time)}
+            </p>
+          </div>
+        ))}
+      </div>
+      <p><Link to="/courses" className="btn" style={{ width: "auto" }}>Find another course</Link></p>
+    </>
+  );
+}
+
+/* --------------------------------------------------------------- Statistics */
+function Stats({ user }) {
+  const [rounds] = useLoad(() => api.myRounds());
+  const [prof, err] = useLoad(() => api.publicProfile(user.id), [user.id]);
+  if (err) return <Fail msg={err} />;
+  if (!prof || !rounds) return <Loading />;
+  const s = prof.stats;
+  const clips = flat(rounds).reduce((n, r) => n + (r.clips?.assigned || 0), 0);
+  return (
+    <>
+      <div className="stat-grid">
+        <Tile label="Rounds played" value={s.total_rounds} />
+        <Tile label="Courses" value={s.courses_played.length} sub={s.courses_played.join(", ")} />
+        <Tile label="Video clips" value={clips} />
+        <Tile label="Hole-in-ones" value={s.total_aces} />
+        <Tile label="Closest to pin" value={s.closest_ctp_feet != null ? `${s.closest_ctp_feet} ft` : "—"} />
+        <Tile label="Member since" value={prof.joined_at ? new Date(prof.joined_at).getFullYear() : "—"} />
+      </div>
+      <p className="small muted">
+        Your public profile: <Link to={`/p/${user.id}`}>teevision.golf/p/{user.id}</Link>
+      </p>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------- Golf buddies */
+function Buddies() {
+  const [b, err] = useLoad(() => api.myBuddies());
+  if (err) return <Fail msg={err} />;
+  if (!b) return <Loading />;
+  if (!b.length) return <div className="card muted">Nobody yet. Golfers booked into the same tee time as you show up here.</div>;
+  return (
+    <div className="card">
+      <p className="small muted" style={{ marginTop: 0 }}>People booked into the same tee time as you.</p>
+      <table>
+        <thead><tr><th>Golfer</th><th>Rounds together</th><th>Where</th><th>Last</th></tr></thead>
+        <tbody>
+          {b.map((x, i) => (
+            <tr key={i}>
+              <td><b>{x.user_id ? <Link to={`/p/${x.user_id}`}>{x.name}</Link> : x.name}</b></td>
+              <td>{x.times}</td>
+              <td className="small">{x.courses.join(", ")}</td>
+              <td className="small">{fmtDateTime(x.last_played)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------- Swing analysis */
+function Swing({ user }) {
+  const [prof, err] = useLoad(() => api.publicProfile(user.id), [user.id]);
+  if (err) return <Fail msg={err} />;
+  if (!prof) return <Loading />;
+  return (
+    <>
+      <div className="card">
+        <h3 style={{ marginBottom: 6 }}>Ball flight</h3>
+        <p className="small muted" style={{ marginTop: 0 }}>
+          Your best shots with the ball-flight line drawn on. Deeper swing
+          metrics are on the way.
+        </p>
+        {prof.highlights.length === 0 ? (
+          <p className="muted">Shots with a traced flight appear here after your first processed round.</p>
+        ) : (
+          <div className="pc-grid">
+            {prof.highlights.map((h) => (
+              <button key={h.clip_id} type="button" className="pc-clip"
+                      onClick={() => playVideo(h.source_url, `${h.course} — Hole ${h.hole}`)}>
+                {h.thumbnail_url ? <img src={h.thumbnail_url} alt="" /> : <div style={{ aspectRatio: "16/9" }} />}
+                <span>{h.course} · Hole {h.hole}{h.distance_from_pin_feet != null ? ` · ${h.distance_from_pin_feet} ft` : ""}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ Profile */
+function Profile({ user }) {
+  const { refresh } = useAuth();
+  const [name, setName] = useState(user.name || "");
+  const [msg, setMsg] = useState(null);
+  const [cur, setCur] = useState("");
+  const [nw, setNw] = useState("");
+  const [pwMsg, setPwMsg] = useState(null);
+  const reg = user.last_registration || {};
+  const clean = (e) => String(e.message || e).replace(/^\d+:\s*/, "").replace(/^\{"detail":"(.*)"\}$/, "$1");
+
+  async function saveName(e) {
+    e.preventDefault();
+    setMsg(null);
+    try { await api.updateMe({ name }); await refresh(); setMsg({ ok: "Saved." }); }
+    catch (er) { setMsg({ err: clean(er) }); }
+  }
+  async function savePw(e) {
+    e.preventDefault();
+    setPwMsg(null);
+    try {
+      await api.changePassword({ current_password: cur, new_password: nw });
+      setCur(""); setNw(""); setPwMsg({ ok: "Password changed." });
+    } catch (er) { setPwMsg({ err: clean(er) }); }
+  }
+  return (
+    <div className="grid">
+      <form className="card" onSubmit={saveName}>
+        <h3>Your details</h3>
+        <div className="field"><label>Name</label>
+          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></div>
+        <div className="field"><label>Email</label>
+          <input value={user.email} readOnly />
+          <div className="hint small muted">Your email is your sign-in, so it can't be changed here.</div></div>
+        {reg.mobile && (
+          <div className="field"><label>Mobile (from your last registration)</label>
+            <input value={reg.mobile} readOnly /></div>
+        )}
+        {msg?.ok && <p className="small" style={{ color: "var(--ok)" }}>{msg.ok}</p>}
+        {msg?.err && <p className="small err-text">{msg.err}</p>}
+        <button>Save</button>
+      </form>
+      <form className="card" onSubmit={savePw}>
+        <h3>Change password</h3>
+        <div className="field"><label>Current password</label>
+          <input type="password" value={cur} onChange={(e) => setCur(e.target.value)} autoComplete="current-password" required /></div>
+        <div className="field"><label>New password</label>
+          <input type="password" value={nw} onChange={(e) => setNw(e.target.value)} autoComplete="new-password" minLength={8} required />
+          <div className="hint small muted">At least 8 characters.</div></div>
+        {pwMsg?.ok && <p className="small" style={{ color: "var(--ok)" }}>{pwMsg.ok}</p>}
+        {pwMsg?.err && <p className="small err-text">{pwMsg.err}</p>}
+        <button disabled={!cur || nw.length < 8}>Change password</button>
+      </form>
+    </div>
+  );
+}
+
+const SECTIONS = {
+  "": { title: "Dashboard", sub: "Your game at a glance.", image: "marsh", View: Dashboard },
+  clips: { title: "Video clips", sub: "Every shot, on tape.", image: "meadow", View: Clips },
+  courses: { title: "Courses", sub: "Where you've played.", image: "mountain", View: Courses },
+  stats: { title: "Statistics", sub: "The numbers behind the shots.", image: "desert", View: Stats },
+  buddies: { title: "Golf buddies", sub: "Who you've played with.", image: "pond", View: Buddies },
+  swing: { title: "Swing analysis", sub: "See your ball flight.", image: "links", View: Swing },
+  profile: { title: "Profile", sub: "Your account.", image: "cliffs", View: Profile },
+};
+
+export default function PlayerConsole() {
+  const { section = "" } = useParams();
+  const { user } = useAuth();
+  const sec = SECTIONS[section] || SECTIONS[""];
+  const View = sec.View;
+  return (
+    <PlayerShell title={sec.title} sub={sec.sub} image={sec.image}>
+      {user ? <View user={user} /> : <Loading />}
+    </PlayerShell>
+  );
+}
