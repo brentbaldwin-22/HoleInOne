@@ -33,13 +33,23 @@ export default function OperatorNav({ courseName, onSignOut }) {
           Dashboard
         </Link>
       </nav>
-      {courseName && <p className="tv-sidebar-course">{courseName}</p>}
-      <button type="button" className="tv-sidebar-out" onClick={onSignOut}>
-        <svg className="sb-ico" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" {...P}>
-          <path d="M10 4H5v16h5M14 8l5 4-5 4M19 12H9" />
-        </svg>
-        Sign out
-      </button>
+      <div className="tv-sidebar-foot">
+        {courseName && (
+          <div className="tv-sidebar-who">
+            <svg className="sb-ico" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" {...P}>
+              <path d="M7 21V3M7 4h11l-3 4 3 4H7" />
+            </svg>
+            <span>Course</span>
+            <small>{courseName}</small>
+          </div>
+        )}
+        <button type="button" className="tv-sidebar-out" onClick={onSignOut}>
+          <svg className="sb-ico" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" {...P}>
+            <path d="M10 4H5v16h5M14 8l5 4-5 4M19 12H9" />
+          </svg>
+          Sign out
+        </button>
+      </div>
     </aside>
   );
 }
